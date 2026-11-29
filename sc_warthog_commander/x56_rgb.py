@@ -15,8 +15,10 @@ Manete (VID_0738&PID_A221) Logitech G / Saitek X56 Rhino usando DOIS motores nat
      em cada alteração para nunca sofrer E_PAGENOTACTIVE quando o software Logitech está ativo.
 """
 
+import colorsys
 import ctypes
 from ctypes import wintypes
+import math
 import os
 import threading
 import time
@@ -67,11 +69,26 @@ DEFAULT_PROFILE_RGB_COLORS = {
     "ground": "#00E676",  # Anvil Green (Veículos Terrestres)
 }
 
+# Modos/Efeitos RGB suportados no Logitech G / Saitek X56
+RGB_EFFECT_MODES = (
+    "solid",
+    "breathing",
+    "quantum_starlight",
+    "missile_lock",
+    "afterburner",
+    "radar_scan",
+    "strobe",
+    "police_alert",
+    "rainbow_nebula",
+)
+
 DEFAULT_X56_RGB_CONFIG = {
     "linked": True,
     "stick_color": "#00D2FF",
     "throttle_color": "#00D2FF",
     "brightness": 80,
+    "effect": "solid",
+    "effect_speed": 5,
     "profile_sync": False,
     "profile_colors": dict(DEFAULT_PROFILE_RGB_COLORS),
 }
@@ -216,6 +233,132 @@ def _guid_to_standard_str(g: _GUID) -> str:
     d4_hi = "".join(f"{b:02X}" for b in g.Data4[:2])
     d4_lo = "".join(f"{b:02X}" for b in g.Data4[2:])
     return f"{g.Data1:08X}-{g.Data2:04X}-{g.Data3:04X}-{d4_hi}-{d4_lo}"
+
+
+def normalize_rgb_effect(effect: Optional[str]) -> str:
+    ef = str(effect or "solid").strip().lower()
+    return ef if ef in RGB_EFFECT_MODES else "solid"
+
+
+def _lerp_rgb(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    u = max(0.0, min(1.0, float(t)))
+    return (
+        int(round(c1[0] + (c2[0] - c1[0]) * u)),
+        int(round(c1[1] + (c2[1] - c1[1]) * u)),
+        int(round(c1[2] + (c2[2] - c1[2]) * u)),
+    )
+
+
+def compute_effect_frame(
+    effect: str,
+    base_hex: str,
+    brightness: int,
+    t_sec: float,
+    role: str = "throttle",
+    speed: int = 5,
+) -> tuple[str, int]:
+    """
+    Calcula o frame exato (hex_color, brightness) num dado instante `t_sec`
+    para os 9 modos RGB do Logitech G X56 (Stick e Manete com ligeiro desfasamento tático!).
+    """
+    ef = normalize_rgb_effect(effect)
+    br = max(0, min(100, int(brightness)))
+    r0, g0, b0, norm_hex = parse_hex_color(base_hex)
+
+    if ef == "solid" or br == 0:
+        return norm_hex, br
+
+    spd = max(1, min(10, int(speed or 5)))
+    rate = 0.35 + (spd * 0.18)  # speed 5 => 1.25x
+    phase_off = 0.9 if role == "stick" else 0.0
+    t = t_sec * rate
+
+    if ef == "breathing":
+        # Respiração suave e orgânica (14% .. 100% do brilho)
+        wave = 0.5 - 0.5 * math.cos(t * 2.2)
+        eff_br = max(4, int(round(br * (0.14 + 0.86 * (wave ** 1.35)))))
+        return norm_hex, eff_br
+
+    if ef == "quantum_starlight":
+        # Azul Estrelado (Quantum Drive): azul cósmico profundo com cintilações ciano/branco gelo!
+        nebula = 0.5 + 0.5 * math.sin(t * 1.4 + phase_off * 0.7)
+        base_col = _lerp_rgb((6, 26, 115), (0, 128, 255), nebula)
+        # Dois harmónicos irracionais geram cintilações estelares naturais e distintas no Stick vs Manete
+        s1 = math.sin(t * 5.7 + phase_off * 2.3)
+        s2 = math.sin(t * 9.13 + phase_off * 4.1)
+        twinkle = max(0.0, s1 * s2)
+        if twinkle > 0.52:
+            spark = min(1.0, (twinkle - 0.52) / 0.48)
+            col = _lerp_rgb(base_col, (215, 248, 255), spark)
+            eff_br = min(100, int(round(br * (0.72 + 0.28 * spark))))
+        else:
+            col = base_col
+            eff_br = max(12, int(round(br * (0.45 + 0.35 * nebula))))
+        return f"#{col[0]:02X}{col[1]:02X}{col[2]:02X}", eff_br
+
+    if ef == "missile_lock":
+        # Alerta Míssil: duplo batimento cardíaco vermelho urgente (lub-dub ... pausa)
+        cyc = (t * 1.35) % 1.0
+        if cyc < 0.14:
+            p = math.sin((cyc / 0.14) * math.pi)
+            col = _lerp_rgb((255, 16, 28), (255, 95, 45), p * 0.5)
+            eff_br = max(15, int(round(br * (0.35 + 0.65 * p))))
+        elif 0.20 <= cyc < 0.34:
+            p = math.sin(((cyc - 0.20) / 0.14) * math.pi)
+            col = _lerp_rgb((255, 10, 20), (255, 120, 60), p * 0.65)
+            eff_br = max(15, int(round(br * (0.40 + 0.60 * p))))
+        else:
+            col = (190, 8, 18)
+            eff_br = max(8, int(round(br * 0.18)))
+        return f"#{col[0]:02X}{col[1]:02X}{col[2]:02X}", eff_br
+
+    if ef == "afterburner":
+        # Pós-Combustão (Chama): plasma laranja/dourado com rajadas azul-ião
+        f1 = 0.5 + 0.5 * math.sin(t * 7.3 + phase_off)
+        f2 = 0.5 + 0.5 * math.sin(t * 11.9 + phase_off * 1.7)
+        ion = max(0.0, math.sin(t * 3.7 + phase_off * 2.1))
+        if ion > 0.86:
+            col = _lerp_rgb((255, 165, 20), (65, 220, 255), (ion - 0.86) / 0.14)
+        else:
+            col = _lerp_rgb((255, 48, 0), (255, 185, 15), 0.5 * f1 + 0.5 * f2)
+        eff_br = max(25, int(round(br * (0.68 + 0.32 * f1))))
+        return f"#{col[0]:02X}{col[1]:02X}{col[2]:02X}", eff_br
+
+    if ef == "radar_scan":
+        # Varredura Radar / Ping: azul-petróleo escuro que dispara num ping ciano vivo e desvanece
+        cyc = (t * 0.85 + (0.15 if role == "stick" else 0.0)) % 1.0
+        if cyc < 0.18:
+            p = cyc / 0.18
+            col = _lerp_rgb((0, 75, 105), (140, 255, 255), p)
+            eff_br = max(12, int(round(br * (0.30 + 0.70 * p))))
+        else:
+            decay = math.exp(-4.2 * (cyc - 0.18))
+            col = _lerp_rgb((0, 42, 62), (0, 225, 255), decay)
+            eff_br = max(10, int(round(br * (0.16 + 0.84 * decay))))
+        return f"#{col[0]:02X}{col[1]:02X}{col[2]:02X}", eff_br
+
+    if ef == "strobe":
+        # Strobe Tático: duplo flash nítido da cor escolhida
+        cyc = (t * 1.6) % 1.0
+        on = (cyc < 0.12) or (0.20 <= cyc < 0.32)
+        return norm_hex, (br if on else max(3, int(round(br * 0.08))))
+
+    if ef == "police_alert":
+        # Emergência Vermelho <-> Azul (Stick e Manete alternam em oposição!)
+        cyc = (t * 2.1 + (0.5 if role == "stick" else 0.0)) % 1.0
+        is_red = cyc < 0.5
+        sub = (cyc % 0.5) / 0.5
+        flash = 1.0 if (sub < 0.35 or (0.48 <= sub < 0.82)) else 0.2
+        col = (255, 10, 28) if is_red else (0, 105, 255)
+        return f"#{col[0]:02X}{col[1]:02X}{col[2]:02X}", max(8, int(round(br * flash)))
+
+    if ef == "rainbow_nebula":
+        # Nebulosa Arco-Íris suave (com desfasamento de cor entre Manche e Manete)
+        hue = (t * 0.16 + (0.16 if role == "stick" else 0.0)) % 1.0
+        rf, gf, bf = colorsys.hsv_to_rgb(hue, 0.95, 1.0)
+        return f"#{int(rf*255):02X}{int(gf*255):02X}{int(bf*255):02X}", br
+
+    return norm_hex, br
 
 
 def parse_hex_color(color_str: str, fallback: str = "#00D2FF") -> tuple[int, int, int, str]:
@@ -561,6 +704,8 @@ class X56RGBController:
         _, _, _, self.stick_color = parse_hex_color(cfg.get("stick_color", "#00D2FF"))
         _, _, _, self.throttle_color = parse_hex_color(cfg.get("throttle_color", "#00D2FF"))
         self.brightness: int = max(0, min(100, int(cfg.get("brightness", 80))))
+        self.effect: str = normalize_rgb_effect(cfg.get("effect", "solid"))
+        self.effect_speed: int = max(1, min(10, int(cfg.get("effect_speed", 5) or 5)))
         self.profile_sync: bool = bool(cfg.get("profile_sync", False))
 
         p_colors = dict(DEFAULT_PROFILE_RGB_COLORS)
@@ -570,14 +715,25 @@ class X56RGBController:
                 p_colors[k] = hex_v
         self.profile_colors: dict[str, str] = p_colors
 
-        # Estado RGB temporário por ação (flash temporizado ou enquanto premido)
-        self._flash_override: Optional[tuple[str, Optional[int]]] = None
+        # Camadas de RGB temporário/dinâmico por ação:
+        # 1. _flash_override (temporizado X ms)
+        # 2. _hold_rgb_stack (enquanto botão premido)
+        # 3. _toggle_override (toggle ON/OFF ex.: Mísseis Respirar Vermelho / Quantum Azul Estrelado)
+        self._flash_override: Optional[dict] = None
         self._flash_timer: Optional[threading.Timer] = None
-        self._hold_rgb_stack: list[tuple[str, str]] = []
+        self._hold_rgb_stack: list[dict] = []
+        self._toggle_override: Optional[dict] = None
 
-        # Worker assíncrono para aplicar RGB temporário sem atrasar o polling DirectInput
+        # Cache para evitar envios USB redundantes quando um frame animado não muda os bytes RGB
+        self._last_pushed_rgb: dict[str, tuple[int, int, int]] = {}
+        self._live_preview_hex: str = self.throttle_color
+        self._last_ui_emit_ts: float = 0.0
+        self._anim_t0: float = time.perf_counter()
+
+        # Worker assíncrono + motor de animação suave (~11.8 FPS apenas quando efeito != 'solid')
         self._hw_cond = threading.Condition()
         self._hw_dirty = False
+        self._hw_force = False
         self._hw_closed = False
         self._hw_thread = threading.Thread(target=self._hw_worker_loop, daemon=True)
         self._hw_thread.start()
@@ -588,24 +744,44 @@ class X56RGBController:
         self._scan_hid_devices_locked()
         self._try_connect_directoutput()
 
+    def _is_animated_active_locked(self) -> bool:
+        _, eff, br, _ = self._resolve_active_layer_locked("throttle")
+        return (eff != "solid") and (br > 0)
+
     def _hw_worker_loop(self) -> None:
         while True:
             with self._hw_cond:
-                while not self._hw_dirty and not self._hw_closed:
-                    self._hw_cond.wait(timeout=1.0)
+                animated = False
+                with self._lock:
+                    animated = self._is_animated_active_locked()
+                if not self._hw_dirty and not self._hw_closed:
+                    self._hw_cond.wait(timeout=0.085 if animated else 1.0)
                 if self._hw_closed:
                     return
+                dirty = self._hw_dirty
+                force = self._hw_force
                 self._hw_dirty = False
-            try:
-                self.apply_to_hardware()
-            except Exception:
-                pass
+                self._hw_force = False
+            with self._lock:
+                animated_now = self._is_animated_active_locked()
+            if dirty or animated_now:
+                try:
+                    self.apply_to_hardware(force=force)
+                except Exception:
+                    pass
+                if animated_now:
+                    now = time.perf_counter()
+                    if (now - self._last_ui_emit_ts) >= 0.25:
+                        self._last_ui_emit_ts = now
+                        self._emit_state()
 
-    def request_hardware_apply_async(self) -> None:
+    def request_hardware_apply_async(self, force: bool = False) -> None:
         """Agenda aplicação ao hardware em background (zero latência para o motor de botões)."""
         with self._hw_cond:
             if not self._hw_closed:
                 self._hw_dirty = True
+                if force:
+                    self._hw_force = True
                 self._hw_cond.notify()
 
     def _scan_hid_devices_locked(self) -> list[dict]:
@@ -885,35 +1061,51 @@ class X56RGBController:
             return self.throttle_color
         return self.stick_color if role == "stick" else self.throttle_color
 
-    def _effective_color_and_brightness_locked(self, role: str) -> tuple[str, int]:
-        """Resolve cor e brilho efetivos, respeitando RGB temporário (flash ou hold) acima da cor base."""
+    def _resolve_active_layer_locked(self, role: str) -> tuple[str, str, int, int]:
+        """Devolve (base_hex, effect, brightness, speed) respeitando Flash > Hold > Toggle > Base."""
         if self._flash_override is not None:
-            f_hex, f_br = self._flash_override
-            eff_br = f_br if f_br is not None else (self.brightness if self.brightness > 0 else 85)
-            return f_hex, max(0, min(100, int(eff_br)))
+            f = self._flash_override
+            eff_br = f["brightness"] if f["brightness"] is not None else (self.brightness if self.brightness > 0 else 85)
+            return f["hex"], f["effect"], max(0, min(100, int(eff_br))), f["speed"]
         if self._hold_rgb_stack:
-            h_hex = self._hold_rgb_stack[-1][1]
+            h = self._hold_rgb_stack[-1]
             eff_br = self.brightness if self.brightness > 0 else 85
-            return h_hex, max(0, min(100, int(eff_br)))
-        return self._target_color_for_role(role), self.brightness
+            return h["hex"], h["effect"], max(0, min(100, int(eff_br))), h["speed"]
+        if self._toggle_override is not None:
+            tg = self._toggle_override
+            eff_br = self.brightness if self.brightness > 0 else 85
+            return tg["hex"], tg["effect"], max(0, min(100, int(eff_br))), tg["speed"]
+        return self._target_color_for_role(role), self.effect, self.brightness, self.effect_speed
+
+    def _effective_color_and_brightness_locked(self, role: str, t_sec: Optional[float] = None) -> tuple[str, int]:
+        """Resolve cor e brilho efetivos no instante `t_sec` (incluindo frames de animações!)."""
+        base_hex, effect, br, spd = self._resolve_active_layer_locked(role)
+        if effect == "solid" or br == 0:
+            return base_hex, br
+        t = (time.perf_counter() - self._anim_t0) if t_sec is None else t_sec
+        return compute_effect_frame(effect, base_hex, br, t, role=role, speed=spd)
 
     def trigger_temporary_color(
         self,
         hex_color: str,
         duration_ms: int = 1200,
         brightness: Optional[int] = None,
+        effect: str = "solid",
+        speed: Optional[int] = None,
     ) -> None:
         """
-        Aplica uma cor RGB temporária no X56 durante `duration_ms` ms (ex.: alerta de ação/macro)
-        e restaura automaticamente a cor base guardada (ou hold ativo) ao terminar.
-        Nunca bloqueia o thread chamador.
+        Aplica cor ou efeito animado temporário no X56 durante `duration_ms` ms
+        (ex.: Mísseis Respirar Vermelho, Quantum Azul Estrelado, Strobe, etc.)
+        e restaura automaticamente o estado anterior ao terminar.
         """
+        ef = normalize_rgb_effect(effect)
         raw = str(hex_color or "").strip()
-        if not raw:
+        if not raw and ef == "solid":
             return
-        _, _, _, norm_hex = parse_hex_color(raw)
-        dur_ms = max(150, min(60000, int(duration_ms or 1200)))
+        _, _, _, norm_hex = parse_hex_color(raw or "#00D2FF")
+        dur_ms = max(200, min(120000, int(duration_ms or 1200)))
         br_val = None if brightness is None else max(0, min(100, int(brightness)))
+        spd_val = max(1, min(10, int(speed if speed is not None else self.effect_speed)))
 
         with self._lock:
             if self._flash_timer is not None:
@@ -922,13 +1114,20 @@ class X56RGBController:
                 except Exception:
                     pass
                 self._flash_timer = None
-            self._flash_override = (norm_hex, br_val)
+            self._flash_override = {
+                "hex": norm_hex,
+                "effect": ef,
+                "brightness": br_val,
+                "speed": spd_val,
+            }
+            self._last_pushed_rgb.clear()
 
             def _restore():
                 with self._lock:
                     self._flash_override = None
                     self._flash_timer = None
-                self.request_hardware_apply_async()
+                    self._last_pushed_rgb.clear()
+                self.request_hardware_apply_async(force=True)
                 self._emit_state()
 
             t = threading.Timer(dur_ms / 1000.0, _restore)
@@ -936,32 +1135,81 @@ class X56RGBController:
             self._flash_timer = t
             t.start()
 
-        self.request_hardware_apply_async()
+        self.request_hardware_apply_async(force=True)
         self._emit_state()
 
-    def set_action_hold_color(self, action_id: str, hex_color: Optional[str]) -> None:
-        """
-        Ativa uma cor RGB temporária enquanto um botão/ação está premido (`hex_color`),
-        ou liberta-a quando `hex_color` é None/vazio, restaurando automaticamente a cor base.
-        """
+    def set_action_hold_color(
+        self,
+        action_id: str,
+        hex_color: Optional[str],
+        effect: str = "solid",
+        speed: Optional[int] = None,
+    ) -> None:
+        """Ativa cor/efeito RGB enquanto um botão está premido e restaura ao soltar."""
         aid = str(action_id or "").strip()
         if not aid:
             return
+        ef = normalize_rgb_effect(effect)
+        spd_val = max(1, min(10, int(speed if speed is not None else self.effect_speed)))
         changed = False
         with self._lock:
             prev_stack = list(self._hold_rgb_stack)
-            self._hold_rgb_stack = [(k, c) for (k, c) in self._hold_rgb_stack if k != aid]
-            if hex_color and str(hex_color).strip():
-                _, _, _, norm_hex = parse_hex_color(str(hex_color).strip())
-                self._hold_rgb_stack.append((aid, norm_hex))
+            self._hold_rgb_stack = [h for h in self._hold_rgb_stack if h["action_id"] != aid]
+            if (hex_color and str(hex_color).strip()) or (hex_color is not None and ef != "solid"):
+                _, _, _, norm_hex = parse_hex_color(str(hex_color or "#00D2FF").strip())
+                self._hold_rgb_stack.append({
+                    "action_id": aid,
+                    "hex": norm_hex,
+                    "effect": ef,
+                    "speed": spd_val,
+                })
             changed = (self._hold_rgb_stack != prev_stack)
+            if changed:
+                self._last_pushed_rgb.clear()
 
         if changed:
-            self.request_hardware_apply_async()
+            self.request_hardware_apply_async(force=True)
             self._emit_state()
 
+    def toggle_action_color(
+        self,
+        action_id: str,
+        hex_color: str,
+        effect: str = "breathing",
+        speed: Optional[int] = None,
+    ) -> bool:
+        """
+        Ativa/Desativa um modo RGB em Toggle (ex.: ligar Mísseis -> Respirar Vermelho;
+        premir de novo -> regressa à cor base; premir Quantum -> muda logo para Azul Estrelado!).
+        Retorna True se ficou ativo, False se desligou.
+        """
+        aid = str(action_id or "").strip()
+        if not aid:
+            return False
+        ef = normalize_rgb_effect(effect)
+        _, _, _, norm_hex = parse_hex_color(str(hex_color or "#00D2FF").strip())
+        spd_val = max(1, min(10, int(speed if speed is not None else self.effect_speed)))
+
+        with self._lock:
+            if self._toggle_override and self._toggle_override.get("action_id") == aid:
+                self._toggle_override = None
+                active = False
+            else:
+                self._toggle_override = {
+                    "action_id": aid,
+                    "hex": norm_hex,
+                    "effect": ef,
+                    "speed": spd_val,
+                }
+                active = True
+            self._last_pushed_rgb.clear()
+
+        self.request_hardware_apply_async(force=True)
+        self._emit_state()
+        return active
+
     def clear_temporary_colors(self) -> None:
-        """Cancela qualquer cor temporária (flash ou hold) e restaura a cor base."""
+        """Cancela qualquer cor/efeito temporário (flash, hold ou toggle) e restaura a cor base."""
         with self._lock:
             if self._flash_timer is not None:
                 try:
@@ -969,30 +1217,58 @@ class X56RGBController:
                 except Exception:
                     pass
                 self._flash_timer = None
-            had_temp = (self._flash_override is not None) or bool(self._hold_rgb_stack)
+            had_temp = (
+                (self._flash_override is not None)
+                or bool(self._hold_rgb_stack)
+                or (self._toggle_override is not None)
+            )
             self._flash_override = None
             self._hold_rgb_stack.clear()
+            self._toggle_override = None
+            self._last_pushed_rgb.clear()
         if had_temp:
-            self.request_hardware_apply_async()
+            self.request_hardware_apply_async(force=True)
             self._emit_state()
 
-    def apply_to_hardware(self) -> int:
+    @staticmethod
+    def _scaled_rgb_tuple(hex_color: str, brightness: int) -> tuple[int, int, int]:
+        r, g, b, _ = parse_hex_color(hex_color)
+        scale = max(0, min(100, int(brightness))) / 100.0
+        return (
+            max(0, min(255, int(round(r * scale)))),
+            max(0, min(255, int(round(g * scale)))),
+            max(0, min(255, int(round(b * scale)))),
+        )
+
+    def apply_to_hardware(self, force: bool = True) -> int:
         """
-        Aplica a cor e brilho atuais (ou override temporário ativo) ao X56 usando AMBOS os motores disponíveis:
+        Aplica a cor/efeito e brilho atuais (ou override ativo) ao X56 usando AMBOS os motores:
           1) DirectOutput.dll (transação AddPage -> SetLed -> RemovePage) se presente
           2) USB HID Feature Report direto (MI_02: 0x09 cor + 0x01 commit) — funciona SEM drivers!
         """
         sent_do = 0
         sent_hid = 0
         errors: list[str] = []
+        now_t = time.perf_counter() - self._anim_t0
 
         with self._lock:
-            # Motor 1: DirectOutput.dll (atualiza serviço Logitech se ativo)
+            # Atualiza cor de pré-visualização ao vivo para o Dashboard
+            prev_hex, _ = self._effective_color_and_brightness_locked("throttle", t_sec=now_t)
+            self._live_preview_hex = prev_hex
+
+            # Motor 1: DirectOutput.dll
             if self._initialized and self._dll and self._devices:
                 for h_int, info in list(self._devices.items()):
-                    target_hex, target_br = self._effective_color_and_brightness_locked(info.get("role", "x56"))
+                    role = info.get("role", "x56")
+                    target_hex, target_br = self._effective_color_and_brightness_locked(role, t_sec=now_t)
+                    rgb_key = f"do:{h_int}"
+                    rgb_val = self._scaled_rgb_tuple(target_hex, target_br)
+                    if not force and self._last_pushed_rgb.get(rgb_key) == rgb_val:
+                        sent_do += 1
+                        continue
                     ok, err = self._send_directoutput_to_handle_locked(h_int, target_hex, target_br)
                     if ok:
+                        self._last_pushed_rgb[rgb_key] = rgb_val
                         sent_do += 1
                     elif err:
                         errors.append(err)
@@ -1004,11 +1280,18 @@ class X56RGBController:
             if self._hid_devices:
                 failed_hid = False
                 for dev in list(self._hid_devices):
-                    target_hex, target_br = self._effective_color_and_brightness_locked(dev.get("role", "x56"))
+                    role = dev.get("role", "x56")
+                    target_hex, target_br = self._effective_color_and_brightness_locked(role, t_sec=now_t)
+                    rgb_key = f"hid:{dev['path']}"
+                    rgb_val = self._scaled_rgb_tuple(target_hex, target_br)
+                    if not force and self._last_pushed_rgb.get(rgb_key) == rgb_val:
+                        sent_hid += 1
+                        continue
                     ok, err = send_x56_hid_rgb(
                         dev["path"], target_hex, target_br, dev.get("feature_len", 64)
                     )
                     if ok:
+                        self._last_pushed_rgb[rgb_key] = rgb_val
                         sent_hid += 1
                     else:
                         failed_hid = True
@@ -1018,12 +1301,15 @@ class X56RGBController:
                 # Se algum handle USB ficou obsoleto (replug), re-escaneia uma vez e reenvia
                 if failed_hid and sent_hid == 0:
                     self._scan_hid_devices_locked()
+                    self._last_pushed_rgb.clear()
                     for dev in list(self._hid_devices):
-                        target_hex, target_br = self._effective_color_and_brightness_locked(dev.get("role", "x56"))
+                        role = dev.get("role", "x56")
+                        target_hex, target_br = self._effective_color_and_brightness_locked(role, t_sec=now_t)
                         ok, err = send_x56_hid_rgb(
                             dev["path"], target_hex, target_br, dev.get("feature_len", 64)
                         )
                         if ok:
+                            self._last_pushed_rgb[f"hid:{dev['path']}"] = self._scaled_rgb_tuple(target_hex, target_br)
                             sent_hid += 1
                         elif err:
                             errors.append(err)
@@ -1049,11 +1335,13 @@ class X56RGBController:
         throttle_color: Optional[str] = None,
         color: Optional[str] = None,
         brightness: Optional[int] = None,
+        effect: Optional[str] = None,
+        effect_speed: Optional[int] = None,
         profile_sync: Optional[bool] = None,
         profile_colors: Optional[dict] = None,
         push: bool = True,
     ) -> dict:
-        """Atualiza cor, brilho, modo sincronizado e/ou sync por perfil e envia ao X56."""
+        """Atualiza cor, brilho, efeito animado, velocidade, sync e envia ao X56."""
         with self._lock:
             if linked is not None:
                 self.linked = bool(linked)
@@ -1076,6 +1364,17 @@ class X56RGBController:
                 except (ValueError, TypeError):
                     pass
 
+            if effect is not None:
+                self.effect = normalize_rgb_effect(effect)
+                # Ao mudar manualmente o modo RGB no Dashboard, limpa qualquer toggle anterior
+                self._toggle_override = None
+
+            if effect_speed is not None:
+                try:
+                    self.effect_speed = max(1, min(10, int(effect_speed)))
+                except (ValueError, TypeError):
+                    pass
+
             if profile_sync is not None:
                 self.profile_sync = bool(profile_sync)
 
@@ -1084,8 +1383,11 @@ class X56RGBController:
                     _, _, _, norm_v = parse_hex_color(v, fallback=DEFAULT_PROFILE_RGB_COLORS.get(k, "#00D2FF"))
                     self.profile_colors[str(k)] = norm_v
 
+            self._last_pushed_rgb.clear()
+
         if push:
-            self.apply_to_hardware()
+            self.apply_to_hardware(force=True)
+            self.request_hardware_apply_async(force=False)
         status = self.get_status()
         self._emit_state()
         return status
@@ -1101,7 +1403,8 @@ class X56RGBController:
             _, _, _, norm_hex = parse_hex_color(target)
             self.throttle_color = norm_hex
             self.stick_color = norm_hex
-        self.apply_to_hardware()
+            self._last_pushed_rgb.clear()
+        self.apply_to_hardware(force=True)
         self._emit_state()
         return True
 
@@ -1113,12 +1416,14 @@ class X56RGBController:
                 "stick_color": self.stick_color,
                 "throttle_color": self.throttle_color,
                 "brightness": self.brightness,
+                "effect": self.effect,
+                "effect_speed": self.effect_speed,
                 "profile_sync": self.profile_sync,
                 "profile_colors": dict(self.profile_colors),
             }
 
     def get_status(self) -> dict:
-        """Devolve estado completo dos dois motores RGB (USB HID Direto + DirectOutput) para o Dashboard."""
+        """Devolve estado completo dos dois motores RGB + efeito ativo para o Dashboard."""
         with self._lock:
             hid_roles = [d.get("role", "x56") for d in self._hid_devices]
             do_roles = [d.get("role", "x56") for d in self._devices.values()]
@@ -1158,10 +1463,20 @@ class X56RGBController:
                 message = f"{message} • Nota: {self._last_error}"
 
             active_temp = ""
+            active_temp_effect = ""
+            active_temp_kind = ""
             if self._flash_override is not None:
-                active_temp = self._flash_override[0]
+                active_temp = self._flash_override["hex"]
+                active_temp_effect = self._flash_override["effect"]
+                active_temp_kind = "flash"
             elif self._hold_rgb_stack:
-                active_temp = self._hold_rgb_stack[-1][1]
+                active_temp = self._hold_rgb_stack[-1]["hex"]
+                active_temp_effect = self._hold_rgb_stack[-1]["effect"]
+                active_temp_kind = "hold"
+            elif self._toggle_override is not None:
+                active_temp = self._toggle_override["hex"]
+                active_temp_effect = self._toggle_override["effect"]
+                active_temp_kind = "toggle"
 
             return {
                 "status": status_code,
@@ -1178,7 +1493,12 @@ class X56RGBController:
                 "color": self.throttle_color,
                 "stick_color": self.stick_color,
                 "throttle_color": self.throttle_color,
+                "live_preview_color": self._live_preview_hex,
+                "effect": self.effect,
+                "effect_speed": self.effect_speed,
                 "active_temp_color": active_temp,
+                "active_temp_effect": active_temp_effect,
+                "active_temp_kind": active_temp_kind,
                 "brightness": self.brightness,
                 "profile_sync": self.profile_sync,
                 "profile_colors": dict(self.profile_colors),
@@ -1208,6 +1528,8 @@ class X56RGBController:
                 self._flash_timer = None
             self._flash_override = None
             self._hold_rgb_stack.clear()
+            self._toggle_override = None
+            self._last_pushed_rgb.clear()
             if self._dll and self._initialized:
                 try:
                     self._dll.DirectOutput_Deinitialize()

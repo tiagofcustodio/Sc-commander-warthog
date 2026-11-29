@@ -143,14 +143,55 @@ class SwitchEngine:
                 self.x56_rgb.set_action_hold_color(h["action_id"], None)
         release_all_held_inputs()
 
-    def _trigger_temp_rgb(self, hex_color: str, duration_ms: int = 1200):
+    def _trigger_temp_rgb(
+        self,
+        hex_color: str,
+        duration_ms: int = 1200,
+        effect: str = "solid",
+        rgb_mode: str = "timed",
+        action_id: str = "",
+    ):
         if not self.x56_rgb:
             return
         col = str(hex_color or "").strip()
-        if not col:
+        ef = str(effect or "solid").strip().lower()
+        if not col and ef == "solid":
+            return
+        mode = str(rgb_mode or "timed").strip().lower()
+        if mode == "toggle" and action_id:
+            self.x56_rgb.toggle_action_color(action_id, col or "#00D2FF", effect=ef)
             return
         dur = max(250, int(duration_ms or 1200))
-        self.x56_rgb.trigger_temporary_color(col, dur)
+        self.x56_rgb.trigger_temporary_color(col or "#00D2FF", dur, effect=ef)
+
+    def _trigger_mapping_rgb(self, action_id: str, mapping: dict, is_continuous_hold: bool = False) -> bool:
+        """
+        Ativa o efeito RGB configurado na ação (Fixo, Respirar Vermelho, Quantum Azul Estrelado, etc.)
+        em modo Temporizado, Enquanto Premido ou Toggle ON/OFF.
+        Retorna True se ativou modo 'while_held' (para libertar quando soltar o botão).
+        """
+        if not self.x56_rgb or not mapping:
+            return False
+        col = str(mapping.get("rgb_color", "") or "").strip()
+        ef = str(mapping.get("rgb_effect", "solid") or "solid").strip().lower()
+        if not col and ef == "solid":
+            return False
+        try:
+            dur = int(mapping.get("rgb_duration_ms", 1200) if mapping.get("rgb_duration_ms") is not None else 1200)
+        except (TypeError, ValueError):
+            dur = 1200
+        mode = str(mapping.get("rgb_mode", "") or "").strip().lower()
+        if mode not in ("timed", "while_held", "toggle"):
+            mode = "while_held" if dur == 0 else "timed"
+
+        if mode == "toggle":
+            self.x56_rgb.toggle_action_color(action_id, col or "#00D2FF", effect=ef)
+            return False
+        if mode == "while_held" and is_continuous_hold:
+            self.x56_rgb.set_action_hold_color(action_id, col or "#00D2FF", effect=ef)
+            return True
+        self.x56_rgb.trigger_temporary_color(col or "#00D2FF", max(250, dur or 1500), effect=ef)
+        return False
 
     def _execute_mode_action(self, action_id: str, mode_action: str, desc: str) -> bool:
         """Executa troca ou ciclo de Modo a partir de QUALQUER botão configurado com mode_action."""
@@ -475,8 +516,7 @@ class SwitchEngine:
                 return
             if mode_action:
                 self._execute_mode_action(act_id, mode_action, desc)
-                if m.get("rgb_color"):
-                    self._trigger_temp_rgb(m.get("rgb_color", ""), m.get("rgb_duration_ms", 1200))
+                self._trigger_mapping_rgb(act_id, m, is_continuous_hold=False)
                 return
             if key or macro_id:
                 self._dispatch_action(act_id, desc)
@@ -598,6 +638,7 @@ class SwitchEngine:
             loop_delay_ms = 300
 
         macro_rgb = str(macro.get("rgb_color", "") or "").strip()
+        macro_rgb_eff = str(macro.get("rgb_effect", "solid") or "solid").strip().lower()
         try:
             macro_rgb_dur = int(macro.get("rgb_duration_ms", 1200))
         except (TypeError, ValueError):
@@ -618,7 +659,8 @@ class SwitchEngine:
 
             stop_event = threading.Event()
             total_runs = 1 if loop_mode == "once" else (loop_count if loop_mode == "count" else None)
-            rgb_hold_id = f"macro_loop:{macro_id}" if (macro_rgb and (macro_rgb_dur == 0 or loop_mode in ("toggle", "while_held"))) else None
+            has_macro_rgb = bool(macro_rgb or macro_rgb_eff != "solid")
+            rgb_hold_id = f"macro_loop:{macro_id}" if (has_macro_rgb and (macro_rgb_dur == 0 or loop_mode in ("toggle", "while_held"))) else None
 
             state_rec = {
                 "macro_id": macro_id,
@@ -635,9 +677,9 @@ class SwitchEngine:
                 self._active_loops[macro_id] = state_rec
 
         if rgb_hold_id and self.x56_rgb:
-            self.x56_rgb.set_action_hold_color(rgb_hold_id, macro_rgb)
-        elif macro_rgb:
-            self._trigger_temp_rgb(macro_rgb, macro_rgb_dur)
+            self.x56_rgb.set_action_hold_color(rgb_hold_id, macro_rgb or "#00D2FF", effect=macro_rgb_eff)
+        elif has_macro_rgb:
+            self._trigger_temp_rgb(macro_rgb or "#00D2FF", macro_rgb_dur, effect=macro_rgb_eff)
 
         if loop_mode != "once":
             self._emit_loops_changed()
@@ -744,15 +786,10 @@ class SwitchEngine:
         key = str(mapping.get("key", "")).strip().upper()
         mods = normalize_modifiers(mapping.get("modifiers", []))
         desc = mapping.get("desc", fallback_desc)
-        rgb_col = str(mapping.get("rgb_color", "") or "").strip()
-        try:
-            rgb_dur = int(mapping.get("rgb_duration_ms", 0) if mapping.get("rgb_duration_ms") is not None else 0)
-        except (TypeError, ValueError):
-            rgb_dur = 0
 
         if is_down:
             inj, reason = send_key_state(key, True, mods)
-            rgb_is_hold = bool(rgb_col and rgb_dur == 0)
+            rgb_is_hold = self._trigger_mapping_rgb(action_id, mapping, is_continuous_hold=True)
             with self._active_holds_lock:
                 self._active_holds[btn_key] = {
                     "action_id": action_id,
@@ -761,11 +798,6 @@ class SwitchEngine:
                     "down_ts": time.perf_counter(),
                     "rgb_hold": rgb_is_hold,
                 }
-            if rgb_col:
-                if rgb_is_hold and self.x56_rgb:
-                    self.x56_rgb.set_action_hold_color(action_id, rgb_col)
-                else:
-                    self._trigger_temp_rgb(rgb_col, rgb_dur or 1200)
             if self.on_action_triggered:
                 combo = f"{_format_combo(key, mods)} (HOLD)"
                 self.on_action_triggered(action_id, _tag_guard_reason(combo, inj, reason), desc)
@@ -845,8 +877,7 @@ class SwitchEngine:
             if has_binding:
                 self._dispatch_action(action_id, fallback_desc)
             elif self.on_action_triggered:
-                if mapping.get("rgb_color"):
-                    self._trigger_temp_rgb(mapping.get("rgb_color", ""), mapping.get("rgb_duration_ms", 1200))
+                self._trigger_mapping_rgb(action_id, mapping, is_continuous_hold=False)
                 self.on_action_triggered(action_id, fallback_name or "Nativo XML", fallback_desc)
             return
 
@@ -881,9 +912,7 @@ class SwitchEngine:
         if not mapping:
             return
 
-        rgb_col = str(mapping.get("rgb_color", "") or "").strip()
-        if rgb_col:
-            self._trigger_temp_rgb(rgb_col, int(mapping.get("rgb_duration_ms") or 1200))
+        self._trigger_mapping_rgb(action_id, mapping, is_continuous_hold=False)
 
         long_macro = (mapping.get("long_macro_id") or "").strip()
         if long_macro and long_macro in self.macros:
@@ -950,10 +979,8 @@ class SwitchEngine:
         if not mapping:
             return
 
-        # RGB temporário por ação (dispara sempre em paralelo, sem atrasar a tecla!)
-        rgb_col = str(mapping.get("rgb_color", "") or "").strip()
-        if rgb_col:
-            self._trigger_temp_rgb(rgb_col, int(mapping.get("rgb_duration_ms") or 1200))
+        # RGB temporário / animado / toggle por ação (dispara sempre em paralelo, sem atrasar a tecla!)
+        self._trigger_mapping_rgb(action_id, mapping, is_continuous_hold=False)
 
         # Troca de Modo configurável em qualquer botão
         mode_action = str(mapping.get("mode_action", "") or "").strip()

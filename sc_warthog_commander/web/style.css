@@ -2311,3 +2311,49 @@ input[type="range"] {
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+
+/* ==========================================================================
+   v6.1 X56 RGB ANIMATED EFFECTS & UPDATE CONFIRMATION BUTTON
+   ========================================================================== */
+.x56-effect-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.x56-preset-chip.fx {
+  border-color: rgba(168, 85, 247, 0.35);
+  background: rgba(168, 85, 247, 0.10);
+  color: #e9d5ff;
+}
+.x56-preset-chip.fx:hover {
+  border-color: var(--mil-amber);
+  background: rgba(240, 164, 38, 0.18);
+  color: #fff;
+}
+
+.modal-rgb-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.x56-temp-badge {
+  cursor: pointer;
+}
+.x56-temp-badge:hover {
+  filter: brightness(1.2);
+}
+
+#btn-check-update-top.has-update {
+  color: #fff !important;
+  border-color: rgba(240, 164, 38, 0.9) !important;
+  background: rgba(240, 164, 38, 0.25) !important;
+  animation: pulseUpdateBtn 1.5s infinite ease-in-out;
+}
+@keyframes pulseUpdateBtn {
+  0%, 100% { box-shadow: 0 0 6px rgba(240, 164, 38, 0.35); }
+  50% { box-shadow: 0 0 16px rgba(240, 164, 38, 0.85); }
+}

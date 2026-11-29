@@ -143,6 +143,11 @@ def _normalize_mapping_entry(action_id: str, raw: dict, current: Optional[dict] 
     else:
         rgb_dur_val = _safe_int(rgb_dur_raw, 1200, minimum=0)
 
+    rgb_effect = str(raw.get("rgb_effect", cur.get("rgb_effect", "solid")) or "solid").strip().lower()
+    rgb_mode = str(raw.get("rgb_mode", cur.get("rgb_mode", "")) or "").strip().lower()
+    if rgb_mode not in ("timed", "while_held", "toggle"):
+        rgb_mode = "while_held" if rgb_dur_val == 0 else "timed"
+
     return {
         "key": str(raw.get("key", cur.get("key", "")) or "").strip().upper(),
         "modifiers": normalize_modifiers(raw.get("modifiers", cur.get("modifiers", []))),
@@ -151,6 +156,8 @@ def _normalize_mapping_entry(action_id: str, raw: dict, current: Optional[dict] 
         "press_mode": press_mode,
         "mode_action": str(raw.get("mode_action", cur.get("mode_action", "")) or "").strip(),
         "rgb_color": str(raw.get("rgb_color", cur.get("rgb_color", "")) or "").strip(),
+        "rgb_effect": rgb_effect,
+        "rgb_mode": rgb_mode,
         "rgb_duration_ms": rgb_dur_val,
         "macro_id": str(raw.get("macro_id", cur.get("macro_id", "")) or "").strip(),
         "long_key": str(raw.get("long_key", cur.get("long_key", "")) or "").strip().upper(),

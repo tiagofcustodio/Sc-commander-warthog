@@ -183,6 +183,8 @@ def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
         stick_color=rgb_cfg.get("stick_color", "#00D2FF"),
         throttle_color=rgb_cfg.get("throttle_color", "#00D2FF"),
         brightness=rgb_cfg.get("brightness", 80),
+        effect=rgb_cfg.get("effect", "solid"),
+        effect_speed=rgb_cfg.get("effect_speed", 5),
         profile_sync=rgb_cfg.get("profile_sync", False),
         profile_colors=rgb_cfg.get("profile_colors"),
         push=True,
@@ -705,6 +707,7 @@ async def websocket_endpoint(websocket: WebSocket):
     await websocket.send_text(json.dumps({
         "type": "update_status",
         **latest_update_info,
+        "prompt_user": bool(latest_update_info.get("update_available")),
         "auto_check_updates": config.get("auto_check_updates", True),
         "update_source": config.get("update_source", "")
     }))
@@ -877,6 +880,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     stick_color=data.get("stick_color") if "stick_color" in data else None,
                     throttle_color=data.get("throttle_color") if "throttle_color" in data else None,
                     brightness=data.get("brightness") if "brightness" in data else None,
+                    effect=data.get("effect") if "effect" in data else None,
+                    effect_speed=data.get("effect_speed") if "effect_speed" in data else None,
                     profile_sync=data.get("profile_sync") if "profile_sync" in data else None,
                     profile_colors=data.get("profile_colors") if "profile_colors" in data else None,
                     push=True,
@@ -895,6 +900,16 @@ async def websocket_endpoint(websocket: WebSocket):
                         "text": f"X56 RGB: {lbl} ({st['brightness']}%)",
                         "key_hit": "🌈 RGB APLICADO" if st["status"] == "ready" else "🌈 GUARDADO"
                     })
+
+            elif msg_type == "clear_x56_rgb_temp":
+                x56_rgb.clear_temporary_colors()
+                await hub.broadcast({"type": "x56_rgb_status", **x56_rgb.get_status()})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": "X56 RGB: Cor/efeito temporário limpo — restaurada cor base.",
+                    "key_hit": "🌈 BASE RESTAURADA"
+                })
 
             elif msg_type == "rescan_x56_rgb":
                 st = await asyncio.to_thread(x56_rgb.rescan, watcher.detected_devices)
@@ -916,9 +931,10 @@ async def websocket_endpoint(websocket: WebSocket):
                 act_id = data.get("action_id")
                 if data.get("preview"):
                     p_rgb = str(data.get("rgb_color", "") or "").strip()
-                    p_rgb_dur = max(300, int(data.get("rgb_duration_ms") or 1200))
-                    if p_rgb:
-                        x56_rgb.trigger_temporary_color(p_rgb, p_rgb_dur)
+                    p_rgb_eff = str(data.get("rgb_effect", "solid") or "solid").strip().lower()
+                    p_rgb_dur = max(300, int(data.get("rgb_duration_ms") or 2500))
+                    if p_rgb or p_rgb_eff != "solid":
+                        x56_rgb.trigger_temporary_color(p_rgb or "#00D2FF", p_rgb_dur, effect=p_rgb_eff)
                     p_key = str(data.get("key", "") or "").strip().upper()
                     p_mods = normalize_modifiers(data.get("modifiers") or [])
                     p_hold = max(20, int(data.get("hold_ms") or 60))
@@ -933,13 +949,13 @@ async def websocket_endpoint(websocket: WebSocket):
                             "text": f"Teste Manual [{act_id or p_key}]",
                             "key_hit": f"{mod_str}{p_key} ({p_hold}ms){tag}"
                         })
-                    elif p_rgb:
+                    elif p_rgb or p_rgb_eff != "solid":
                         await hub.broadcast({
                             "type": "log",
                             "timestamp": time.strftime("%H:%M:%S"),
                             "action_id": act_id or "PREVIEW_RGB",
-                            "text": f"Teste RGB Temporário [{act_id or 'X56'}]",
-                            "key_hit": f"🌈 {p_rgb} ({p_rgb_dur}ms)"
+                            "text": f"Teste RGB [{p_rgb_eff}] no X56",
+                            "key_hit": f"🌈 {p_rgb or p_rgb_eff} ({p_rgb_dur}ms)"
                         })
                 else:
                     mode_btn_map = {"X56_THR_34": 34, "X56_THR_35": 35, "X56_THR_36": 36}
@@ -1086,6 +1102,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         "loop_count": loop_count,
                         "loop_delay_ms": loop_delay_ms,
                         "rgb_color": str(macro.get("rgb_color", "") or "").strip(),
+                        "rgb_effect": str(macro.get("rgb_effect", "solid") or "solid").strip().lower(),
                         "rgb_duration_ms": rgb_dur,
                         "steps": clean_steps,
                     }
@@ -1183,13 +1200,32 @@ async def websocket_endpoint(websocket: WebSocket):
                 await hub.broadcast({
                     "type": "update_status",
                     **latest_update_info,
+                    "prompt_user": bool(res.get("update_available")),
+                    "manual_check": True,
                     "auto_check_updates": config.get("auto_check_updates", True),
                     "update_source": config.get("update_source", "")
+                })
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Atualizações: {res.get('message', '')}",
+                    "key_hit": "⬆️ UPDATE DISPONÍVEL" if res.get("update_available") else "✅ ATUALIZADO"
                 })
 
             elif msg_type == "apply_update":
                 dl_url = str(data.get("download_url") or latest_update_info.get("download_url", "")).strip()
-                res = await asyncio.to_thread(apply_update, dl_url)
+                exp_sha = str(data.get("remote_blob_sha") or latest_update_info.get("remote_blob_sha", "")).strip()
+                await hub.broadcast({
+                    "type": "update_applying",
+                    "message": "⏳ A descarregar atualização do GitHub e validar integridade..."
+                })
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": "A descarregar nova versão do GitHub...",
+                    "key_hit": "⬇️ DOWNLOAD"
+                })
+                res = await asyncio.to_thread(apply_update, dl_url, exp_sha)
                 await hub.broadcast({
                     "type": "update_applied",
                     **res
@@ -1198,7 +1234,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     "type": "log",
                     "timestamp": time.strftime("%H:%M:%S"),
                     "text": f"Updater: {res.get('message', '')}",
-                    "key_hit": "✅ ATUALIZADO" if res.get("ok") else "⚠️ AVISO"
+                    "key_hit": "✅ A REINICIAR..." if res.get("ok") else "⚠️ AVISO"
                 })
 
             elif msg_type == "create_app_backup":
@@ -1435,39 +1471,28 @@ def run_glassmorphism_app():
     tray.start()
 
     def _bg_update_loop():
-        # Verifica ao arrancar (após 3s) e depois a cada 15 minutos enquanto o programa corre
+        # Verifica ao arrancar (após 3s) e depois a cada 15 minutos — PERGUNTA SEMPRE ao utilizador antes de atualizar!
         time.sleep(3.0)
         while True:
             if config.get("auto_check_updates", True):
                 res = check_for_updates(config.get("update_source", ""))
                 latest_update_info.clear()
                 latest_update_info.update(res)
+                has_upd = bool(res.get("update_available"))
                 broadcast_threadsafe({
                     "type": "update_status",
                     **latest_update_info,
+                    "prompt_user": has_upd,
                     "auto_check_updates": config.get("auto_check_updates", True),
                     "update_source": config.get("update_source", "")
                 })
-                # Em modo executável (.exe), aplica automaticamente qualquer novo commit do GitHub!
-                if (
-                    getattr(sys, "frozen", False)
-                    and res.get("update_available")
-                    and res.get("download_url")
-                    and config.get("auto_apply_updates", True)
-                ):
+                if has_upd:
                     broadcast_threadsafe({
-                        "type": "action",
-                        "action_id": "AUTO_UPDATE",
-                        "key": "GITHUB",
-                        "desc": f"⬆️ Nova atualização detetada ({res.get('commit_sha', '')}) — a descarregar e reiniciar automaticamente...",
-                        "time": time.strftime("%H:%M:%S")
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": f"⬆️ Nova atualização detetada ({res.get('latest_version', '')}): {res.get('changelog', '')}",
+                        "key_hit": "⬆️ CONFIRMAR UPDATE"
                     })
-                    apply_res = apply_update(
-                        res.get("download_url", ""),
-                        expected_blob_sha=res.get("remote_blob_sha", "")
-                    )
-                    if apply_res.get("ok"):
-                        return
             time.sleep(900.0)  # Re-verifica a cada 15 minutos
 
     threading.Thread(target=_bg_update_loop, daemon=True).start()

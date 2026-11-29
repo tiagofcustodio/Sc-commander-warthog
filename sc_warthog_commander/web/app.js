@@ -555,6 +555,10 @@ function handleServerMessage(data) {
       applyUpdateStatus(data);
       break;
 
+    case 'update_applying':
+      onUpdateApplying(data);
+      break;
+
     case 'update_applied':
       onUpdateApplied(data);
       break;
@@ -1102,9 +1106,11 @@ function getKeyBadgeHtml(actionId) {
     const lLabel = (m.long_macro_id && cachedMacros[m.long_macro_id]) ? '⚡HOLD' : `⏱️${m.long_key}`;
     html += ` <span class="key-badge hold-pill" style="font-size:9.5px; padding:2px 5px;" title="Ação Dupla: Pressão Longa (${m.long_threshold_ms || 450}ms)">${lLabel}</span>`;
   }
-  if (m.rgb_color && m.rgb_color.trim()) {
-    const durTxt = Number(m.rgb_duration_ms) === 0 ? 'enquanto premido' : `${m.rgb_duration_ms || 1200}ms`;
-    html += `<span class="rgb-action-dot" style="background:${m.rgb_color}; box-shadow:0 0 6px ${m.rgb_color};" title="RGB Temporário X56: ${m.rgb_color} (${durTxt})"></span>`;
+  if ((m.rgb_color && m.rgb_color.trim()) || (m.rgb_effect && m.rgb_effect !== 'solid')) {
+    const ef = m.rgb_effect || 'solid';
+    const col = m.rgb_color || '#00D2FF';
+    const modeLbl = m.rgb_mode === 'toggle' ? 'Toggle' : (m.rgb_mode === 'while_held' || Number(m.rgb_duration_ms) === 0 ? 'Hold' : `${m.rgb_duration_ms || 1200}ms`);
+    html += `<span class="rgb-action-dot" style="background:${col}; box-shadow:0 0 6px ${col};" title="RGB X56: ${ef} • ${col} (${modeLbl})"></span>`;
   }
   return html;
 }
@@ -2536,9 +2542,11 @@ function renderMatrixRows() {
     let modeCell = pm === 'pulse'
       ? `⚡ ${m.hold_ms || 60}ms`
       : (pm === 'hold' ? '✊ Contínuo' : (hasLong ? `⏱️ Duplo (${m.hold_ms || 60}ms)` : '✊ Auto-Contínuo'));
-    if (m.rgb_color && m.rgb_color.trim()) {
-      const dTxt = Number(m.rgb_duration_ms) === 0 ? 'Hold' : `${m.rgb_duration_ms || 1200}ms`;
-      modeCell += ` <span class="rgb-action-dot" style="background:${m.rgb_color}; box-shadow:0 0 6px ${m.rgb_color};" title="RGB Temp: ${m.rgb_color} (${dTxt})"></span>`;
+    if ((m.rgb_color && m.rgb_color.trim()) || (m.rgb_effect && m.rgb_effect !== 'solid')) {
+      const col = m.rgb_color || '#00D2FF';
+      const ef = m.rgb_effect || 'solid';
+      const dTxt = m.rgb_mode === 'toggle' ? 'Toggle' : (m.rgb_mode === 'while_held' || Number(m.rgb_duration_ms) === 0 ? 'Hold' : `${m.rgb_duration_ms || 1200}ms`);
+      modeCell += ` <span class="rgb-action-dot" style="background:${col}; box-shadow:0 0 6px ${col};" title="RGB X56: ${ef} (${dTxt})"></span>`;
     }
 
     tr.innerHTML = `
@@ -2615,6 +2623,7 @@ function toggleModalRgbInputs() {
   const chk = document.getElementById('modal-chk-rgb-temp');
   const row = document.getElementById('modal-rgb-controls-row');
   const col = document.getElementById('modal-input-rgb-color');
+  const eff = document.getElementById('modal-select-rgb-effect');
   const mode = document.getElementById('modal-select-rgb-mode');
   const msInp = document.getElementById('modal-input-rgb-ms');
   const msWrap = document.getElementById('modal-rgb-ms-wrap');
@@ -2622,9 +2631,10 @@ function toggleModalRgbInputs() {
 
   if (row) row.style.opacity = enabled ? '1' : '0.45';
   if (col) col.disabled = !enabled;
+  if (eff) eff.disabled = !enabled;
   if (mode) mode.disabled = !enabled;
   if (msInp) msInp.disabled = !enabled;
-  if (msWrap) msWrap.style.display = (mode && mode.value === 'while_held') ? 'none' : 'flex';
+  if (msWrap) msWrap.style.display = (mode && mode.value !== 'timed') ? 'none' : 'flex';
 }
 
 function setModalRgbQuick(hex) {
@@ -2632,6 +2642,23 @@ function setModalRgbQuick(hex) {
   const col = document.getElementById('modal-input-rgb-color');
   if (chk) chk.checked = true;
   if (col) col.value = hex;
+  toggleModalRgbInputs();
+  updateModalPreview();
+}
+
+function setModalRgbPreset(hex, effect, mode, durMs = 3000) {
+  initAudio();
+  playCockpitSound('chirp');
+  const chk = document.getElementById('modal-chk-rgb-temp');
+  const col = document.getElementById('modal-input-rgb-color');
+  const eff = document.getElementById('modal-select-rgb-effect');
+  const selMode = document.getElementById('modal-select-rgb-mode');
+  const msInp = document.getElementById('modal-input-rgb-ms');
+  if (chk) chk.checked = true;
+  if (col) col.value = hex;
+  if (eff) eff.value = effect || 'solid';
+  if (selMode) selMode.value = mode || 'timed';
+  if (msInp) msInp.value = durMs || 3000;
   toggleModalRgbInputs();
   updateModalPreview();
 }
@@ -2662,17 +2689,20 @@ function openKeyEditorModal(actionId) {
   const selModeAct = document.getElementById('modal-select-mode-action');
   if (selModeAct) selModeAct.value = m.mode_action || '';
 
-  // RGB Temporário X56
-  const hasRgb = Boolean(m.rgb_color && m.rgb_color.trim());
+  // RGB Temporário / Animado X56
+  const hasRgb = Boolean((m.rgb_color && m.rgb_color.trim()) || (m.rgb_effect && m.rgb_effect !== 'solid'));
   const chkRgb = document.getElementById('modal-chk-rgb-temp');
   const inpRgb = document.getElementById('modal-input-rgb-color');
+  const selRgbEff = document.getElementById('modal-select-rgb-effect');
   const selRgbMode = document.getElementById('modal-select-rgb-mode');
   const inpRgbMs = document.getElementById('modal-input-rgb-ms');
   if (chkRgb) chkRgb.checked = hasRgb;
-  if (inpRgb) inpRgb.value = hasRgb ? m.rgb_color : '#FF1E2D';
-  const durVal = (m.rgb_duration_ms !== undefined && m.rgb_duration_ms !== null) ? Number(m.rgb_duration_ms) : 1200;
-  if (selRgbMode) selRgbMode.value = (hasRgb && durVal === 0) ? 'while_held' : 'timed';
-  if (inpRgbMs) inpRgbMs.value = durVal > 0 ? durVal : 1200;
+  if (inpRgb) inpRgb.value = (m.rgb_color && m.rgb_color.trim()) ? m.rgb_color : '#FF1E2D';
+  if (selRgbEff) selRgbEff.value = m.rgb_effect || 'solid';
+  const durVal = (m.rgb_duration_ms !== undefined && m.rgb_duration_ms !== null) ? Number(m.rgb_duration_ms) : 3000;
+  const rgbModeVal = m.rgb_mode || ((hasRgb && durVal === 0) ? 'while_held' : 'timed');
+  if (selRgbMode) selRgbMode.value = ['timed', 'while_held', 'toggle'].includes(rgbModeVal) ? rgbModeVal : 'timed';
+  if (inpRgbMs) inpRgbMs.value = durVal > 0 ? durVal : 3000;
   toggleModalRgbInputs();
 
   const longKeyEl = document.getElementById('modal-input-long-key');
@@ -2945,9 +2975,10 @@ function saveModalKey() {
 
   const rgbEnabled = !!document.getElementById('modal-chk-rgb-temp')?.checked;
   const rgbColor = rgbEnabled ? (document.getElementById('modal-input-rgb-color')?.value || '#FF1E2D').toUpperCase() : '';
-  const rgbMode = document.getElementById('modal-select-rgb-mode')?.value || 'timed';
+  const rgbEffect = rgbEnabled ? (document.getElementById('modal-select-rgb-effect')?.value || 'solid') : 'solid';
+  const rgbMode = rgbEnabled ? (document.getElementById('modal-select-rgb-mode')?.value || 'timed') : 'timed';
   const rgbDurationMs = rgbEnabled
-    ? (rgbMode === 'while_held' ? 0 : Math.max(200, parseInt(document.getElementById('modal-input-rgb-ms')?.value || '1200', 10) || 1200))
+    ? (rgbMode === 'while_held' ? 0 : Math.max(200, parseInt(document.getElementById('modal-input-rgb-ms')?.value || '3000', 10) || 3000))
     : 1200;
 
   const macroId = (document.getElementById('modal-select-macro')?.value || '').trim();
@@ -2965,6 +2996,8 @@ function saveModalKey() {
     press_mode: pressMode,
     mode_action: modeAction,
     rgb_color: rgbColor,
+    rgb_effect: rgbEffect,
+    rgb_mode: rgbMode,
     rgb_duration_ms: rgbDurationMs,
     macro_id: macroId,
     long_key: longKey,
@@ -3054,7 +3087,8 @@ function testModalKey() {
     const mods = _readModalMods(LR_MOD_FIELDS);
     const rgbOn = !!document.getElementById('modal-chk-rgb-temp')?.checked;
     const rgbColor = rgbOn ? (document.getElementById('modal-input-rgb-color')?.value || '') : '';
-    const rgbDur = rgbOn ? (parseInt(document.getElementById('modal-input-rgb-ms')?.value || '1200', 10) || 1200) : 0;
+    const rgbEffect = rgbOn ? (document.getElementById('modal-select-rgb-effect')?.value || 'solid') : 'solid';
+    const rgbDur = rgbOn ? (parseInt(document.getElementById('modal-input-rgb-ms')?.value || '3000', 10) || 3000) : 0;
     ws.send(JSON.stringify({
       type: 'trigger_action',
       action_id: editingActionId,
@@ -3063,6 +3097,7 @@ function testModalKey() {
       modifiers: mods,
       hold_ms: hold,
       rgb_color: rgbColor,
+      rgb_effect: rgbEffect,
       rgb_duration_ms: rgbDur
     }));
   }
@@ -3189,8 +3224,10 @@ function updateMacroLoopControlsUI() {
 function toggleMacroRgbInputs() {
   const on = !!document.getElementById('macro-chk-rgb')?.checked;
   const col = document.getElementById('macro-input-rgb-color');
+  const eff = document.getElementById('macro-select-rgb-effect');
   const ms = document.getElementById('macro-input-rgb-ms');
   if (col) col.disabled = !on;
+  if (eff) eff.disabled = !on;
   if (ms) ms.disabled = !on;
 }
 
@@ -3294,7 +3331,8 @@ function createNewMacro() {
   const ldEl = document.getElementById('macro-input-loop-delay'); if (ldEl) ldEl.value = 300;
   const rChk = document.getElementById('macro-chk-rgb'); if (rChk) rChk.checked = false;
   const rCol = document.getElementById('macro-input-rgb-color'); if (rCol) rCol.value = '#FF1E2D';
-  const rMs = document.getElementById('macro-input-rgb-ms'); if (rMs) rMs.value = 1500;
+  const rEff = document.getElementById('macro-select-rgb-effect'); if (rEff) rEff.value = 'solid';
+  const rMs = document.getElementById('macro-input-rgb-ms'); if (rMs) rMs.value = 2500;
   updateMacroLoopControlsUI();
   toggleMacroRgbInputs();
   renderMacroSteps();
@@ -3322,13 +3360,15 @@ function openMacroEditor(macroId) {
   if (lcEl) lcEl.value = m.loop_count || 2;
   const ldEl = document.getElementById('macro-input-loop-delay');
   if (ldEl) ldEl.value = m.loop_delay_ms ?? 300;
-  const hasRgb = Boolean(m.rgb_color && m.rgb_color.trim());
+  const hasRgb = Boolean((m.rgb_color && m.rgb_color.trim()) || (m.rgb_effect && m.rgb_effect !== 'solid'));
   const rChk = document.getElementById('macro-chk-rgb');
   const rCol = document.getElementById('macro-input-rgb-color');
+  const rEff = document.getElementById('macro-select-rgb-effect');
   const rMs = document.getElementById('macro-input-rgb-ms');
   if (rChk) rChk.checked = hasRgb;
-  if (rCol) rCol.value = hasRgb ? m.rgb_color : '#FF1E2D';
-  if (rMs) rMs.value = (m.rgb_duration_ms !== undefined && m.rgb_duration_ms !== null) ? m.rgb_duration_ms : 1500;
+  if (rCol) rCol.value = (m.rgb_color && m.rgb_color.trim()) ? m.rgb_color : '#FF1E2D';
+  if (rEff) rEff.value = m.rgb_effect || 'solid';
+  if (rMs) rMs.value = (m.rgb_duration_ms !== undefined && m.rgb_duration_ms !== null) ? m.rgb_duration_ms : 2500;
   updateMacroLoopControlsUI();
   toggleMacroRgbInputs();
   renderMacroSteps();
@@ -3377,7 +3417,8 @@ function saveCurrentMacro() {
   const loopDelay = Math.max(0, parseInt(document.getElementById('macro-input-loop-delay')?.value || '300', 10) || 0);
   const rgbOn = !!document.getElementById('macro-chk-rgb')?.checked;
   const rgbColor = rgbOn ? (document.getElementById('macro-input-rgb-color')?.value || '#FF1E2D').toUpperCase() : '';
-  const rgbDur = rgbOn ? Math.max(0, parseInt(document.getElementById('macro-input-rgb-ms')?.value || '1500', 10) || 0) : 1200;
+  const rgbEffect = rgbOn ? (document.getElementById('macro-select-rgb-effect')?.value || 'solid') : 'solid';
+  const rgbDur = rgbOn ? Math.max(0, parseInt(document.getElementById('macro-input-rgb-ms')?.value || '2500', 10) || 0) : 1200;
 
   const macro = {
     id: editingMacroId,
@@ -3388,6 +3429,7 @@ function saveCurrentMacro() {
     loop_count: loopCount,
     loop_delay_ms: loopDelay,
     rgb_color: rgbColor,
+    rgb_effect: rgbEffect,
     rgb_duration_ms: rgbDur,
     steps: editingMacroSteps.filter(s => s.key && s.key.trim())
   };
@@ -4952,25 +4994,50 @@ function renderX56RgbUI() {
   if (chkLink) chkLink.checked = linked;
   if (chkSync) chkSync.checked = !!st.profile_sync;
 
-  // Destaca a borda esquerda do painel com a cor RGB ativa (ou cor temporária de ação se ativa!)
+  const selEff = document.getElementById('x56-rgb-effect');
+  const slSpd = document.getElementById('x56-rgb-speed');
+  const lblSpd = document.getElementById('x56-rgb-speed-val');
+  if (selEff && st.effect) selEff.value = st.effect;
+  if (slSpd && st.effect_speed !== undefined) slSpd.value = st.effect_speed;
+  if (lblSpd && st.effect_speed !== undefined) lblSpd.textContent = String(st.effect_speed);
+
+  // Destaca a borda esquerda e orb com a cor viva (incluindo frames de animações + overrides de ação!)
   const tempBadge = document.getElementById('x56-rgb-temp-badge');
   const activeTemp = (st.active_temp_color || '').trim().toUpperCase();
+  const activeTempEff = (st.active_temp_effect || '').trim();
+  const activeTempKind = (st.active_temp_kind || '').trim();
+  const effShortNames = {
+    solid: 'FIXO',
+    breathing: '🫁 RESPIRAR',
+    quantum_starlight: '🌌 QUANTUM',
+    missile_lock: '🚀 MÍSSIL',
+    afterburner: '🔥 CHAMA',
+    radar_scan: '📡 RADAR',
+    strobe: '⚡ STROBE',
+    police_alert: '🚨 ALERTA',
+    rainbow_nebula: '🌈 NEBULOSA'
+  };
   if (tempBadge) {
-    if (activeTemp) {
+    if (activeTemp || (activeTempEff && activeTempEff !== 'solid')) {
+      const liveCol = (st.live_preview_color || activeTemp || '#00D2FF').toUpperCase();
       tempBadge.classList.remove('hidden');
-      tempBadge.textContent = `⚡ ${activeTemp}`;
-      tempBadge.style.background = activeTemp;
-      tempBadge.style.boxShadow = `0 0 10px ${activeTemp}`;
+      const kindTag = activeTempKind === 'toggle' ? ' ✕' : '';
+      tempBadge.textContent = `${effShortNames[activeTempEff] || activeTemp}${kindTag}`;
+      tempBadge.style.background = liveCol;
+      tempBadge.style.boxShadow = `0 0 10px ${liveCol}`;
     } else {
       tempBadge.classList.add('hidden');
     }
   }
-  const displayAccent = activeTemp || thrHex;
+  const liveAccent = (st.live_preview_color || activeTemp || thrHex).toUpperCase();
+  if (st.effect && st.effect !== 'solid') {
+    _paintRgbOrb('x56-rgb-orb-unified', liveAccent, br);
+  }
   const container = document.getElementById('panel-lighting-container');
   const pX56 = document.getElementById('panel-x56-rgb');
   if (container && pX56 && pX56.style.display !== 'none') {
-    container.style.borderLeft = ((br > 0 || activeTemp) && displayAccent !== '#000000')
-      ? `3px solid ${displayAccent}`
+    container.style.borderLeft = ((br > 0 || activeTemp) && liveAccent !== '#000000')
+      ? `3px solid ${liveAccent}`
       : '3px solid rgba(112, 198, 226, 0.25)';
   }
 }
@@ -5068,14 +5135,65 @@ function applyX56RgbPreset(hex, forcedBrightness, label) {
   x56RgbState.throttle_color = norm;
   x56RgbState.stick_color = norm;
   x56RgbState.brightness = nextBr;
+  x56RgbState.effect = 'solid';
   renderX56RgbUI();
 
   _sendX56RgbUpdate({
     color: norm,
     brightness: nextBr,
+    effect: 'solid',
     log_event: true,
     preset_label: label || norm
   }, true);
+}
+
+function onX56RgbEffectChange(effectVal) {
+  initAudio();
+  playCockpitSound('chirp');
+  x56RgbState.effect = effectVal || 'solid';
+  if (x56RgbState.brightness === 0 && x56RgbState.effect !== 'solid') x56RgbState.brightness = 80;
+  renderX56RgbUI();
+  _sendX56RgbUpdate({
+    effect: x56RgbState.effect,
+    brightness: x56RgbState.brightness,
+    log_event: true,
+    preset_label: `Modo ${x56RgbState.effect}`
+  }, true);
+}
+
+function onX56RgbSpeedInput(val) {
+  const spd = Math.max(1, Math.min(10, parseInt(val || '5', 10)));
+  x56RgbState.effect_speed = spd;
+  const lbl = document.getElementById('x56-rgb-speed-val');
+  if (lbl) lbl.textContent = String(spd);
+  _sendX56RgbUpdate({ effect_speed: spd }, false);
+}
+
+function applyX56RgbEffectPreset(effect, hex, label) {
+  initAudio();
+  playCockpitSound('chirp');
+  const norm = String(hex || '#00D2FF').toUpperCase();
+  const nextBr = x56RgbState.brightness > 0 ? x56RgbState.brightness : 85;
+  x56RgbState.effect = effect || 'solid';
+  x56RgbState.throttle_color = norm;
+  x56RgbState.stick_color = norm;
+  x56RgbState.brightness = nextBr;
+  renderX56RgbUI();
+  _sendX56RgbUpdate({
+    color: norm,
+    effect: x56RgbState.effect,
+    brightness: nextBr,
+    log_event: true,
+    preset_label: label || effect
+  }, true);
+}
+
+function clearX56RgbTemp() {
+  initAudio();
+  playCockpitSound('click');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'clear_x56_rgb_temp' }));
+  }
 }
 
 function rescanX56Rgb() {
@@ -5401,4 +5519,162 @@ window.addEventListener('DOMContentLoaded', () => {
   syncSingleModeUI();
   updateMacroLoopControlsUI();
   toggleMacroRgbInputs();
+});
+
+
+// ==============================================================================
+// v6.1 INTERACTIVE AUTO-UPDATE CONFIRMATION PROMPT (PERGUNTA SEMPRE ANTES!)
+// ==============================================================================
+let latestServerUpdateData = null;
+let dismissedUpdateCommitSha = '';
+let isUpdateDownloading = false;
+
+function applyUpdateStatus(data) {
+  if (!data) return;
+  latestServerUpdateData = data;
+  latestUpdateDownloadUrl = data.download_url || '';
+
+  const topBtn = document.getElementById('btn-check-update-top');
+  if (topBtn) {
+    topBtn.disabled = false;
+    if (data.update_available) {
+      topBtn.classList.add('has-update');
+      topBtn.textContent = '⬆️ Atualizar!';
+      topBtn.title = `Nova atualização disponível (${data.latest_version || ''}): ${data.changelog || ''}`;
+    } else {
+      topBtn.classList.remove('has-update');
+      topBtn.textContent = '🔄 Update';
+      topBtn.title = data.message || 'Verificar atualizações no GitHub';
+    }
+  }
+
+  // Se o servidor detetou atualização nova, abre automaticamente o aviso de confirmação para o utilizador!
+  const shaKey = String(data.remote_blob_sha || data.commit_sha || data.latest_version || '');
+  if (data.update_available && data.prompt_user && !isUpdateDownloading) {
+    if (data.manual_check || shaKey !== dismissedUpdateCommitSha) {
+      openUpdatePromptModal(data);
+    }
+  } else if (data.manual_check && !data.update_available) {
+    playCockpitSound('chirp');
+    appendLog(new Date().toTimeString().slice(0, 8), data.message || 'Já estás na versão mais recente!', '✅ ATUALIZADO');
+  }
+}
+
+function onTopbarUpdateClick() {
+  initAudio();
+  playCockpitSound('chirp');
+  if (latestServerUpdateData && latestServerUpdateData.update_available) {
+    openUpdatePromptModal(latestServerUpdateData);
+    return;
+  }
+  const topBtn = document.getElementById('btn-check-update-top');
+  if (topBtn) {
+    topBtn.disabled = true;
+    topBtn.textContent = '⏳ A ver...';
+  }
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'check_updates' }));
+  }
+}
+
+function openUpdatePromptModal(data) {
+  const info = data || latestServerUpdateData;
+  if (!info) return;
+  const curEl = document.getElementById('upd-modal-current');
+  const latEl = document.getElementById('upd-modal-latest');
+  const logEl = document.getElementById('upd-modal-changelog');
+  const stEl = document.getElementById('upd-modal-status');
+  const btnGo = document.getElementById('btn-confirm-update-now');
+  const btnDis = document.getElementById('btn-dismiss-update');
+
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.1.0').replace(/^v/i, '');
+  if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
+  if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
+  if (stEl) {
+    stEl.textContent = '💾 As tuas teclas, macros, modos e RGB (config.json) são preservados com backup automático antes de atualizar.';
+    stEl.style.color = 'var(--text-secondary)';
+  }
+  if (btnGo) {
+    btnGo.disabled = false;
+    btnGo.textContent = '⬇️ Atualizar Agora';
+  }
+  if (btnDis) btnDis.disabled = false;
+
+  const modal = document.getElementById('update-prompt-modal');
+  if (modal) modal.classList.add('active');
+  playCockpitSound('chirp');
+}
+
+function dismissUpdatePrompt() {
+  if (isUpdateDownloading) return;
+  if (latestServerUpdateData) {
+    dismissedUpdateCommitSha = String(
+      latestServerUpdateData.remote_blob_sha || latestServerUpdateData.commit_sha || latestServerUpdateData.latest_version || ''
+    );
+  }
+  const modal = document.getElementById('update-prompt-modal');
+  if (modal) modal.classList.remove('active');
+}
+
+function confirmApplyUpdateNow() {
+  if (!latestServerUpdateData || isUpdateDownloading) return;
+  initAudio();
+  playCockpitSound('chirp');
+  isUpdateDownloading = true;
+
+  const btnGo = document.getElementById('btn-confirm-update-now');
+  const btnDis = document.getElementById('btn-dismiss-update');
+  const stEl = document.getElementById('upd-modal-status');
+  if (btnGo) { btnGo.disabled = true; btnGo.textContent = '⏳ A descarregar...'; }
+  if (btnDis) btnDis.disabled = true;
+  if (stEl) {
+    stEl.textContent = '⏳ A transferir o novo executável do GitHub e a criar backup das tuas configurações...';
+    stEl.style.color = 'var(--mil-amber)';
+  }
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'apply_update',
+      download_url: latestServerUpdateData.download_url || '',
+      remote_blob_sha: latestServerUpdateData.remote_blob_sha || ''
+    }));
+  }
+}
+
+function onUpdateApplying(data) {
+  isUpdateDownloading = true;
+  const stEl = document.getElementById('upd-modal-status');
+  if (stEl) {
+    stEl.textContent = data?.message || '⏳ A descarregar atualização do GitHub...';
+    stEl.style.color = 'var(--mil-amber)';
+  }
+}
+
+function onUpdateApplied(data) {
+  isUpdateDownloading = false;
+  const stEl = document.getElementById('upd-modal-status');
+  const btnGo = document.getElementById('btn-confirm-update-now');
+  const btnDis = document.getElementById('btn-dismiss-update');
+
+  if (stEl) {
+    stEl.textContent = (data?.ok ? '✅ ' : '⚠️ ') + (data?.message || 'Processo de atualização concluído.');
+    stEl.style.color = data?.ok ? 'var(--mil-green)' : 'var(--mil-red)';
+  }
+  if (data?.ok) {
+    if (btnGo) { btnGo.disabled = true; btnGo.textContent = '🔄 A reiniciar...'; }
+    playCockpitSound('chirp');
+  } else {
+    if (btnGo) { btnGo.disabled = false; btnGo.textContent = '⬇️ Tentar Novamente'; }
+    if (btnDis) btnDis.disabled = false;
+    playCockpitSound('alert');
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  const uModal = document.getElementById('update-prompt-modal');
+  if (uModal) {
+    uModal.addEventListener('click', (e) => {
+      if (e.target === uModal) dismissUpdatePrompt();
+    });
+  }
 });

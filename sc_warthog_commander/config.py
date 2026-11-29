@@ -132,6 +132,8 @@ DEFAULT_X56_RGB = {
     "stick_color": "#00D2FF",
     "throttle_color": "#00D2FF",
     "brightness": 80,
+    "effect": "solid",
+    "effect_speed": 5,
     "profile_sync": False,
     "profile_colors": {
         "combat": "#FF1E2D",
@@ -164,7 +166,7 @@ DEFAULT_CONFIG = {
     "voice_settings": DEFAULT_VOICE_SETTINGS,
     "selected_hotas_kit": "warthog",
     "auto_check_updates": True,
-    "auto_apply_updates": True,
+    "auto_apply_updates": False,
     "update_source": "tiagofcustodio/Sc-commander-warthog",
     "axis_calibration": DEFAULT_AXIS_CALIBRATION,
 }
@@ -335,6 +337,8 @@ def _append_mapping_elem(parent: ET.Element, act_id: str, m: dict) -> None:
         "press_mode": str(m.get("press_mode", "auto") or "auto"),
         "mode_action": str(m.get("mode_action", "") or ""),
         "rgb_color": str(m.get("rgb_color", "") or ""),
+        "rgb_effect": str(m.get("rgb_effect", "solid") or "solid"),
+        "rgb_mode": str(m.get("rgb_mode", "timed") or "timed"),
         "rgb_duration_ms": str(m.get("rgb_duration_ms", 1200) if m.get("rgb_duration_ms") is not None else 1200),
         "macro_id": str(m.get("macro_id", "") or ""),
         "long_key": str(m.get("long_key", "") or "").strip().upper(),
@@ -365,6 +369,8 @@ def _read_mapping_elem(elem: ET.Element) -> tuple[str, dict]:
         "press_mode": (elem.attrib.get("press_mode") or "auto").strip().lower(),
         "mode_action": (elem.attrib.get("mode_action") or "").strip(),
         "rgb_color": (elem.attrib.get("rgb_color") or "").strip(),
+        "rgb_effect": (elem.attrib.get("rgb_effect") or "solid").strip().lower(),
+        "rgb_mode": (elem.attrib.get("rgb_mode") or "timed").strip().lower(),
         "rgb_duration_ms": max(0, _safe_int("rgb_duration_ms", 1200)),
         "macro_id": (elem.attrib.get("macro_id") or "").strip(),
         "long_key": (elem.attrib.get("long_key") or "").strip().upper(),
@@ -412,6 +418,8 @@ def export_config_to_xml(cfg: dict, app_version: str = "6.0.0") -> str:
             "stick_color": str(rgb.get("stick_color", "#00D2FF")),
             "throttle_color": str(rgb.get("throttle_color", "#00D2FF")),
             "brightness": str(rgb.get("brightness", 80)),
+            "effect": str(rgb.get("effect", "solid") or "solid"),
+            "effect_speed": str(rgb.get("effect_speed", 5)),
             "profile_sync": "true" if rgb.get("profile_sync", False) else "false",
         },
     )
@@ -499,6 +507,7 @@ def export_config_to_xml(cfg: dict, app_version: str = "6.0.0") -> str:
                 "loop_count": str(mac.get("loop_count", 2)),
                 "loop_delay_ms": str(mac.get("loop_delay_ms", 300)),
                 "rgb_color": str(mac.get("rgb_color", "") or ""),
+                "rgb_effect": str(mac.get("rgb_effect", "solid") or "solid"),
                 "rgb_duration_ms": str(mac.get("rgb_duration_ms", 1200)),
             },
         )
@@ -568,6 +577,8 @@ def import_config_from_xml(xml_str: str) -> dict:
             "stick_color": rgb_el.attrib.get("stick_color", "#00D2FF"),
             "throttle_color": rgb_el.attrib.get("throttle_color", "#00D2FF"),
             "brightness": int(rgb_el.attrib.get("brightness", 80)),
+            "effect": (rgb_el.attrib.get("effect") or "solid").strip().lower(),
+            "effect_speed": int(rgb_el.attrib.get("effect_speed", 5)),
             "profile_sync": _parse_bool(rgb_el.attrib.get("profile_sync", "false"), False),
             "profile_colors": pcols or dict(DEFAULT_X56_RGB["profile_colors"]),
         }
@@ -678,6 +689,7 @@ def import_config_from_xml(xml_str: str) -> dict:
                 "loop_count": max(1, int(m_el.attrib.get("loop_count", 2))),
                 "loop_delay_ms": max(0, int(m_el.attrib.get("loop_delay_ms", 300))),
                 "rgb_color": (m_el.attrib.get("rgb_color") or "").strip(),
+                "rgb_effect": (m_el.attrib.get("rgb_effect") or "solid").strip().lower(),
                 "rgb_duration_ms": max(0, int(m_el.attrib.get("rgb_duration_ms", 1200))),
                 "steps": steps,
             }

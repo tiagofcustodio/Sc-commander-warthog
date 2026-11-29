@@ -1,12 +1,14 @@
 """
-Auto-Updater & Backup Engine
-Verifica atualizações automáticas diretamente a partir dos commits do GitHub
+Auto-Updater & Backup Engine (v6.1)
+Verifica atualizações diretamente a partir dos commits do GitHub
 (comparação exata por Git Blob SHA-1 do executável dist/SC_Warthog_Commander.exe,
-GitHub Releases ou Git local), preserva sempre config.json e profiles/, e
-auto-atualiza o .exe no Windows com reinício automático.
+download imutável por commit SHA sem cache stale do CDN), pergunta SEMPRE ao
+utilizador antes de aplicar, preserva 100% do config.json e profiles/, e
+auto-atualiza o .exe no Windows com reinício limpo e fiável.
 """
 
 import os
+import re
 import sys
 import json
 import time
@@ -22,7 +24,7 @@ from typing import Optional, Tuple
 
 from config import get_app_dir
 
-APP_VERSION = "6.0.0"
+APP_VERSION = "6.1.0"
 APP_DIR = get_app_dir()
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 STATE_FILE = os.path.join(APP_DIR, "update_state.json")
@@ -35,6 +37,7 @@ def _log_update(msg: str):
             f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
     except Exception:
         pass
+
 
 DEFAULT_UPDATE_REPO = "tiagofcustodio/Sc-commander-warthog"
 EXE_REPO_PATH = "dist/SC_Warthog_Commander.exe"
@@ -51,6 +54,11 @@ def _parse_version(v: str) -> Tuple[int, ...]:
 
 def is_newer_version(remote_ver: str, local_ver: str = APP_VERSION) -> bool:
     return _parse_version(remote_ver) > _parse_version(local_ver)
+
+
+def _extract_version_from_text(text: str) -> str:
+    m = re.search(r"\bv?(\d+\.\d+(?:\.\d+)?)\b", str(text or ""))
+    return m.group(1) if m else ""
 
 
 def compute_git_blob_sha(file_path: str) -> str:
@@ -93,7 +101,6 @@ def create_zip_backup() -> str:
     zip_path = os.path.join(BACKUP_DIR, zip_name)
 
     if getattr(sys, "frozen", False):
-        # Em modo .exe, faz backup leve apenas do config.json e profiles/
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
             cfg = os.path.join(APP_DIR, "config.json")
             if os.path.exists(cfg):
@@ -118,12 +125,13 @@ def create_zip_backup() -> str:
     return zip_path
 
 
-def _github_get_json(url: str, timeout: int = 8):
+def _github_get_json(url: str, timeout: int = 10):
     req = urllib.request.Request(
         url,
         headers={
             "User-Agent": f"WarthogSCCommander/{APP_VERSION}",
             "Accept": "application/vnd.github+json",
+            "Cache-Control": "no-cache",
         },
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -132,9 +140,8 @@ def _github_get_json(url: str, timeout: int = 8):
 
 def _check_frozen_exe_github_commit(repo_slug: str, now_str: str) -> Optional[dict]:
     """
-    Em modo .exe compilado, verifica diretamente o último commit do ficheiro
-    dist/SC_Warthog_Commander.exe no branch main do GitHub usando Git Blob SHA-1.
-    Garante deteção imediata de qualquer novo commit sem loops infinitos.
+    Em modo .exe compilado, verifica diretamente o último commit de dist/SC_Warthog_Commander.exe
+    no branch main do GitHub usando Git Blob SHA-1 e gera URL imutável pelo commit SHA (zero cache stale!).
     """
     repo = repo_slug.strip("/")
     exe_path = os.path.abspath(sys.executable)
@@ -146,7 +153,7 @@ def _check_frozen_exe_github_commit(repo_slug: str, now_str: str) -> Optional[di
     except Exception:
         local_blob_sha = ""
 
-    # 1. Lista a pasta dist/ no branch main (nunca falha no limite de 1MB da GitHub Contents API)
+    # 1. Lista a pasta dist/ no branch main (evita o limite de 1MB da Contents API em ficheiros individuais)
     dir_url = f"https://api.github.com/repos/{repo}/contents/dist?ref=main"
     entries = _github_get_json(dir_url, timeout=10)
     meta = {}
@@ -158,31 +165,46 @@ def _check_frozen_exe_github_commit(repo_slug: str, now_str: str) -> Optional[di
     elif isinstance(entries, dict):
         meta = entries
     remote_blob_sha = str(meta.get("sha") or "").strip()
-    dl_url = str(meta.get("download_url") or f"https://raw.githubusercontent.com/{repo}/main/{EXE_REPO_PATH}")
-    _log_update(f"Check commit: local={local_blob_sha[:10]} remote={remote_blob_sha[:10]} url={dl_url}")
+    fallback_dl_url = str(meta.get("download_url") or f"https://raw.githubusercontent.com/{repo}/main/{EXE_REPO_PATH}")
 
-    # 2. Obtém a mensagem e SHA curto do último commit que alterou o .exe
+    # 2. Obtém o SHA completo e a mensagem do último commit que atualizou o .exe
+    full_commit_sha = ""
     commit_sha = remote_blob_sha[:8]
     commit_msg = "Nova atualização disponível no GitHub."
     try:
         commits = _github_get_json(
             f"https://api.github.com/repos/{repo}/commits?path={EXE_REPO_PATH}&sha=main&per_page=1",
-            timeout=8,
+            timeout=10,
         )
         if isinstance(commits, list) and commits:
             c0 = commits[0]
-            commit_sha = str(c0.get("sha", ""))[:8] or commit_sha
+            full_commit_sha = str(c0.get("sha", "")).strip()
+            commit_sha = full_commit_sha[:8] or commit_sha
             commit_msg = str(c0.get("commit", {}).get("message", "")).splitlines()[0].strip() or commit_msg
-    except Exception:
-        pass
+    except Exception as e:
+        _log_update(f"Aviso ao consultar commit metadata: {e}")
 
+    # URL imutável apontando diretamente para o commit exato (nunca serve versão antiga da cache CDN!)
+    if full_commit_sha and len(full_commit_sha) >= 12:
+        dl_url = f"https://raw.githubusercontent.com/{repo}/{full_commit_sha}/{EXE_REPO_PATH}"
+    else:
+        dl_url = fallback_dl_url
+
+    parsed_remote_ver = _extract_version_from_text(commit_msg)
+    latest_label = f"v{parsed_remote_ver} ({commit_sha})" if parsed_remote_ver else f"build {commit_sha}"
     update_available = bool(remote_blob_sha and local_blob_sha and (remote_blob_sha != local_blob_sha))
+
+    _log_update(
+        f"Check commit: local={local_blob_sha[:10]} remote={remote_blob_sha[:10]} "
+        f"avail={update_available} commit={commit_sha} url={dl_url}"
+    )
+
     return {
         "status": "ok",
         "mode": "exe_commit",
         "update_available": update_available,
-        "current_version": f"{APP_VERSION} ({local_blob_sha[:7]})" if local_blob_sha else APP_VERSION,
-        "latest_version": f"{APP_VERSION} ({commit_sha})",
+        "current_version": APP_VERSION,
+        "latest_version": latest_label,
         "remote_blob_sha": remote_blob_sha,
         "local_blob_sha": local_blob_sha,
         "commit_sha": commit_sha,
@@ -190,9 +212,9 @@ def _check_frozen_exe_github_commit(repo_slug: str, now_str: str) -> Optional[di
         "changelog": commit_msg,
         "checked_at": now_str,
         "message": (
-            f"Nova compilação detetada no GitHub ({commit_sha}): {commit_msg}"
+            f"Nova atualização disponível: {latest_label} — {commit_msg}"
             if update_available
-            else f"Executável atualizado com o último commit do GitHub ({commit_sha})."
+            else f"Executável atualizado (v{APP_VERSION} • {commit_sha})."
         ),
     }
 
@@ -210,20 +232,35 @@ def _check_git_updates() -> dict:
         if res.returncode == 0 and res.stdout.strip().isdigit():
             behind = int(res.stdout.strip())
             if behind > 0:
+                log_res = subprocess.run(
+                    ["git", "-C", repo_root, "log", "-1", "--pretty=%h|%s", "@{u}"],
+                    timeout=5, capture_output=True, text=True
+                )
+                c_sha, c_msg = "", f"Existem {behind} novas atualizações disponíveis no Git."
+                if log_res.returncode == 0 and "|" in log_res.stdout:
+                    parts = log_res.stdout.strip().split("|", 1)
+                    c_sha, c_msg = parts[0], parts[1]
                 return {
+                    "status": "ok",
+                    "mode": "git",
                     "update_available": True,
                     "source": "git",
                     "current_version": APP_VERSION,
                     "latest_version": f"{APP_VERSION}+{behind} commits",
-                    "changelog": f"Existem {behind} novas atualizações disponíveis no repositório Git.",
-                    "download_url": "git://pull"
+                    "commit_sha": c_sha or f"git+{behind}",
+                    "remote_blob_sha": c_sha or f"git+{behind}",
+                    "changelog": c_msg,
+                    "download_url": "git://pull",
+                    "message": f"Nova atualização Git disponível ({behind} commit(s)): {c_msg}",
                 }
             return {
+                "status": "ok",
+                "mode": "git",
                 "update_available": False,
                 "source": "git",
                 "current_version": APP_VERSION,
                 "latest_version": APP_VERSION,
-                "message": "Repositório Git está 100% atualizado."
+                "message": f"Repositório Git atualizado (v{APP_VERSION}).",
             }
     except Exception:
         pass
@@ -234,35 +271,36 @@ def check_for_updates(update_source: str = DEFAULT_UPDATE_REPO) -> dict:
     """
     Verifica atualizações a partir de:
     1) Em modo .exe (PyInstaller): último commit de dist/SC_Warthog_Commander.exe no GitHub (Git Blob SHA-1).
-    2) GitHub Releases / Manifesto JSON.
-    3) Repositório Git local (em modo código-fonte).
+    2) Em modo código-fonte: Git local (HEAD..@{u}) ou GitHub Releases / Manifesto JSON.
     """
     src = (update_source or DEFAULT_UPDATE_REPO).strip()
     now_str = time.strftime("%H:%M:%S")
 
-    # Modo Executável (.exe): verifica diretamente o último commit no GitHub
+    # Modo Executável (.exe): verifica diretamente o último commit do binário no GitHub
     if getattr(sys, "frozen", False) and src and not src.startswith(("http://", "https://")):
         try:
             exe_res = _check_frozen_exe_github_commit(src, now_str)
             if exe_res is not None:
                 return exe_res
         except urllib.error.URLError as e:
+            _log_update(f"Check offline: {e.reason}")
             return {
                 "status": "offline",
                 "update_available": False,
                 "current_version": APP_VERSION,
                 "latest_version": APP_VERSION,
                 "checked_at": now_str,
-                "message": f"Sem ligação ao GitHub ({e.reason})."
+                "message": f"Sem ligação ao GitHub ({e.reason}).",
             }
         except Exception as e:
+            _log_update(f"Check erro: {e}")
             return {
                 "status": "error",
                 "update_available": False,
                 "current_version": APP_VERSION,
                 "latest_version": APP_VERSION,
                 "checked_at": now_str,
-                "message": f"Erro ao verificar commits no GitHub: {e}"
+                "message": f"Erro ao verificar commits no GitHub: {e}",
             }
 
     if not src:
@@ -276,10 +314,16 @@ def check_for_updates(update_source: str = DEFAULT_UPDATE_REPO) -> dict:
             "current_version": APP_VERSION,
             "latest_version": APP_VERSION,
             "checked_at": now_str,
-            "message": f"Versão v{APP_VERSION} instalada (mais recente)."
+            "message": f"Versão v{APP_VERSION} instalada (mais recente).",
         }
 
-    # Determina URL de consulta (Releases ou Manifesto JSON)
+    # Modo código-fonte: verifica primeiro git local se existir repositório
+    if not getattr(sys, "frozen", False) and not src.startswith(("http://", "https://")):
+        git_res = _check_git_updates()
+        if git_res:
+            git_res["checked_at"] = now_str
+            return git_res
+
     if src.startswith("http://") or src.startswith("https://"):
         api_url = src
         is_github_api = "api.github.com" in src
@@ -289,7 +333,6 @@ def check_for_updates(update_source: str = DEFAULT_UPDATE_REPO) -> dict:
 
     try:
         payload = _github_get_json(api_url, timeout=8)
-
         if is_github_api:
             latest = str(payload.get("tag_name") or payload.get("name") or APP_VERSION).lstrip("vV")
             changelog = payload.get("body") or "Nova versão disponível no GitHub."
@@ -308,14 +351,14 @@ def check_for_updates(update_source: str = DEFAULT_UPDATE_REPO) -> dict:
             "status": "ok",
             "update_available": newer,
             "current_version": APP_VERSION,
-            "latest_version": latest,
+            "latest_version": f"v{latest}",
+            "commit_sha": latest,
             "download_url": dl_url,
             "changelog": changelog,
             "checked_at": now_str,
-            "message": f"Nova versão v{latest} disponível!" if newer else f"Já estás na versão mais recente (v{APP_VERSION})."
+            "message": f"Nova versão v{latest} disponível!" if newer else f"Já estás na versão mais recente (v{APP_VERSION}).",
         }
     except urllib.error.HTTPError as e:
-        # Se não houver GitHub Releases ainda (404), usa fallback Git local em modo código-fonte
         if e.code == 404:
             git_res = _check_git_updates()
             if git_res:
@@ -327,7 +370,7 @@ def check_for_updates(update_source: str = DEFAULT_UPDATE_REPO) -> dict:
             "current_version": APP_VERSION,
             "latest_version": APP_VERSION,
             "checked_at": now_str,
-            "message": f"Servidor de atualizações indisponível (HTTP {e.code})."
+            "message": f"Servidor de atualizações indisponível (HTTP {e.code}).",
         }
     except urllib.error.URLError as e:
         return {
@@ -336,7 +379,7 @@ def check_for_updates(update_source: str = DEFAULT_UPDATE_REPO) -> dict:
             "current_version": APP_VERSION,
             "latest_version": APP_VERSION,
             "checked_at": now_str,
-            "message": f"Não foi possível contactar o servidor de atualizações ({e.reason})."
+            "message": f"Não foi possível contactar o servidor de atualizações ({e.reason}).",
         }
     except Exception as e:
         return {
@@ -345,67 +388,100 @@ def check_for_updates(update_source: str = DEFAULT_UPDATE_REPO) -> dict:
             "current_version": APP_VERSION,
             "latest_version": APP_VERSION,
             "checked_at": now_str,
-            "message": f"Erro ao verificar atualizações: {e}"
+            "message": f"Erro ao verificar atualizações: {e}",
         }
+
+
+def _download_exe_file(url: str, dest_path: str) -> int:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": f"WarthogSCCommander/{APP_VERSION}",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp, open(dest_path, "wb") as out:
+        shutil.copyfileobj(resp, out, length=1024 * 512)
+    return os.path.getsize(dest_path)
 
 
 def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_exit_delay: float = 1.5) -> dict:
     """
-    Descarrega o novo SC_Warthog_Commander.exe do GitHub, valida o binário PE (MZ),
-    cria um script temporário para substituir o .exe em execução e reinicia automaticamente.
-    Preserva 100% do config.json e pasta profiles/.
+    Descarrega o novo SC_Warthog_Commander.exe do GitHub, valida o binário PE (MZ) e SHA-1,
+    usa troca atómica segura (.exe -> .exe.old, .exe.new -> .exe) via script .bat UTF-8
+    e relança automaticamente a nova versão preservando config.json e profiles/.
     """
     if not getattr(sys, "frozen", False):
         return {"ok": False, "message": "Auto-atualização de .exe só está ativa no executável compilado."}
 
     current_exe = os.path.abspath(sys.executable)
+    app_dir = os.path.dirname(current_exe)
     staged_exe = current_exe + ".new"
+    old_exe = current_exe + ".old"
+
+    try:
+        local_blob_sha = compute_git_blob_sha(current_exe)
+    except Exception:
+        local_blob_sha = ""
+
+    _log_update(f"START self-update: url={download_url} expected_sha={expected_blob_sha[:10]}")
 
     try:
         backup_path = create_zip_backup()
-    except Exception:
+    except Exception as e:
+        _log_update(f"Aviso backup ZIP falhou: {e}")
         backup_path = ""
 
     try:
-        req = urllib.request.Request(
-            download_url,
-            headers={"User-Agent": f"WarthogSCCommander/{APP_VERSION}"},
-        )
-        with urllib.request.urlopen(req, timeout=90) as resp, open(staged_exe, "wb") as out:
-            shutil.copyfileobj(resp, out, length=1024 * 512)
+        file_size = _download_exe_file(download_url, staged_exe)
+        _log_update(f"Downloaded {file_size} bytes -> {staged_exe}")
 
         # Valida integridade mínima do executável Windows PE ('MZ' + tamanho > 5MB)
-        file_size = os.path.getsize(staged_exe)
         with open(staged_exe, "rb") as f:
             header = f.read(2)
         if header != b"MZ" or file_size < 5 * 1024 * 1024:
             os.remove(staged_exe)
+            _log_update(f"ERROR PE inválido: header={header!r} size={file_size}")
             return {"ok": False, "message": "Download da atualização inválido ou incompleto. Abortado com segurança."}
 
-        if expected_blob_sha:
+        dl_blob = compute_git_blob_sha(staged_exe)
+        # Proteção contra cache stale do CDN: se descarregou o mesmo binário já instalado, tenta 1x com cache-bust!
+        if local_blob_sha and dl_blob == local_blob_sha:
+            sep = "&" if "?" in download_url else "?"
+            bust_url = f"{download_url}{sep}_nocache={int(time.time())}"
+            _log_update(f"CDN devolveu SHA antigo ({dl_blob[:10]}), a tentar cache-bust: {bust_url}")
+            file_size = _download_exe_file(bust_url, staged_exe)
             dl_blob = compute_git_blob_sha(staged_exe)
-            if dl_blob != expected_blob_sha:
-                # Ainda assim o GitHub pode ter recebido outro commit entretanto — aceita se PE válido
-                pass
+            if dl_blob == local_blob_sha:
+                os.remove(staged_exe)
+                _log_update("ABORT: binário remoto continua igual ao local.")
+                return {"ok": False, "message": "A versão descarregada já é idêntica à versão em execução (tenta novamente em 1 minuto)."}
+
+        _log_update(f"Download validado OK: dl_sha={dl_blob[:10]} (expected={expected_blob_sha[:10]})")
 
         _save_update_state({
             "last_update_ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "blob_sha": expected_blob_sha,
+            "blob_sha": dl_blob,
             "source_url": download_url,
         })
 
-        # Cria script .bat isolado em %TEMP% para substituir o .exe após o processo (e o bootloader PyInstaller) sair
-        # IMPORTANTE: Usa 'ping -n 2 127.0.0.1' em vez de 'timeout /t 1', porque 'timeout' falha imediatamente
-        # com erro de stdin quando executado em modo DETACHED_PROCESS / sem consola!
+        # Script .bat isolado em %TEMP%:
+        # - chcp 65001 para suportar caminhos com acentos/espaços
+        # - ping -n 2 127.0.0.1 (funciona sempre sem consola / DETACHED_PROCESS)
+        # - Rename-then-move (.exe -> .exe.old, .exe.new -> .exe) para contornar locks breves do Defender!
         pid = os.getpid()
         ppid = os.getppid()
         exe_basename = os.path.basename(current_exe)
         bat_path = os.path.join(tempfile.gettempdir(), f"sc_warthog_update_{pid}.bat")
         bat_lines = [
             "@echo off",
+            "chcp 65001 >NUL",
             "setlocal EnableDelayedExpansion",
+            f'set "APPDIR={app_dir}"',
             f'set "TARGET={current_exe}"',
             f'set "STAGED={staged_exe}"',
+            f'set "OLDEXE={old_exe}"',
             f'set "LOGFILE={LOG_FILE}"',
             "set /a wait_cnt=0",
             ":wait_loop",
@@ -427,8 +503,10 @@ def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_e
             "ping -n 2 127.0.0.1 >NUL",
             ":do_replace",
             "ping -n 2 127.0.0.1 >NUL",
+            'del /F /Q "%OLDEXE%" >NUL 2>&1',
             "set /a retries=0",
             ":replace_loop",
+            'if exist "%TARGET%" move /Y "%TARGET%" "%OLDEXE%" >NUL 2>&1',
             'move /Y "%STAGED%" "%TARGET%" >NUL 2>&1',
             "if not errorlevel 1 goto launch_new",
             'copy /Y "%STAGED%" "%TARGET%" >NUL 2>&1',
@@ -441,16 +519,21 @@ def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_e
             "    ping -n 2 127.0.0.1 >NUL",
             "    goto replace_loop",
             ")",
+            'if not exist "%TARGET%" if exist "%OLDEXE%" move /Y "%OLDEXE%" "%TARGET%" >NUL 2>&1',
             'echo [UPDATE ERROR] Nao foi possivel substituir %TARGET% apos 30 tentativas.>>"%LOGFILE%"',
             "exit /b 1",
             ":launch_new",
             'echo [UPDATE OK] Executavel atualizado e relancado com sucesso.>>"%LOGFILE%"',
-            'start "" "%TARGET%"',
+            'start "" /D "%APPDIR%" "%TARGET%"',
+            "ping -n 3 127.0.0.1 >NUL",
+            'del /F /Q "%OLDEXE%" >NUL 2>&1',
             'del /F /Q "%~f0" >NUL 2>&1',
             "",
         ]
         with open(bat_path, "w", encoding="utf-8", newline="") as bf:
             bf.write("\r\n".join(bat_lines))
+
+        _log_update(f"Launching updater script: {bat_path}")
 
         CREATE_NO_WINDOW = 0x08000000
         DETACHED_PROCESS = 0x00000008
@@ -460,9 +543,9 @@ def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_e
             close_fds=True,
         )
 
-        # Encerra o processo atual após breve pausa para a UI receber a notificação
+        # Encerra o processo atual após breve pausa para a UI receber a confirmação
         def _delayed_exit():
-            time.sleep(max(0.5, auto_exit_delay))
+            time.sleep(max(0.6, auto_exit_delay))
             os._exit(0)
 
         threading.Thread(target=_delayed_exit, daemon=True).start()
@@ -471,9 +554,10 @@ def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_e
             "ok": True,
             "restarting": True,
             "backup": backup_path,
-            "message": "Nova versão descarregada do GitHub! A reiniciar automaticamente com a atualização..."
+            "message": "Nova versão descarregada e validada! A reiniciar automaticamente com a atualização...",
         }
     except Exception as e:
+        _log_update(f"ERROR self-update exception: {e}")
         if os.path.exists(staged_exe):
             try:
                 os.remove(staged_exe)
@@ -483,9 +567,11 @@ def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_e
 
 
 def apply_update(download_url: str, expected_blob_sha: str = "") -> dict:
-    """Aplica atualização automaticamente (self-update do .exe em modo compilado, ou Git/ZIP em código-fonte)."""
-    if getattr(sys, "frozen", False) and download_url and download_url.lower().endswith(".exe"):
-        return apply_exe_self_update(download_url, expected_blob_sha=expected_blob_sha)
+    """Aplica atualização (self-update do .exe em modo compilado, ou Git/ZIP em código-fonte)."""
+    clean_url_path = (download_url or "").lower().split("?", 1)[0]
+    if getattr(sys, "frozen", False) and download_url and (clean_url_path.endswith(".exe") or download_url != "git://pull"):
+        if not clean_url_path.endswith(".zip"):
+            return apply_exe_self_update(download_url, expected_blob_sha=expected_blob_sha)
 
     try:
         backup_path = create_zip_backup()
@@ -539,14 +625,18 @@ def apply_update(download_url: str, expected_blob_sha: str = "") -> dict:
         return {
             "ok": True,
             "backup": backup_path,
-            "message": f"Atualização aplicada ({updated_files} ficheiros atualizados, config.json preservado)! Reinicia o programa para aplicar."
+            "message": f"Atualização aplicada ({updated_files} ficheiros atualizados, config.json preservado)! Reinicia o programa para aplicar.",
         }
     except Exception as e:
         return {"ok": False, "backup": backup_path, "message": f"Erro ao aplicar atualização: {e}"}
     finally:
         if os.path.exists(tmp_zip):
-            try: os.remove(tmp_zip)
-            except OSError: pass
+            try:
+                os.remove(tmp_zip)
+            except OSError:
+                pass
         if os.path.exists(tmp_dir):
-            try: shutil.rmtree(tmp_dir, ignore_errors=True)
-            except OSError: pass
+            try:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            except OSError:
+                pass

@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AEGIS // HOTAS SC Commander v6.0 — UEE MIL-GLASS</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.0">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.0">
+  <title>AEGIS // HOTAS SC Commander v6.1 — UEE MIL-GLASS</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.1">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.0.0">
+  <link rel="stylesheet" href="style.css?v=6.1.0">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>HOTAS MFD</h1>
-          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.0.0</span>
+          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.1.0</span>
         </div>
       </div>
 
@@ -133,6 +133,7 @@
             <input type="file" id="backup-file-input" accept=".xml,.json" style="display: none;" onchange="handleBackupFileSelected(this)">
           </div>
 
+          <button type="button" id="btn-check-update-top" class="btn-secondary topbar-mini-btn" onclick="onTopbarUpdateClick()" title="Verificar atualizações no GitHub">🔄 Update</button>
           <button class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px; border-color: rgba(240,164,38,0.45); color: var(--mil-amber);" onclick="minimizeToTray()" title="Minimizar Dashboard para o System Tray">📥 Tray</button>
         </div>
       </header>
@@ -223,7 +224,7 @@
                     <span id="label-backlight" style="font-size: 10.5px; font-weight: bold; color: var(--neon-cyan); min-width: 40px;">Nível 3</span>
                   </div>
                   <div id="x56-rgb-header-ctrl" style="display: flex; align-items: center; gap: 5px;">
-                    <span id="x56-rgb-temp-badge" class="x56-temp-badge hidden" title="RGB Temporário de Ação Ativo">⚡ FLASH</span>
+                    <button type="button" id="x56-rgb-temp-badge" class="x56-temp-badge hidden" onclick="clearX56RgbTemp()" title="Efeito de Ação Ativo — clica para repor a cor base">⚡ FLASH ✕</button>
                     <span id="x56-rgb-status-pill" class="x56-rgb-pill waiting">● AGUARDANDO X56</span>
                     <button type="button" class="btn-secondary" style="padding: 1px 6px; font-size: 10px;" title="Re-detetar USB HID / DirectOutput do X56" onclick="rescanX56Rgb()">🔄</button>
                   </div>
@@ -289,13 +290,36 @@
                     </div>
                   </div>
 
+                  <!-- Efeito Animado Base & Velocidade -->
+                  <div class="x56-effect-row">
+                    <select id="x56-rgb-effect" class="form-input" style="padding: 2px 6px; font-size: 10px; flex: 1.4;" onchange="onX56RgbEffectChange(this.value)" title="Modo / Animação RGB do X56">
+                      <option value="solid">🎨 Cor Fixa (Sólida)</option>
+                      <option value="breathing">🫁 Respirar (Breathing)</option>
+                      <option value="quantum_starlight">🌌 Azul Estrelado (Quantum)</option>
+                      <option value="missile_lock">🚀 Alerta Míssil (Pulso)</option>
+                      <option value="afterburner">🔥 Pós-Combustão (Chama)</option>
+                      <option value="radar_scan">📡 Varredura Radar / Ping</option>
+                      <option value="strobe">⚡ Strobe Tático</option>
+                      <option value="police_alert">🚨 Emergência (Vermelho/Azul)</option>
+                      <option value="rainbow_nebula">🌈 Nebulosa RGB (Arco-Íris)</option>
+                    </select>
+                    <div style="display: flex; align-items: center; gap: 4px; flex: 0.9;">
+                      <span style="font-family: var(--font-mono); font-size: 9px; color: var(--text-dim);">VEL</span>
+                      <input type="range" id="x56-rgb-speed" min="1" max="10" value="5" style="width: 100%;" oninput="onX56RgbSpeedInput(this.value)" title="Velocidade da animação RGB (1..10)">
+                      <span id="x56-rgb-speed-val" style="font-family: var(--font-mono); font-size: 9.5px; color: var(--neon-cyan); min-width: 16px;">5</span>
+                    </div>
+                  </div>
+
                   <div class="x56-presets-row" style="margin-bottom: 5px;">
                     <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#00D2FF', null, 'UEE Cyan')"><span class="x56-dot" style="background:#00D2FF;"></span>Cyan</button>
                     <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#FF1E2D', null, 'Aegis Red')"><span class="x56-dot" style="background:#FF1E2D;"></span>Red</button>
                     <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#FF9900', null, 'Drake Amber')"><span class="x56-dot" style="background:#FF9900;"></span>Amber</button>
                     <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#00E676', null, 'Anvil Green')"><span class="x56-dot" style="background:#00E676;"></span>Green</button>
-                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#A855F7', null, 'Quantum Violet')"><span class="x56-dot" style="background:#A855F7;"></span>Violet</button>
-                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#FFFFFF', null, 'Crusader White')"><span class="x56-dot" style="background:#FFFFFF;"></span>Branco</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('breathing', '#FF1E2D', 'Mísseis • Respirar Vermelho')">🫁 Mísseis</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('quantum_starlight', '#0077FF', 'Quantum • Azul Estrelado')">🌌 Quantum</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('afterburner', '#FF5500', 'Afterburner • Chama')">🔥 Chama</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('radar_scan', '#00F0FF', 'Radar • Varredura')">📡 Radar</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('rainbow_nebula', '#00D2FF', 'Nebulosa RGB')">🌈 Nebulosa</button>
                   </div>
 
                   <div class="x56-rgb-footer">
@@ -365,8 +389,8 @@
 
                   <div class="vmap-view-pills">
                     <button class="vmap-view-btn active" id="vmap-btn-view-both" onclick="setVisualMapView('both')">Ambos</button>
-                    <button class="vmap-view-btn" id="vmap-btn-view-stick" onclick="setVisualMapView('stick')">Manche</button>
-                    <button class="vmap-view-btn" id="vmap-btn-view-throttle" onclick="setVisualMapView('throttle')">Manete</button>
+                    <button class="vmap-view-btn" id="vmap-btn-view-throttle" onclick="setVisualMapView('throttle')">Manete (Esq)</button>
+                    <button class="vmap-view-btn" id="vmap-btn-view-stick" onclick="setVisualMapView('stick')">Manche (Dir)</button>
                   </div>
 
                   <button type="button" id="btn-toggle-strip" class="btn-secondary" onclick="toggleDashboardStrip()" style="padding: 4px 9px; font-size: 10.5px; height: 28px;" title="Mostrar ou esconder barra de Telemetria & RGB">📊 Painel ▲</button>
@@ -374,41 +398,10 @@
                 </div>
               </div>
 
-              <!-- DUAL COLUMN VISUAL CONTAINER -->
+              <!-- DUAL COLUMN VISUAL CONTAINER: MANETE À ESQUERDA, MANCHE À DIREITA -->
               <div id="vmap-main-grid" class="vmap-dual-grid">
 
-                <!-- COLUNA 1: MANCHE -->
-                <div id="vmap-col-stick" class="vmap-device-card glass-panel">
-                  <div class="cheat-card-header">
-                    <span class="device-tag" id="vmap-stick-header-tag">MANCHE A-10C (js1 • PID 0402)</span>
-                    <span class="mode-tag" id="vmap-stick-mode-tag">19 BOTÕES + TRIM HAT + 2 EIXOS</span>
-                  </div>
-
-                  <div class="vmap-showcase-box">
-                    <div class="vmap-img-glow-pedestal"></div>
-                    <div class="vmap-stage" id="vmap-stage-stick">
-                      <img src="/warthog_stick_526x1181.png" alt="HOTAS Flight Stick" class="vmap-stick-img" id="vmap-img-stick">
-                      <div class="vmap-overlay-layer" id="vmap-overlay-stick">
-                        <div class="vmap-reticle" id="vmap-reticle-stick">
-                          <div class="vmap-reticle-ring"></div>
-                          <div class="vmap-reticle-ping"></div>
-                          <div class="vmap-reticle-cross"></div>
-                          <div class="vmap-reticle-callout" id="vmap-callout-stick">
-                            <span class="vmap-callout-badge" id="vmap-badge-stick">BTN 01</span>
-                            <span class="vmap-callout-text" id="vmap-title-stick">TG1</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                    <div class="vmap-showcase-caption">
-                      <span style="color: var(--mil-hud);">CLICA EM QUALQUER PIN OU LINHA PARA EDITAR TECLA, HOLD, MODO OU RGB TEMPORÁRIO</span>
-                    </div>
-                  </div>
-
-                  <div id="vmap-stick-buttons-container" class="vmap-scroll-list"></div>
-                </div>
-
-                <!-- COLUNA 2: MANETE -->
+                <!-- COLUNA ESQUERDA: MANETE (THROTTLE) -->
                 <div id="vmap-col-throttle" class="vmap-device-card glass-panel">
                   <div class="cheat-card-header">
                     <span class="device-tag" id="vmap-throttle-header-tag" style="border-color: rgba(232,162,36,0.45); color: var(--mil-amber); background: rgba(232,162,36,0.1);">MANETE DUPLA (js2 • PID 0404)</span>
@@ -432,11 +425,42 @@
                       </div>
                     </div>
                     <div class="vmap-showcase-caption">
-                      <span style="color: var(--mil-amber);">HOVER NA LISTA OU NA IMAGEM PARA APONTAR & EDITAR</span>
+                      <span style="color: var(--mil-amber);">MÃO ESQUERDA (MANETE) — CLICA NUM PIN OU LINHA PARA EDITAR</span>
                     </div>
                   </div>
 
                   <div id="vmap-throttle-buttons-container" class="vmap-scroll-list"></div>
+                </div>
+
+                <!-- COLUNA DIREITA: MANCHE (STICK) -->
+                <div id="vmap-col-stick" class="vmap-device-card glass-panel">
+                  <div class="cheat-card-header">
+                    <span class="device-tag" id="vmap-stick-header-tag">MANCHE A-10C (js1 • PID 0402)</span>
+                    <span class="mode-tag" id="vmap-stick-mode-tag">19 BOTÕES + TRIM HAT + 2 EIXOS</span>
+                  </div>
+
+                  <div class="vmap-showcase-box">
+                    <div class="vmap-img-glow-pedestal"></div>
+                    <div class="vmap-stage" id="vmap-stage-stick">
+                      <img src="/warthog_stick_526x1181.png" alt="HOTAS Flight Stick" class="vmap-stick-img" id="vmap-img-stick">
+                      <div class="vmap-overlay-layer" id="vmap-overlay-stick">
+                        <div class="vmap-reticle" id="vmap-reticle-stick">
+                          <div class="vmap-reticle-ring"></div>
+                          <div class="vmap-reticle-ping"></div>
+                          <div class="vmap-reticle-cross"></div>
+                          <div class="vmap-reticle-callout" id="vmap-callout-stick">
+                            <span class="vmap-callout-badge" id="vmap-badge-stick">BTN 01</span>
+                            <span class="vmap-callout-text" id="vmap-title-stick">TG1</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="vmap-showcase-caption">
+                      <span style="color: var(--mil-hud);">MÃO DIREITA (MANCHE) — CLICA NUM PIN OU LINHA PARA EDITAR</span>
+                    </div>
+                  </div>
+
+                  <div id="vmap-stick-buttons-container" class="vmap-scroll-list"></div>
                 </div>
 
               </div>
@@ -711,13 +735,24 @@
                     <span style="font-size: 10px; color: var(--text-dim);">ms</span>
                   </div>
 
-                  <div style="display: flex; align-items: center; gap: 5px; padding-left: 6px; border-left: 1px solid rgba(72,220,255,0.18);">
+                  <div style="display: flex; align-items: center; gap: 5px; padding-left: 6px; border-left: 1px solid rgba(72,220,255,0.18); flex-wrap: wrap;">
                     <label style="display: flex; align-items: center; gap: 4px; font-size: 10px; color: var(--text-secondary); cursor: pointer;">
                       <input type="checkbox" id="macro-chk-rgb" onchange="toggleMacroRgbInputs()" style="accent-color: var(--neon-cyan);">
                       🌈 RGB
                     </label>
+                    <select id="macro-select-rgb-effect" class="form-input" style="padding: 2px 5px; font-size: 10px;" disabled>
+                      <option value="solid">Fixo</option>
+                      <option value="breathing">🫁 Respirar</option>
+                      <option value="quantum_starlight">🌌 Quantum Estrelado</option>
+                      <option value="missile_lock">🚀 Alerta Míssil</option>
+                      <option value="afterburner">🔥 Chama</option>
+                      <option value="radar_scan">📡 Radar</option>
+                      <option value="strobe">⚡ Strobe</option>
+                      <option value="police_alert">🚨 Emergência</option>
+                      <option value="rainbow_nebula">🌈 Nebulosa</option>
+                    </select>
                     <input type="color" id="macro-input-rgb-color" class="x56-color-input" value="#FF1E2D" disabled title="Cor RGB temporária no X56 durante a macro">
-                    <input type="number" id="macro-input-rgb-ms" class="form-input" min="0" max="60000" step="100" value="1500" disabled style="width: 62px; padding: 2px 5px; font-size: 10px; text-align: right;" title="Duração ms (0 = durante o loop inteiro)">
+                    <input type="number" id="macro-input-rgb-ms" class="form-input" min="0" max="120000" step="100" value="2500" disabled style="width: 62px; padding: 2px 5px; font-size: 10px; text-align: right;" title="Duração ms (0 = durante o loop inteiro)">
                   </div>
                 </div>
 
@@ -919,15 +954,15 @@
         </div>
       </div>
 
-      <!-- Temporary X56 RGB Feedback on Action -->
+      <!-- Temporary / Animated X56 RGB Feedback on Action -->
       <div class="modal-rgb-box">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
           <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--sc-cyan); margin: 0;">
             <input type="checkbox" id="modal-chk-rgb-temp" onchange="toggleModalRgbInputs(); updateModalPreview();" style="accent-color: var(--sc-cyan);">
-            🌈 RGB TEMPORÁRIO NO X56 AO ATIVAR ESTA AÇÃO
+            🌈 EFEITO RGB NO X56 AO ATIVAR ESTA AÇÃO
           </label>
           <div style="display: flex; gap: 4px;">
-            <button type="button" class="rgb-mini-dot" style="background:#FF1E2D;" onclick="setModalRgbQuick('#FF1E2D')" title="Vermelho Alerta"></button>
+            <button type="button" class="rgb-mini-dot" style="background:#FF1E2D;" onclick="setModalRgbQuick('#FF1E2D')" title="Vermelho"></button>
             <button type="button" class="rgb-mini-dot" style="background:#FF9900;" onclick="setModalRgbQuick('#FF9900')" title="Âmbar"></button>
             <button type="button" class="rgb-mini-dot" style="background:#00D2FF;" onclick="setModalRgbQuick('#00D2FF')" title="Cyan"></button>
             <button type="button" class="rgb-mini-dot" style="background:#00E676;" onclick="setModalRgbQuick('#00E676')" title="Verde"></button>
@@ -935,14 +970,36 @@
             <button type="button" class="rgb-mini-dot" style="background:#FFFFFF;" onclick="setModalRgbQuick('#FFFFFF')" title="Branco"></button>
           </div>
         </div>
-        <div id="modal-rgb-controls-row" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; opacity: 0.45;">
+
+        <!-- Atalhos Táticos 1-Click para Efeitos RGB Star Citizen -->
+        <div class="modal-rgb-presets-row">
+          <button type="button" class="x56-preset-chip fx" onclick="setModalRgbPreset('#FF1E2D', 'breathing', 'toggle', 4000)" title="Ativa Respirar Vermelho em Toggle (ideal p/ Mísseis!)">🚀 Mísseis (Respirar Vermelho)</button>
+          <button type="button" class="x56-preset-chip fx" onclick="setModalRgbPreset('#0077FF', 'quantum_starlight', 'toggle', 8000)" title="Ativa Azul Estrelado em Toggle (ideal p/ Quantum!)">🌌 Quantum (Azul Estrelado)</button>
+          <button type="button" class="x56-preset-chip fx" onclick="setModalRgbPreset('#FF5500', 'afterburner', 'while_held', 2500)" title="Chama Laranja/Azul enquanto segurares Boost">🔥 Boost (Chama)</button>
+          <button type="button" class="x56-preset-chip fx" onclick="setModalRgbPreset('#00F0FF', 'radar_scan', 'timed', 3000)" title="Ping Sonar Ciano durante 3 segundos">📡 Scan (Radar)</button>
+          <button type="button" class="x56-preset-chip fx" onclick="setModalRgbPreset('#FFAA00', 'strobe', 'timed', 1500)" title="Strobe rápido durante 1.5 segundos">🛡️ Flare (Strobe)</button>
+        </div>
+
+        <div id="modal-rgb-controls-row" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; opacity: 0.45;">
           <input type="color" id="modal-input-rgb-color" class="x56-color-input" value="#FF1E2D" disabled oninput="updateModalPreview()">
-          <select id="modal-select-rgb-mode" class="form-input" style="padding: 3px 7px; font-size: 11px; flex: 1;" disabled onchange="toggleModalRgbInputs()">
-            <option value="timed">⏱️ Flash Temporizado (volta à cor base)</option>
-            <option value="while_held">✊ Enquanto Premido (volta ao soltar)</option>
+          <select id="modal-select-rgb-effect" class="form-input" style="padding: 3px 6px; font-size: 11px; flex: 1;" disabled onchange="updateModalPreview()">
+            <option value="solid">🎨 Cor Fixa</option>
+            <option value="breathing">🫁 Respirar (Breathing)</option>
+            <option value="quantum_starlight">🌌 Azul Estrelado (Quantum)</option>
+            <option value="missile_lock">🚀 Alerta Míssil (Pulso)</option>
+            <option value="afterburner">🔥 Pós-Combustão (Chama)</option>
+            <option value="radar_scan">📡 Varredura Radar</option>
+            <option value="strobe">⚡ Strobe Tático</option>
+            <option value="police_alert">🚨 Emergência (Vermelho/Azul)</option>
+            <option value="rainbow_nebula">🌈 Nebulosa RGB</option>
+          </select>
+          <select id="modal-select-rgb-mode" class="form-input" style="padding: 3px 6px; font-size: 11px; flex: 1;" disabled onchange="toggleModalRgbInputs(); updateModalPreview();">
+            <option value="timed">⏱️ Temporizado (ms)</option>
+            <option value="while_held">✊ Enquanto Premido</option>
+            <option value="toggle">🔁 Toggle ON/OFF</option>
           </select>
           <div id="modal-rgb-ms-wrap" style="display: flex; align-items: center; gap: 4px;">
-            <input type="number" id="modal-input-rgb-ms" class="form-input" min="200" max="60000" step="100" value="1200" disabled style="width: 74px; padding: 3px 6px; font-size: 11px; text-align: right;">
+            <input type="number" id="modal-input-rgb-ms" class="form-input" min="200" max="120000" step="100" value="3000" disabled style="width: 72px; padding: 3px 6px; font-size: 11px; text-align: right;">
             <span style="font-family: var(--font-mono); font-size: 10px; color: var(--text-dim);">ms</span>
           </div>
         </div>
@@ -1040,6 +1097,38 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.0.0"></script>
+  <!-- ================= UPDATE CONFIRMATION PROMPT MODAL (v6.1) ================= -->
+  <div id="update-prompt-modal" class="modal-overlay">
+    <div class="modal-window hud-brackets" style="max-width: 500px; border-color: rgba(240, 164, 38, 0.7);">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 22px;">⬆️</span>
+          <div>
+            <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
+            <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.1.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+            </div>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="dismissUpdatePrompt()" title="Fechar">&times;</button>
+      </div>
+
+      <div style="background: rgba(5, 11, 18, 0.8); border: 1px solid rgba(72, 220, 255, 0.22); border-left: 3px solid var(--mil-amber); padding: 10px 12px;">
+        <div style="font-family: var(--font-mono); font-size: 10px; color: var(--mil-amber); margin-bottom: 4px;">NOVIDADES DESTA ATUALIZAÇÃO:</div>
+        <div id="upd-modal-changelog" style="font-size: 12.5px; color: #fff; line-height: 1.5; white-space: pre-wrap;">Nova versão pronta no GitHub.</div>
+      </div>
+
+      <div id="upd-modal-status" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); padding: 6px 10px; background: rgba(0, 210, 255, 0.06); border: 1px solid rgba(0, 210, 255, 0.2);">
+        💾 As tuas teclas, macros, modos e RGB (config.json) são preservados com backup automático antes de atualizar.
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);">
+        <button type="button" class="btn-secondary" id="btn-dismiss-update" onclick="dismissUpdatePrompt()">Mais Tarde</button>
+        <button type="button" class="btn-glow" id="btn-confirm-update-now" style="padding: 8px 18px; border-color: var(--mil-amber);" onclick="confirmApplyUpdateNow()">⬇️ Atualizar Agora</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=6.1.0"></script>
 </body>
 </html>
