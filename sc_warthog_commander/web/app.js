@@ -433,6 +433,10 @@ function connectWebSocket() {
 
   ws.onopen = () => {
     console.log('[Warthog SC] WebSocket conectado.');
+    if (window._waitingForUpdateRestart && window._updateRestartSawDisconnect) {
+      window.location.reload();
+      return;
+    }
     appendLog('SISTEMA', 'Ponte WebSocket ligada ao motor DirectInput/WinMM.');
   };
 
@@ -446,6 +450,9 @@ function connectWebSocket() {
   };
 
   ws.onclose = () => {
+    if (window._waitingForUpdateRestart) {
+      window._updateRestartSawDisconnect = true;
+    }
     console.warn('[Warthog SC] Ligação perdida. A reconectar em 2s...');
     setTimeout(connectWebSocket, 2000);
   };
@@ -5591,7 +5598,7 @@ function openUpdatePromptModal(data) {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
 
-  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.1.1').replace(/^v/i, '');
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.1.2').replace(/^v/i, '');
   if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
   if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
   if (stEl) {
@@ -5667,6 +5674,27 @@ function onUpdateApplied(data) {
   if (data?.ok) {
     if (btnGo) { btnGo.disabled = true; btnGo.textContent = '🔄 A reiniciar...'; }
     playCockpitSound('chirp');
+    if (data?.restarting) {
+      window._waitingForUpdateRestart = true;
+      window._updateRestartSawDisconnect = false;
+      const pollStartedAt = Date.now();
+      const pollNewServer = async () => {
+        if (!window._waitingForUpdateRestart) return;
+        try {
+          const r = await fetch('/api/version?t=' + Date.now(), { cache: 'no-store' });
+          if (r.ok && window._updateRestartSawDisconnect) {
+            window.location.reload();
+            return;
+          }
+        } catch (_e) {
+          window._updateRestartSawDisconnect = true;
+        }
+        if (Date.now() - pollStartedAt < 45000) {
+          setTimeout(pollNewServer, 1500);
+        }
+      };
+      setTimeout(pollNewServer, 2500);
+    }
   } else {
     if (btnGo) { btnGo.disabled = false; btnGo.textContent = '⬇️ Tentar Novamente'; }
     if (btnDis) btnDis.disabled = false;

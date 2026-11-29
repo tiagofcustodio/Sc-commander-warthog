@@ -77,7 +77,7 @@ def _find_dashboard_hwnds() -> list[int]:
             if cls in ("WarthogSCTrayClass", "CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"):
                 return True
             title = (win32gui.GetWindowText(hwnd) or "").lower()
-            if any(k in title for k in ("warthog sc commander", "warthog commander", "aegis // warthog", "127.0.0.1:8765")):
+            if any(k in title for k in ("warthog sc commander", "hotas sc commander", "warthog commander", "aegis // warthog", "aegis // hotas", "127.0.0.1:8765")):
                 if hwnd not in hwnds:
                     hwnds.append(hwnd)
         except Exception:
@@ -114,6 +114,15 @@ class WarthogTrayIcon:
         self._thread.start()
         self._monitor_thread = threading.Thread(target=self._monitor_minimize_loop, daemon=True)
         self._monitor_thread.start()
+
+    def cleanup(self):
+        """Remove o ícone do System Tray de forma limpa antes de reiniciar/sair."""
+        self.running = False
+        if self.hwnd:
+            try:
+                win32gui.Shell_NotifyIcon(win32gui.NIM_DELETE, (self.hwnd, 0))
+            except Exception:
+                pass
 
     def hide_console(self):
         for h in _find_console_hwnds():

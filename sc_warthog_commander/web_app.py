@@ -1238,7 +1238,23 @@ async def websocket_endpoint(websocket: WebSocket):
                     "text": "A descarregar nova versão do GitHub...",
                     "key_hit": "⬇️ DOWNLOAD"
                 })
-                res = await asyncio.to_thread(apply_update, dl_url, exp_sha)
+                def _cleanup_before_restart():
+                    try:
+                        engine.stop_all_macros()
+                        engine.release_all_active_holds()
+                    except Exception:
+                        pass
+                    try:
+                        x56_rgb.close()
+                    except Exception:
+                        pass
+                    try:
+                        if tray_icon_ref is not None:
+                            tray_icon_ref.cleanup()
+                    except Exception:
+                        pass
+
+                res = await asyncio.to_thread(apply_update, dl_url, exp_sha, _cleanup_before_restart)
                 await hub.broadcast({
                     "type": "update_applied",
                     **res

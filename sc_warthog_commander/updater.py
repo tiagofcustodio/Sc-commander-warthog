@@ -24,7 +24,7 @@ from typing import Optional, Tuple
 
 from config import get_app_dir
 
-APP_VERSION = "6.1.1"
+APP_VERSION = "6.1.2"
 APP_DIR = get_app_dir()
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 STATE_FILE = os.path.join(APP_DIR, "update_state.json")
@@ -406,7 +406,203 @@ def _download_exe_file(url: str, dest_path: str) -> int:
     return os.path.getsize(dest_path)
 
 
-def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_exit_delay: float = 1.5) -> dict:
+def _build_clean_subprocess_env() -> dict:
+    """
+    Constrói um ambiente 100% limpo para o script de atualização e para o novo .exe.
+    CRÍTICO em PyInstaller --onefile: o processo filho herda _PYI_ARCHIVE_FILE,
+    _PYI_APPLICATION_HOME_DIR, _PYI_PARENT_PROCESS_LEVEL e _MEIPASS do processo antigo;
+    se não forem removidas, o novo .exe tenta ler a pasta temporária _MEI apagada do antigo
+    e fecha silenciosamente sem arrancar!
+    """
+    clean = {}
+    meipass = str(getattr(sys, "_MEIPASS", "") or "").lower().rstrip("\\/")
+    drop_exact = {"TCL_LIBRARY", "TK_LIBRARY", "PYTHONHOME", "PYTHONPATH"}
+
+    for k, v in os.environ.items():
+        ku = k.upper()
+        if ku.startswith("_PYI_") or ku.startswith("_MEIPASS") or ku in drop_exact:
+            continue
+        if ku == "PATH" and meipass:
+            parts = [p for p in v.split(os.pathsep) if p.strip().lower().rstrip("\\/") != meipass]
+            clean[k] = os.pathsep.join(parts)
+        else:
+            clean[k] = v
+    return clean
+
+
+def _ps_single_quote(val: str) -> str:
+    """Escapa uma string para literal PowerShell com plicas simples ('...')."""
+    return "'" + str(val or "").replace("'", "''") + "'"
+
+
+def _build_update_ps1_content(
+    app_dir: str,
+    current_exe: str,
+    staged_exe: str,
+    old_exe: str,
+    log_file: str,
+) -> str:
+    """
+    Gera um script PowerShell (.ps1) isolado e 100% independente de PID/PC/WMI que:
+      1. Limpa variáveis internas do PyInstaller (_PYI_*, _MEIPASS*).
+      2. Procura e encerra TODAS as instâncias pelo NOME do programa (Get-Process -Name / Stop-Process -Force),
+         nunca dependendo de PIDs específicos do PC nem de tasklist/WMI.
+      3. Substitui o executável com rename-then-move seguro (.exe -> .exe.old -> .exe.new).
+      4. Relança o novo .exe via Start-Process (com fallback cmd start e explorer.exe)
+         e VERIFICA pelo nome do programa se o novo processo arrancou com sucesso.
+    """
+    exe_basename = os.path.basename(current_exe)
+    proc_name = os.path.splitext(exe_basename)[0]
+
+    return f"""$ErrorActionPreference = 'SilentlyContinue'
+$AppDir   = {_ps_single_quote(app_dir)}
+$Target   = {_ps_single_quote(current_exe)}
+$Staged   = {_ps_single_quote(staged_exe)}
+$OldExe   = {_ps_single_quote(old_exe)}
+$ExeName  = {_ps_single_quote(exe_basename)}
+$ProcName = {_ps_single_quote(proc_name)}
+$LogFile  = {_ps_single_quote(log_file)}
+
+function Write-UpdLog([string]$msg) {{
+    try {{
+        $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        Add-Content -LiteralPath $LogFile -Value "[$ts] [UPDATER] $msg" -Encoding UTF8
+    }} catch {{}}
+}}
+
+Write-UpdLog "Script PowerShell iniciado para programa '$ProcName' ($ExeName)"
+
+# 1. Limpa variaveis PyInstaller herdadas do processo antigo (evita crash silencioso no relancamento --onefile!)
+Get-ChildItem Env: | Where-Object {{
+    $_.Name -match '^(_PYI_|_MEIPASS)' -or $_.Name -in @('TCL_LIBRARY','TK_LIBRARY','PYTHONHOME','PYTHONPATH')
+}} | ForEach-Object {{
+    Remove-Item -Path ("Env:" + $_.Name) -ErrorAction SilentlyContinue
+}}
+
+# 2. Aguarda 1.8s para o browser receber a confirmacao WebSocket e o processo fechar de forma limpa
+Start-Sleep -Milliseconds 1800
+
+# 3. Procura e encerra TODAS as instancias pelo NOME do programa (independente de PID ou PC!)
+for ($attempt = 1; $attempt -le 20; $attempt++) {{
+    $procs = @(Get-Process -Name $ProcName -ErrorAction SilentlyContinue)
+    if ($procs.Count -eq 0) {{
+        break
+    }}
+    if ($attempt -ge 2) {{
+        Write-UpdLog "A encerrar $($procs.Count) instancia(s) por nome '$ProcName' (tentativa $attempt)..."
+        foreach ($p in $procs) {{
+            try {{ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }} catch {{}}
+        }}
+        try {{
+            $tk = Start-Process -FilePath 'taskkill.exe' -ArgumentList @('/F','/T','/IM',$ExeName) -WindowStyle Hidden -PassThru -ErrorAction SilentlyContinue
+            if ($tk) {{ $null = $tk.WaitForExit(3000) }}
+        }} catch {{}}
+    }}
+    Start-Sleep -Milliseconds 700
+}}
+
+$remaining = @(Get-Process -Name $ProcName -ErrorAction SilentlyContinue)
+Write-UpdLog "Processos '$ProcName' apos encerramento: $($remaining.Count). A substituir executavel..."
+Start-Sleep -Milliseconds 500
+
+# 4. Substitui o executavel de forma atomica com retentativas (contorna lock temporario do Defender)
+if (Test-Path -LiteralPath $OldExe) {{
+    Remove-Item -LiteralPath $OldExe -Force -ErrorAction SilentlyContinue
+}}
+
+$replaced = $false
+for ($r = 1; $r -le 30; $r++) {{
+    try {{
+        if (Test-Path -LiteralPath $Target) {{
+            Move-Item -LiteralPath $Target -Destination $OldExe -Force -ErrorAction Stop
+        }}
+        Move-Item -LiteralPath $Staged -Destination $Target -Force -ErrorAction Stop
+        $replaced = $true
+        break
+    }} catch {{
+        try {{
+            Copy-Item -LiteralPath $Staged -Destination $Target -Force -ErrorAction Stop
+            Remove-Item -LiteralPath $Staged -Force -ErrorAction SilentlyContinue
+            $replaced = $true
+            break
+        }} catch {{}}
+        # Se alguma instancia ainda estiver a segurar o ficheiro, volta a terminar pelo nome
+        Get-Process -Name $ProcName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 1000
+    }}
+}}
+
+if (-not $replaced) {{
+    if ((-not (Test-Path -LiteralPath $Target)) -and (Test-Path -LiteralPath $OldExe)) {{
+        Move-Item -LiteralPath $OldExe -Destination $Target -Force -ErrorAction SilentlyContinue
+    }}
+    Write-UpdLog "[UPDATE ERROR] Nao foi possivel substituir '$Target' apos 30 tentativas."
+    exit 1
+}}
+
+Write-UpdLog "Executavel substituido com sucesso. A relancar '$Target'..."
+
+# 5. Relanca o novo executavel e confirma pelo NOME do programa se esta realmente em execucao
+$launched = $false
+try {{
+    Start-Process -FilePath $Target -WorkingDirectory $AppDir -ErrorAction Stop
+}} catch {{
+    Write-UpdLog "Aviso Start-Process: $($_.Exception.Message)"
+}}
+
+Start-Sleep -Milliseconds 2500
+if (@(Get-Process -Name $ProcName -ErrorAction SilentlyContinue).Count -gt 0) {{
+    $launched = $true
+}}
+
+if (-not $launched) {{
+    Write-UpdLog "'$ProcName' nao detetado apos Start-Process; a tentar fallback cmd start..."
+    try {{
+        Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c','start','""','/D',$AppDir,$Target) -WindowStyle Hidden -ErrorAction SilentlyContinue
+    }} catch {{}}
+    Start-Sleep -Milliseconds 2500
+    if (@(Get-Process -Name $ProcName -ErrorAction SilentlyContinue).Count -gt 0) {{
+        $launched = $true
+    }}
+}}
+
+if (-not $launched) {{
+    Write-UpdLog "'$ProcName' nao detetado apos cmd start; a tentar fallback explorer.exe..."
+    try {{
+        Start-Process -FilePath 'explorer.exe' -ArgumentList @($Target) -ErrorAction SilentlyContinue
+    }} catch {{}}
+    Start-Sleep -Milliseconds 2500
+    if (@(Get-Process -Name $ProcName -ErrorAction SilentlyContinue).Count -gt 0) {{
+        $launched = $true
+    }}
+}}
+
+if ($launched) {{
+    Write-UpdLog "[UPDATE OK] Novo '$ProcName' confirmado em execucao!"
+}} else {{
+    Write-UpdLog "[UPDATE WARN] Relancamento disparado, mas processo '$ProcName' nao foi detetado em 7.5s."
+}}
+
+Start-Sleep -Milliseconds 1500
+if (Test-Path -LiteralPath $OldExe) {{
+    Remove-Item -LiteralPath $OldExe -Force -ErrorAction SilentlyContinue
+}}
+Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+"""
+
+
+def _get_powershell_exe() -> str:
+    sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    ps_path = os.path.join(sys_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    return ps_path if os.path.exists(ps_path) else "powershell.exe"
+
+
+def apply_exe_self_update(
+    download_url: str,
+    expected_blob_sha: str = "",
+    auto_exit_delay: float = 1.0,
+    on_before_exit=None,
+) -> dict:
     """
     Descarrega o novo SC_Warthog_Commander.exe do GitHub, valida o binário PE (MZ) e SHA-1,
     usa troca atómica segura (.exe -> .exe.old, .exe.new -> .exe) via script .bat UTF-8
@@ -466,86 +662,62 @@ def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_e
             "source_url": download_url,
         })
 
-        # Script .bat isolado em %TEMP%:
-        # - chcp 65001 para suportar caminhos com acentos/espaços
-        # - ping -n 2 127.0.0.1 (funciona sempre sem consola / DETACHED_PROCESS)
-        # - Rename-then-move (.exe -> .exe.old, .exe.new -> .exe) para contornar locks breves do Defender!
-        pid = os.getpid()
-        ppid = os.getppid()
-        exe_basename = os.path.basename(current_exe)
-        bat_path = os.path.join(tempfile.gettempdir(), f"sc_warthog_update_{pid}.bat")
-        bat_lines = [
-            "@echo off",
-            "chcp 65001 >NUL",
-            "setlocal EnableDelayedExpansion",
-            f'set "APPDIR={app_dir}"',
-            f'set "TARGET={current_exe}"',
-            f'set "STAGED={staged_exe}"',
-            f'set "OLDEXE={old_exe}"',
-            f'set "LOGFILE={LOG_FILE}"',
-            "set /a wait_cnt=0",
-            ":wait_loop",
-            "set /a wait_cnt+=1",
-            "if !wait_cnt! GTR 15 goto force_kill",
-            f'tasklist /FI "PID eq {pid}" 2>NUL | find /I "{pid}" >NUL',
-            "if not errorlevel 1 (",
-            "    ping -n 2 127.0.0.1 >NUL",
-            "    goto wait_loop",
-            ")",
-            f'tasklist /FI "PID eq {ppid}" 2>NUL | find /I "{exe_basename}" >NUL',
-            "if not errorlevel 1 (",
-            "    ping -n 2 127.0.0.1 >NUL",
-            "    goto wait_loop",
-            ")",
-            "goto do_replace",
-            ":force_kill",
-            f'taskkill /F /IM "{exe_basename}" >NUL 2>&1',
-            "ping -n 2 127.0.0.1 >NUL",
-            ":do_replace",
-            "ping -n 2 127.0.0.1 >NUL",
-            'del /F /Q "%OLDEXE%" >NUL 2>&1',
-            "set /a retries=0",
-            ":replace_loop",
-            'if exist "%TARGET%" move /Y "%TARGET%" "%OLDEXE%" >NUL 2>&1',
-            'move /Y "%STAGED%" "%TARGET%" >NUL 2>&1',
-            "if not errorlevel 1 goto launch_new",
-            'copy /Y "%STAGED%" "%TARGET%" >NUL 2>&1',
-            "if not errorlevel 1 (",
-            '    del /F /Q "%STAGED%" >NUL 2>&1',
-            "    goto launch_new",
-            ")",
-            "set /a retries+=1",
-            "if !retries! LSS 30 (",
-            "    ping -n 2 127.0.0.1 >NUL",
-            "    goto replace_loop",
-            ")",
-            'if not exist "%TARGET%" if exist "%OLDEXE%" move /Y "%OLDEXE%" "%TARGET%" >NUL 2>&1',
-            'echo [UPDATE ERROR] Nao foi possivel substituir %TARGET% apos 30 tentativas.>>"%LOGFILE%"',
-            "exit /b 1",
-            ":launch_new",
-            'echo [UPDATE OK] Executavel atualizado e relancado com sucesso.>>"%LOGFILE%"',
-            'start "" /D "%APPDIR%" "%TARGET%"',
-            "ping -n 3 127.0.0.1 >NUL",
-            'del /F /Q "%OLDEXE%" >NUL 2>&1',
-            'del /F /Q "%~f0" >NUL 2>&1',
-            "",
-        ]
-        with open(bat_path, "w", encoding="utf-8", newline="") as bf:
-            bf.write("\r\n".join(bat_lines))
-
-        _log_update(f"Launching updater script: {bat_path}")
-
-        CREATE_NO_WINDOW = 0x08000000
-        DETACHED_PROCESS = 0x00000008
-        subprocess.Popen(
-            ["cmd.exe", "/c", bat_path],
-            creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
-            close_fds=True,
+        # Script PowerShell (.ps1) isolado em %TEMP%:
+        # - Procura e encerra TODAS as instâncias pelo NOME do programa (Get-Process -Name / Stop-Process -Force)
+        # - Nunca depende de PIDs específicos nem de tasklist/WMI
+        # - Limpa variáveis _PYI_* / _MEIPASS* (essencial para PyInstaller --onefile arrancar!)
+        # - Usa rename-then-move (.exe -> .exe.old, .exe.new -> .exe) e verifica pelo nome se o novo processo arrancou
+        ps1_path = os.path.join(tempfile.gettempdir(), f"sc_warthog_update_{int(time.time())}.ps1")
+        ps1_content = _build_update_ps1_content(
+            app_dir=app_dir,
+            current_exe=current_exe,
+            staged_exe=staged_exe,
+            old_exe=old_exe,
+            log_file=LOG_FILE,
         )
+        with open(ps1_path, "w", encoding="utf-8-sig", newline="\r\n") as pf:
+            pf.write(ps1_content)
+
+        _log_update(f"Launching PowerShell updater (by process name '{os.path.basename(current_exe)}'): {ps1_path}")
+
+        clean_env = _build_clean_subprocess_env()
+        CREATE_NO_WINDOW = 0x08000000
+        CREATE_NEW_PROCESS_GROUP = 0x00000200
+        CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+        ps_exe = _get_powershell_exe()
+        ps_cmd = [
+            ps_exe,
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy", "Bypass",
+            "-WindowStyle", "Hidden",
+            "-File", ps1_path,
+        ]
+        try:
+            subprocess.Popen(
+                ps_cmd,
+                cwd=tempfile.gettempdir(),
+                env=clean_env,
+                creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB,
+                close_fds=True,
+            )
+        except OSError:
+            subprocess.Popen(
+                ps_cmd,
+                cwd=tempfile.gettempdir(),
+                env=clean_env,
+                creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                close_fds=True,
+            )
 
         # Encerra o processo atual após breve pausa para a UI receber a confirmação
         def _delayed_exit():
-            time.sleep(max(0.6, auto_exit_delay))
+            time.sleep(max(0.5, auto_exit_delay))
+            if callable(on_before_exit):
+                try:
+                    on_before_exit()
+                except Exception:
+                    pass
             os._exit(0)
 
         threading.Thread(target=_delayed_exit, daemon=True).start()
@@ -566,12 +738,16 @@ def apply_exe_self_update(download_url: str, expected_blob_sha: str = "", auto_e
         return {"ok": False, "backup": backup_path, "message": f"Erro ao auto-atualizar .exe: {e}"}
 
 
-def apply_update(download_url: str, expected_blob_sha: str = "") -> dict:
+def apply_update(download_url: str, expected_blob_sha: str = "", on_before_exit=None) -> dict:
     """Aplica atualização (self-update do .exe em modo compilado, ou Git/ZIP em código-fonte)."""
     clean_url_path = (download_url or "").lower().split("?", 1)[0]
     if getattr(sys, "frozen", False) and download_url and (clean_url_path.endswith(".exe") or download_url != "git://pull"):
         if not clean_url_path.endswith(".zip"):
-            return apply_exe_self_update(download_url, expected_blob_sha=expected_blob_sha)
+            return apply_exe_self_update(
+                download_url,
+                expected_blob_sha=expected_blob_sha,
+                on_before_exit=on_before_exit,
+            )
 
     try:
         backup_path = create_zip_backup()
