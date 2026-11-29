@@ -94,24 +94,23 @@ function toggleAudio() {
   }
 }
 
-// Tab Switching & Tactical Topbar Sync
+// Tab Switching & Tactical Topbar Sync (v6.0 — Unified 5 Modules)
 const MODULE_META = {
-  dashboard:  { code: 'MOD // 01', title: 'Cockpit & Telemetria em Tempo Real' },
-  cheatsheet: { code: 'MOD // 02', title: 'Mapa Visual HOTAS (Manche A-10C + Manete Dupla)' },
-  matrix:     { code: 'MOD // 03', title: 'Matriz de Teclas & Mapeamentos DirectInput' },
-  axes:       { code: 'MOD // 04', title: 'Curvas de Resposta, Slew & Calibração' },
-  doctor:     { code: 'MOD // 05', title: 'Auto-Doctor XML & Diagnóstico Star Citizen' },
-  macros:     { code: 'MOD // 06', title: 'Macros Multi-Passo & Computador de Bordo AI' },
-  system:     { code: 'MOD // 07', title: 'Hardware Multi-Thrustmaster & GitHub Auto-Updater' }
+  dashboard: { code: 'MOD // 01', title: 'Dashboard — Mapa Visual, RGB & Telemetria' },
+  matrix:    { code: 'MOD // 02', title: 'Matriz de Teclas & Mapeamentos DirectInput' },
+  axes:      { code: 'MOD // 03', title: 'Curvas de Resposta, Slew & Calibração' },
+  doctor:    { code: 'MOD // 04', title: 'Auto-Doctor XML & Diagnóstico Star Citizen' },
+  macros:    { code: 'MOD // 05', title: 'Macros c/ Loops & Computador de Bordo AI' }
 };
 
 function switchTab(tabId) {
+  if (tabId === 'cheatsheet') tabId = 'dashboard';
   initAudio();
   playCockpitSound('click');
   document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
   document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
 
-  const activeBtn = Array.from(document.querySelectorAll('.tab-btn')).find(b => (b.getAttribute('onclick') || '').includes(tabId));
+  const activeBtn = Array.from(document.querySelectorAll('.tab-btn')).find(b => (b.getAttribute('onclick') || '').includes(`'${tabId}'`));
   if (activeBtn) activeBtn.classList.add('active');
 
   const targetTab = document.getElementById('tab-' + tabId);
@@ -128,6 +127,16 @@ function switchTab(tabId) {
   if (tabId === 'axes') {
     drawCurveCanvas();
   }
+}
+
+function toggleDashboardStrip() {
+  initAudio();
+  playCockpitSound('click');
+  const strip = document.getElementById('dash-telemetry-strip');
+  const btn = document.getElementById('btn-toggle-strip');
+  if (!strip) return;
+  const collapsed = strip.classList.toggle('collapsed');
+  if (btn) btn.textContent = collapsed ? '📊 Painel ▼' : '📊 Painel ▲';
 }
 
 // Cockpit Deck Section Sub-Filter
@@ -474,6 +483,22 @@ function handleServerMessage(data) {
       applyX56RgbStatus(data);
       break;
 
+    case 'modes_state':
+      applyModesState(data);
+      break;
+
+    case 'input_mode_status':
+      applyInputModeStatus(data);
+      break;
+
+    case 'active_loops_status':
+      applyActiveLoopsStatus(data.loops || []);
+      break;
+
+    case 'backup_imported':
+      onBackupImported(data);
+      break;
+
     case 'profile_changed':
       applyProfileData(data.profile_id, data.profile_data);
       announceProfileVoice(data.profile_id);
@@ -536,10 +561,6 @@ function handleServerMessage(data) {
 
     case 'axis_calibration_updated':
       applyAxisCalibrationData(data.axis_calibration);
-      break;
-
-    case 'update_status':
-      renderGitHubUpdateStatus(data);
       break;
 
     case 'update_result':
@@ -1017,33 +1038,73 @@ const X56_MODE_DEFAULT_LABELS = {
   X56_THR_36: '📦 Perfil S1'
 };
 
+function normalizeModJS(mod) {
+  const m = String(mod || '').trim().toUpperCase();
+  if (m === 'ALT' || m === 'LEFT ALT') return 'LALT';
+  if (m === 'ALTGR' || m === 'RIGHT ALT') return 'RALT';
+  if (m === 'CTRL' || m === 'CONTROL' || m === 'LEFT CTRL') return 'LCTRL';
+  if (m === 'RIGHT CTRL') return 'RCTRL';
+  if (m === 'SHIFT' || m === 'LEFT SHIFT') return 'LSHIFT';
+  if (m === 'RIGHT SHIFT') return 'RSHIFT';
+  return m;
+}
+
+function normalizeModsListJS(mods) {
+  const out = [];
+  for (const raw of (mods || [])) {
+    const nm = normalizeModJS(raw);
+    if (nm && !out.includes(nm)) out.push(nm);
+  }
+  return out;
+}
+
+function _resolveModeActionLabel(modeAction) {
+  if (!modeAction) return '';
+  if (modeAction === 'cycle') return '🔄 Ciclar Modo';
+  const found = (cachedModesSummary || []).find(p => p.id === modeAction);
+  if (found) return `${found.icon || '🎛️'} ${found.name}`;
+  if (CLIENT_PROFILES[modeAction]) return CLIENT_PROFILES[modeAction].name;
+  return `🎛️ Modo: ${modeAction}`;
+}
+
 function getKeyBadgeHtml(actionId) {
   const m = cachedMatrixMappings[actionId];
   if (!m) {
     if (X56_MODE_DEFAULT_LABELS[actionId]) {
-      return `<span class="key-badge hold-pill" style="font-size:10px; padding:2px 6px;">${X56_MODE_DEFAULT_LABELS[actionId]}</span>`;
+      const lbl = singleModeEnabled ? 'Livre (Editar)' : X56_MODE_DEFAULT_LABELS[actionId];
+      return `<span class="key-badge hold-pill" style="font-size:10px; padding:2px 6px;">${lbl}</span>`;
     }
     return `<span class="key-badge dim" style="font-size:10px; opacity:0.75;">Nativo SC</span>`;
   }
   let html = '';
-  if (m.macro_id && cachedMacros[m.macro_id]) {
+  if (m.mode_action && m.mode_action.trim()) {
+    html = `<span class="key-badge hold-pill" style="font-size:10px; padding:2px 6px;" title="Troca de Modo">${_resolveModeActionLabel(m.mode_action.trim())}</span>`;
+  } else if (m.macro_id && cachedMacros[m.macro_id]) {
     const mac = cachedMacros[m.macro_id];
-    html = `<span class="key-badge macro-pill" style="font-size:10px; padding:2px 6px;">${mac.icon || '⚡'} MACRO</span>`;
+    const loopIco = (mac.loop_mode && mac.loop_mode !== 'once') ? ' 🔁' : '';
+    html = `<span class="key-badge macro-pill" style="font-size:10px; padding:2px 6px;">${mac.icon || '⚡'} MACRO${loopIco}</span>`;
   } else if (m.key && m.key.trim()) {
     const parts = [];
-    for (const mod of (m.modifiers || [])) {
+    for (const mod of normalizeModsListJS(m.modifiers)) {
       parts.push(`<span class="key-badge mod" style="font-size:10px; padding:2px 5px;">${mod}</span>`);
     }
-    parts.push(`<span class="key-badge" style="font-size:10px; padding:2px 5px;">${m.key}</span>`);
+    const pm = (m.press_mode || 'auto').toLowerCase();
+    const pmTag = pm === 'pulse' ? ' ⚡' : (pm === 'hold' ? ' ✊' : '');
+    parts.push(`<span class="key-badge" style="font-size:10px; padding:2px 5px;">${m.key}${pmTag}</span>`);
     html = parts.join(' + ');
   } else if (X56_MODE_DEFAULT_LABELS[actionId]) {
-    html = `<span class="key-badge hold-pill" style="font-size:10px; padding:2px 6px;" title="Padrão: troca de perfil (clica Editar para atribuir tecla/macro)">${X56_MODE_DEFAULT_LABELS[actionId]}</span>`;
+    const lbl = singleModeEnabled ? 'Livre (Editar)' : X56_MODE_DEFAULT_LABELS[actionId];
+    html = `<span class="key-badge hold-pill" style="font-size:10px; padding:2px 6px;" title="Clica Editar para atribuir qualquer tecla, macro ou modo">${lbl}</span>`;
   } else {
     html = `<span class="key-badge dim" style="font-size:10px; opacity:0.75;">Nativo SC</span>`;
   }
   if ((m.long_key && m.long_key.trim()) || (m.long_macro_id && cachedMacros[m.long_macro_id])) {
     const lLabel = (m.long_macro_id && cachedMacros[m.long_macro_id]) ? '⚡HOLD' : `⏱️${m.long_key}`;
     html += ` <span class="key-badge hold-pill" style="font-size:9.5px; padding:2px 5px;" title="Ação Dupla: Pressão Longa (${m.long_threshold_ms || 450}ms)">${lLabel}</span>`;
+  }
+  if (m.rgb_color && m.rgb_color.trim()) {
+    const durTxt = Number(m.rgb_duration_ms) === 0 ? 'enquanto premido' : `${m.rgb_duration_ms || 1200}ms`;
+    html += `<span class="rgb-action-dot" style="background:${m.rgb_color}; box-shadow:0 0 6px ${m.rgb_color};" title="RGB Temporário X56: ${m.rgb_color} (${durTxt})"></span>`;
   }
   return html;
 }
@@ -1534,8 +1595,10 @@ function updateBaseLeds(leds, brightness) {
     }
   }
   if (brightness !== undefined) {
-    document.getElementById('slider-backlight').value = brightness;
-    document.getElementById('label-backlight').textContent = `Nível ${brightness}`;
+    const sBl = document.getElementById('slider-backlight');
+    const lBl = document.getElementById('label-backlight');
+    if (sBl) sBl.value = brightness;
+    if (lBl) lBl.textContent = `Nível ${brightness}`;
   }
 }
 
@@ -1543,6 +1606,7 @@ function toggleHardwareLed(index) {
   initAudio();
   playCockpitSound('click');
   const unit = document.getElementById(`warthog-led-${index}`);
+  if (!unit) return;
   const isLit = unit.classList.contains('lit');
   const newState = !isLit;
   if (newState) unit.classList.add('lit'); else unit.classList.remove('lit');
@@ -1553,7 +1617,8 @@ function toggleHardwareLed(index) {
 }
 
 function updateBacklight(val) {
-  document.getElementById('label-backlight').textContent = `Nível ${val}`;
+  const lBl = document.getElementById('label-backlight');
+  if (lBl) lBl.textContent = `Nível ${val}`;
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'set_brightness', brightness: parseInt(val) }));
   }
@@ -1862,7 +1927,11 @@ function applyProfileData(profileId, profileData) {
   if (banner && merged.borderColor) {
     banner.style.borderLeftColor = merged.borderColor;
   }
-  if (titleEl) titleEl.textContent = merged.name || fallback.name;
+  if (titleEl) {
+    titleEl.textContent = singleModeEnabled
+      ? '🔒 Modo Único (Teclas Iguais)'
+      : (merged.name || fallback.name);
+  }
   if (descEl) descEl.textContent = merged.description || fallback.description;
   if (highEl) highEl.textContent = merged.highlights || fallback.highlights;
 
@@ -2290,12 +2359,40 @@ function requestDiagnosis() {
 
 function populateConfig(cfg) {
   if (!cfg) return;
-  if (cfg.slew_deadzone_percent) {
-    document.getElementById('slider-deadzone').value = cfg.slew_deadzone_percent;
-    updateDeadzone(cfg.slew_deadzone_percent);
+
+  // Hidrata Macros, Voz AI, Calibração de Eixos, RGB X56, Modo Único e Modo de Envio!
+  if (cfg.macros && typeof cfg.macros === 'object') {
+    cachedMacros = cfg.macros;
+    renderMacrosList();
+    populateMacroSelects();
+  }
+  if (cfg.voice_settings && typeof cfg.voice_settings === 'object') {
+    applyVoiceSettings(cfg.voice_settings);
+  }
+  if (cfg.axis_calibration && typeof cfg.axis_calibration === 'object') {
+    applyAxisCalibrationData(cfg.axis_calibration);
+  }
+  if (cfg.x56_rgb && typeof cfg.x56_rgb === 'object') {
+    applyX56RgbStatus(cfg.x56_rgb);
+  }
+  if (cfg.single_mode_enabled !== undefined) {
+    singleModeEnabled = !!cfg.single_mode_enabled;
+    syncSingleModeUI();
+  }
+  if (cfg.input_send_mode) {
+    applyInputModeStatus({ input_send_mode: cfg.input_send_mode });
+  }
+
+  if (cfg.slew_deadzone_percent !== undefined) {
+    const sDz = document.getElementById('slider-deadzone');
+    if (sDz) {
+      sDz.value = cfg.slew_deadzone_percent;
+      updateDeadzone(cfg.slew_deadzone_percent);
+    }
   }
   if (cfg.virtual_yaw_assist !== undefined) {
-    document.getElementById('chk-yaw-assist').checked = cfg.virtual_yaw_assist;
+    const chkYaw = document.getElementById('chk-yaw-assist');
+    if (chkYaw) chkYaw.checked = cfg.virtual_yaw_assist;
   }
   if (cfg.active_profile) {
     const localProf = CLIENT_PROFILES[cfg.active_profile] || CLIENT_PROFILES.combat;
@@ -2309,12 +2406,15 @@ function populateConfig(cfg) {
   } else {
     if (cfg.curve_exponent) {
       currentExponent = cfg.curve_exponent;
-      document.getElementById('slider-exponent').value = Math.round(cfg.curve_exponent * 10);
-      document.getElementById('label-exponent').textContent = cfg.curve_exponent.toFixed(1);
+      const sExp = document.getElementById('slider-exponent');
+      const lExp = document.getElementById('label-exponent');
+      if (sExp) sExp.value = Math.round(cfg.curve_exponent * 10);
+      if (lExp) lExp.textContent = cfg.curve_exponent.toFixed(1);
     }
     if (cfg.curve_type) {
       currentCurveType = cfg.curve_type;
-      document.getElementById('select-curve-type').value = cfg.curve_type;
+      const selC = document.getElementById('select-curve-type');
+      if (selC) selC.value = cfg.curve_type;
     }
     drawCurveCanvas();
     if (cfg.mappings) {
@@ -2405,14 +2505,18 @@ function renderMatrixRows() {
     tr.onmouseenter = () => { tr.style.background = 'rgba(0, 210, 255, 0.06)'; };
     tr.onmouseleave = () => { tr.style.background = ''; };
 
-    const modsArray = m.modifiers || [];
+    const modsArray = normalizeModsListJS(m.modifiers);
     const hasKey = Boolean(m.key && m.key.trim());
     const hasMacro = Boolean(m.macro_id && cachedMacros[m.macro_id]);
-    
+    const hasMode = Boolean(m.mode_action && m.mode_action.trim());
+
     let keyBadgeHtml = '';
-    if (hasMacro) {
+    if (hasMode) {
+      keyBadgeHtml = `<span class="key-badge hold-pill">${_resolveModeActionLabel(m.mode_action.trim())}</span>`;
+    } else if (hasMacro) {
       const mac = cachedMacros[m.macro_id];
-      keyBadgeHtml = `<span class="key-badge macro-pill">${mac.icon || '⚡'} MACRO: ${mac.name || m.macro_id}</span>`;
+      const loopTag = (mac.loop_mode && mac.loop_mode !== 'once') ? ' 🔁' : '';
+      keyBadgeHtml = `<span class="key-badge macro-pill">${mac.icon || '⚡'} MACRO: ${mac.name || m.macro_id}${loopTag}</span>`;
     } else if (hasKey) {
       const parts = [];
       for (const mod of modsArray) {
@@ -2421,9 +2525,20 @@ function renderMatrixRows() {
       parts.push(`<span class="key-badge">${m.key}</span>`);
       keyBadgeHtml = parts.join(' + ');
     } else if (X56_MODE_DEFAULT_LABELS[id]) {
-      keyBadgeHtml = `<span class="key-badge hold-pill">${X56_MODE_DEFAULT_LABELS[id]} (Padrão)</span>`;
+      const lbl = singleModeEnabled ? 'Livre (Editar)' : `${X56_MODE_DEFAULT_LABELS[id]} (Padrão)`;
+      keyBadgeHtml = `<span class="key-badge hold-pill">${lbl}</span>`;
     } else {
       keyBadgeHtml = `<span class="key-badge dim">Desativado / Nativo</span>`;
+    }
+
+    const pm = (m.press_mode || 'auto').toLowerCase();
+    const hasLong = Boolean((m.long_key && m.long_key.trim()) || (m.long_macro_id && cachedMacros[m.long_macro_id]));
+    let modeCell = pm === 'pulse'
+      ? `⚡ ${m.hold_ms || 60}ms`
+      : (pm === 'hold' ? '✊ Contínuo' : (hasLong ? `⏱️ Duplo (${m.hold_ms || 60}ms)` : '✊ Auto-Contínuo'));
+    if (m.rgb_color && m.rgb_color.trim()) {
+      const dTxt = Number(m.rgb_duration_ms) === 0 ? 'Hold' : `${m.rgb_duration_ms || 1200}ms`;
+      modeCell += ` <span class="rgb-action-dot" style="background:${m.rgb_color}; box-shadow:0 0 6px ${m.rgb_color};" title="RGB Temp: ${m.rgb_color} (${dTxt})"></span>`;
     }
 
     tr.innerHTML = `
@@ -2434,11 +2549,11 @@ function renderMatrixRows() {
       <td style="padding: 10px 12px; color: #fff; font-size: 12px;">${m.desc || id}</td>
       <td style="padding: 10px 12px;">${keyBadgeHtml}</td>
       <td style="padding: 10px 12px; color: var(--neon-amber);">${modsArray.join('+') || '<span style="color:var(--text-dim)">Nenhum</span>'}</td>
-      <td style="padding: 10px 12px; color: var(--text-dim);">${m.hold_ms || 60}ms</td>
+      <td style="padding: 10px 12px; color: var(--text-dim);">${modeCell}</td>
       <td style="padding: 10px 12px; text-align: right; white-space: nowrap;">
-        <button class="edit-btn-pill" onclick="openKeyEditorModal('${id}')" title="Editar tecla e modificadores">✏️ Editar</button>
-        <button class="btn-secondary" style="padding: 3px 8px; font-size: 11px; margin-left: 4px;" onclick="manualTrigger('${id}')" title="Testar envio do pulso DirectInput">⚡ Testar</button>
-        <button class="btn-secondary" style="padding: 3px 8px; font-size: 11px; margin-left: 4px; color: var(--neon-red);" onclick="quickClearKey('${id}')" title="Limpar tecla (deixar como nativo)">❌</button>
+        <button class="edit-btn-pill" onclick="openKeyEditorModal('${id}')" title="Editar tecla, modificadores L/R, modo e RGB">✏️ Editar</button>
+        <button class="btn-secondary" style="padding: 3px 8px; font-size: 11px; margin-left: 4px;" onclick="manualTrigger('${id}')" title="Testar ação">⚡ Testar</button>
+        <button class="btn-secondary" style="padding: 3px 8px; font-size: 11px; margin-left: 4px; color: var(--neon-red);" onclick="quickClearKey('${id}')" title="Limpar tecla">❌</button>
       </td>
     `;
     tbody.appendChild(tr);
@@ -2461,6 +2576,66 @@ function populateMatrix(mappings) {
   renderMatrixRows();
 }
 
+const LR_MOD_FIELDS = [
+  { id: 'modal-chk-lctrl', mod: 'LCTRL' },
+  { id: 'modal-chk-rctrl', mod: 'RCTRL' },
+  { id: 'modal-chk-lalt', mod: 'LALT' },
+  { id: 'modal-chk-ralt', mod: 'RALT' },
+  { id: 'modal-chk-lshift', mod: 'LSHIFT' },
+  { id: 'modal-chk-rshift', mod: 'RSHIFT' }
+];
+const LR_LONG_MOD_FIELDS = [
+  { id: 'modal-chk-long-lctrl', mod: 'LCTRL' },
+  { id: 'modal-chk-long-rctrl', mod: 'RCTRL' },
+  { id: 'modal-chk-long-lalt', mod: 'LALT' },
+  { id: 'modal-chk-long-ralt', mod: 'RALT' },
+  { id: 'modal-chk-long-lshift', mod: 'LSHIFT' },
+  { id: 'modal-chk-long-rshift', mod: 'RSHIFT' }
+];
+
+const _heldCaptureMods = new Set();
+
+function _readModalMods(fields) {
+  const out = [];
+  for (const f of fields) {
+    if (document.getElementById(f.id)?.checked) out.push(f.mod);
+  }
+  return out;
+}
+
+function _writeModalMods(fields, modsList) {
+  const norm = new Set(normalizeModsListJS(modsList));
+  for (const f of fields) {
+    const el = document.getElementById(f.id);
+    if (el) el.checked = norm.has(f.mod);
+  }
+}
+
+function toggleModalRgbInputs() {
+  const chk = document.getElementById('modal-chk-rgb-temp');
+  const row = document.getElementById('modal-rgb-controls-row');
+  const col = document.getElementById('modal-input-rgb-color');
+  const mode = document.getElementById('modal-select-rgb-mode');
+  const msInp = document.getElementById('modal-input-rgb-ms');
+  const msWrap = document.getElementById('modal-rgb-ms-wrap');
+  const enabled = !!chk?.checked;
+
+  if (row) row.style.opacity = enabled ? '1' : '0.45';
+  if (col) col.disabled = !enabled;
+  if (mode) mode.disabled = !enabled;
+  if (msInp) msInp.disabled = !enabled;
+  if (msWrap) msWrap.style.display = (mode && mode.value === 'while_held') ? 'none' : 'flex';
+}
+
+function setModalRgbQuick(hex) {
+  const chk = document.getElementById('modal-chk-rgb-temp');
+  const col = document.getElementById('modal-input-rgb-color');
+  if (chk) chk.checked = true;
+  if (col) col.value = hex;
+  toggleModalRgbInputs();
+  updateModalPreview();
+}
+
 // Modal Open / Close
 function openKeyEditorModal(actionId) {
   initAudio();
@@ -2471,30 +2646,41 @@ function openKeyEditorModal(actionId) {
   document.getElementById('modal-action-id').textContent = actionId;
   document.getElementById('modal-input-desc').value = m.desc || actionId;
   document.getElementById('modal-input-key').value = m.key || '';
-  
-  const mods = m.modifiers || [];
-  document.getElementById('modal-chk-alt').checked = mods.includes('ALT');
-  document.getElementById('modal-chk-ctrl').checked = mods.includes('CTRL');
-  document.getElementById('modal-chk-shift').checked = mods.includes('SHIFT');
+
+  _writeModalMods(LR_MOD_FIELDS, m.modifiers || []);
+
+  const selPressMode = document.getElementById('modal-select-press-mode');
+  if (selPressMode) selPressMode.value = (m.press_mode || 'auto').toLowerCase();
 
   const hold = (m.hold_ms !== undefined && m.hold_ms !== null && Number(m.hold_ms) > 0) ? Number(m.hold_ms) : 60;
   updateHoldDurationDisplay(hold);
 
   populateMacroSelects();
+  populateModeActionSelect();
   const selMacro = document.getElementById('modal-select-macro');
   if (selMacro) selMacro.value = m.macro_id || '';
+  const selModeAct = document.getElementById('modal-select-mode-action');
+  if (selModeAct) selModeAct.value = m.mode_action || '';
+
+  // RGB Temporário X56
+  const hasRgb = Boolean(m.rgb_color && m.rgb_color.trim());
+  const chkRgb = document.getElementById('modal-chk-rgb-temp');
+  const inpRgb = document.getElementById('modal-input-rgb-color');
+  const selRgbMode = document.getElementById('modal-select-rgb-mode');
+  const inpRgbMs = document.getElementById('modal-input-rgb-ms');
+  if (chkRgb) chkRgb.checked = hasRgb;
+  if (inpRgb) inpRgb.value = hasRgb ? m.rgb_color : '#FF1E2D';
+  const durVal = (m.rgb_duration_ms !== undefined && m.rgb_duration_ms !== null) ? Number(m.rgb_duration_ms) : 1200;
+  if (selRgbMode) selRgbMode.value = (hasRgb && durVal === 0) ? 'while_held' : 'timed';
+  if (inpRgbMs) inpRgbMs.value = durVal > 0 ? durVal : 1200;
+  toggleModalRgbInputs();
 
   const longKeyEl = document.getElementById('modal-input-long-key');
   if (longKeyEl) longKeyEl.value = m.long_key || '';
   const selLongMacro = document.getElementById('modal-select-long-macro');
   if (selLongMacro) selLongMacro.value = m.long_macro_id || '';
-  const lMods = m.long_modifiers || [];
-  const lAlt = document.getElementById('modal-chk-long-alt');
-  const lCtrl = document.getElementById('modal-chk-long-ctrl');
-  const lShift = document.getElementById('modal-chk-long-shift');
-  if (lAlt) lAlt.checked = lMods.includes('ALT');
-  if (lCtrl) lCtrl.checked = lMods.includes('CTRL');
-  if (lShift) lShift.checked = lMods.includes('SHIFT');
+  _writeModalMods(LR_LONG_MOD_FIELDS, m.long_modifiers || []);
+
   const lThresh = m.long_threshold_ms || 450;
   const lSlider = document.getElementById('modal-slider-long-threshold');
   const lDisp = document.getElementById('modal-long-threshold-display');
@@ -2530,37 +2716,55 @@ function updateHoldDurationDisplay(val, fromNumberInput = false) {
 }
 
 function updateModalPreview() {
-  const key = document.getElementById('modal-input-key').value.trim().toUpperCase();
+  const key = (document.getElementById('modal-input-key')?.value || '').trim().toUpperCase();
   const macroId = (document.getElementById('modal-select-macro')?.value || '').trim();
-  const alt = document.getElementById('modal-chk-alt').checked;
-  const ctrl = document.getElementById('modal-chk-ctrl').checked;
-  const shift = document.getElementById('modal-chk-shift').checked;
+  const modeAction = (document.getElementById('modal-select-mode-action')?.value || '').trim();
+  const pressMode = (document.getElementById('modal-select-press-mode')?.value || 'auto').toLowerCase();
+  const mods = _readModalMods(LR_MOD_FIELDS);
+  const rgbOn = !!document.getElementById('modal-chk-rgb-temp')?.checked;
+  const rgbHex = document.getElementById('modal-input-rgb-color')?.value || '';
+  const rgbTag = rgbOn && rgbHex ? `  •  🌈 ${rgbHex.toUpperCase()}` : '';
 
   const display = document.getElementById('modal-key-display');
+  if (!display) return;
+
+  if (modeAction) {
+    display.textContent = `${_resolveModeActionLabel(modeAction)}${rgbTag}`;
+    display.style.color = 'var(--mil-amber)';
+    return;
+  }
   if (macroId && cachedMacros[macroId]) {
     const mac = cachedMacros[macroId];
-    display.textContent = `${mac.icon || '⚡'} MACRO: ${mac.name || macroId}`;
+    const loopTxt = (mac.loop_mode && mac.loop_mode !== 'once') ? ' [🔁 LOOP]' : '';
+    display.textContent = `${mac.icon || '⚡'} MACRO: ${mac.name || macroId}${loopTxt}${rgbTag}`;
     display.style.color = '#d8b4fe';
     return;
   }
   if (!key) {
     if (editingActionId && X56_MODE_DEFAULT_LABELS[editingActionId]) {
-      display.textContent = `${X56_MODE_DEFAULT_LABELS[editingActionId]} (ou clica acima p/ definir Tecla)`;
+      display.textContent = singleModeEnabled
+        ? `LIVRE (clica acima p/ mapear qualquer tecla)${rgbTag}`
+        : `${X56_MODE_DEFAULT_LABELS[editingActionId]} (ou define uma Tecla)${rgbTag}`;
       display.style.color = 'var(--neon-amber)';
     } else {
-      display.textContent = 'NENHUMA (Nativo DirectInput)';
+      display.textContent = `NENHUMA (Nativo DirectInput)${rgbTag}`;
       display.style.color = 'var(--text-dim)';
     }
     return;
   }
 
-  const parts = [];
-  if (ctrl) parts.push('CTRL');
-  if (alt) parts.push('ALT');
-  if (shift) parts.push('SHIFT');
-  parts.push(key);
+  const parts = [...mods, key];
+  const longKey = (document.getElementById('modal-input-long-key')?.value || '').trim();
+  const longMac = (document.getElementById('modal-select-long-macro')?.value || '').trim();
+  const hasLong = Boolean(longKey || longMac);
+  let pmHint = '';
+  if (pressMode === 'hold' || (pressMode === 'auto' && !hasLong && !['MWHEEL_UP', 'MWHEEL_DOWN'].includes(key))) {
+    pmHint = '  [✊ CONTÍNUO]';
+  } else if (pressMode === 'pulse') {
+    pmHint = '  [⚡ PULSO]';
+  }
 
-  display.textContent = parts.join(' + ');
+  display.textContent = parts.join(' + ') + pmHint + rgbTag;
   display.style.color = 'var(--neon-cyan)';
 }
 
@@ -2576,25 +2780,76 @@ function startKeyCapture() {
   initAudio();
   playCockpitSound('chirp');
   isKeyCapturing = true;
+  _heldCaptureMods.clear();
   window._captureStartTs = Date.now();
   const box = document.getElementById('modal-key-listener-box');
   const status = document.getElementById('modal-listener-status');
   if (box) box.classList.add('listening');
   if (status) {
-    status.textContent = '🔴 A OUVIR TECLADO... PRESSIONA A TECLA DESEJADA (OU ESC PARA CANCELAR)';
+    status.textContent = '🔴 A OUVIR TECLADO (EX: R-ALT + K, L-CTRL + Z)... PRESSIONA AGORA OU ESC P/ CANCELAR';
     status.style.color = 'var(--neon-amber)';
   }
 }
 
 function stopKeyCapture() {
   isKeyCapturing = false;
+  _heldCaptureMods.clear();
   const box = document.getElementById('modal-key-listener-box');
   const status = document.getElementById('modal-listener-status');
   if (box) box.classList.remove('listening');
   if (status) {
-    status.textContent = '🖱️ Clica aqui para capturar tecla automaticamente';
+    status.textContent = '🖱️ Clica aqui para capturar tecla (deteta Left/Right Alt, Ctrl e Shift!) ou botão do rato';
     status.style.color = 'var(--neon-cyan)';
   }
+}
+
+const CODE_TO_LR_MOD = {
+  ControlLeft: 'LCTRL',
+  ControlRight: 'RCTRL',
+  AltLeft: 'LALT',
+  AltRight: 'RALT',
+  ShiftLeft: 'LSHIFT',
+  ShiftRight: 'RSHIFT'
+};
+
+const CODE_TO_SC_KEY = {
+  Space: 'SPACE',
+  Enter: 'ENTER',
+  Backspace: 'BACKSPACE',
+  Tab: 'TAB',
+  CapsLock: 'CAPSLOCK',
+  Insert: 'INSERT',
+  Delete: 'DELETE',
+  Home: 'HOME',
+  End: 'END',
+  PageUp: 'PGUP',
+  PageDown: 'PGDN',
+  ArrowUp: 'UP',
+  ArrowDown: 'DOWN',
+  ArrowLeft: 'LEFT',
+  ArrowRight: 'RIGHT',
+  Minus: 'MINUS',
+  Equal: 'EQUAL',
+  BracketLeft: 'LBRACKET',
+  BracketRight: 'RBRACKET',
+  Semicolon: 'SEMICOLON',
+  Quote: 'QUOTE',
+  Backquote: 'BACKQUOTE',
+  Backslash: 'BACKSLASH',
+  Comma: 'COMMA',
+  Period: 'PERIOD',
+  Slash: 'SLASH',
+  NumpadAdd: 'NUM_ADD',
+  NumpadSubtract: 'NUM_SUB',
+  NumpadMultiply: 'NUM_MUL',
+  NumpadDivide: 'NUM_DIV',
+  NumpadDecimal: 'NUM_DEC',
+  NumpadEnter: 'NUM_ENTER'
+};
+
+function handleGlobalKeyUp(event) {
+  const lrMod = CODE_TO_LR_MOD[event.code];
+  if (lrMod) _heldCaptureMods.delete(lrMod);
 }
 
 function handleGlobalKeyCapture(event) {
@@ -2615,40 +2870,59 @@ function handleGlobalKeyCapture(event) {
   event.preventDefault();
   event.stopPropagation();
 
-  const isShift = event.shiftKey;
-  const isCtrl = event.ctrlKey;
-  const isAlt = event.altKey;
-
-  // Ignore if pressed ONLY modifier
-  if (['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
-    document.getElementById('modal-chk-shift').checked = isShift;
-    document.getElementById('modal-chk-ctrl').checked = isCtrl;
-    document.getElementById('modal-chk-alt').checked = isAlt;
+  const lrMod = CODE_TO_LR_MOD[event.code];
+  if (lrMod) {
+    _heldCaptureMods.add(lrMod);
+    _writeModalMods(LR_MOD_FIELDS, Array.from(_heldCaptureMods));
     updateModalPreview();
     return;
   }
-
-  let keyName = event.key.toUpperCase();
-  if (keyName === ' ') keyName = 'SPACE';
-  else if (keyName === 'ARROWUP') keyName = 'UP';
-  else if (keyName === 'ARROWDOWN') keyName = 'DOWN';
-  else if (keyName === 'ARROWLEFT') keyName = 'LEFT';
-  else if (keyName === 'ARROWRIGHT') keyName = 'RIGHT';
-  else if (event.code && event.code.startsWith('Numpad')) {
-    keyName = event.code.toUpperCase().replace('NUMPAD', 'NUM');
-  }
-
-  // Star Citizen safety rule: never allow Shift+Z conflict
-  if (keyName === 'Z' && isShift) {
-    alert('Aviso: A combinação Shift+Z causa conflito no Star Citizen ("Fly mode cannot be activated"). Escolha outra tecla.');
-    stopKeyCapture();
+  if (['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'].includes(event.key)) {
+    if (event.key === 'AltGraph') {
+      _heldCaptureMods.add('RALT');
+      _heldCaptureMods.delete('LCTRL');
+      _writeModalMods(LR_MOD_FIELDS, Array.from(_heldCaptureMods));
+      updateModalPreview();
+    }
     return;
   }
 
+  // Resolve tecla principal pelo event.code (independente de maiúsculas/acentos com Alt/Ctrl/Shift!)
+  let keyName = '';
+  const code = event.code || '';
+  if (CODE_TO_SC_KEY[code]) {
+    keyName = CODE_TO_SC_KEY[code];
+  } else if (/^Key([A-Z])$/.test(code)) {
+    keyName = code.slice(3);
+  } else if (/^Digit([0-9])$/.test(code)) {
+    keyName = code.slice(5);
+  } else if (/^F([1-9]|1[0-2])$/.test(code)) {
+    keyName = code;
+  } else if (/^Numpad([0-9])$/.test(code)) {
+    keyName = 'NUM' + code.slice(6);
+  } else {
+    keyName = (event.key || '').toUpperCase();
+    if (keyName === ' ') keyName = 'SPACE';
+  }
+
+  // Reconstrói modificadores L/R exatos (com fallback p/ L-side se já vinham premidos antes do capture)
+  const finalMods = new Set(_heldCaptureMods);
+  // No Windows, AltGr dispara ctrlKey + AltRight; remove LCTRL fantasma se RALT estiver ativo
+  if (finalMods.has('RALT') && !event.getModifierState?.('Control')) {
+    finalMods.delete('LCTRL');
+  }
+  if (event.ctrlKey && !finalMods.has('LCTRL') && !finalMods.has('RCTRL') && !finalMods.has('RALT')) {
+    finalMods.add('LCTRL');
+  }
+  if (event.altKey && !finalMods.has('LALT') && !finalMods.has('RALT')) {
+    finalMods.add('LALT');
+  }
+  if (event.shiftKey && !finalMods.has('LSHIFT') && !finalMods.has('RSHIFT')) {
+    finalMods.add('LSHIFT');
+  }
+
   document.getElementById('modal-input-key').value = keyName;
-  document.getElementById('modal-chk-shift').checked = isShift;
-  document.getElementById('modal-chk-ctrl').checked = isCtrl;
-  document.getElementById('modal-chk-alt').checked = isAlt;
+  _writeModalMods(LR_MOD_FIELDS, Array.from(finalMods));
 
   stopKeyCapture();
   updateModalPreview();
@@ -2665,29 +2939,33 @@ function saveModalKey() {
   const numInputEl = document.getElementById('modal-input-hold');
   const holdRaw = numInputEl ? numInputEl.value : document.getElementById('modal-slider-hold').value;
   const hold = Math.max(20, Math.min(10000, parseInt(holdRaw, 10) || 60));
+  const pressMode = (document.getElementById('modal-select-press-mode')?.value || 'auto').toLowerCase();
+  const modeAction = (document.getElementById('modal-select-mode-action')?.value || '').trim();
+  const mods = _readModalMods(LR_MOD_FIELDS);
 
-  const mods = [];
-  if (document.getElementById('modal-chk-alt').checked) mods.push('ALT');
-  if (document.getElementById('modal-chk-ctrl').checked) mods.push('CTRL');
-  if (document.getElementById('modal-chk-shift').checked) mods.push('SHIFT');
+  const rgbEnabled = !!document.getElementById('modal-chk-rgb-temp')?.checked;
+  const rgbColor = rgbEnabled ? (document.getElementById('modal-input-rgb-color')?.value || '#FF1E2D').toUpperCase() : '';
+  const rgbMode = document.getElementById('modal-select-rgb-mode')?.value || 'timed';
+  const rgbDurationMs = rgbEnabled
+    ? (rgbMode === 'while_held' ? 0 : Math.max(200, parseInt(document.getElementById('modal-input-rgb-ms')?.value || '1200', 10) || 1200))
+    : 1200;
 
   const macroId = (document.getElementById('modal-select-macro')?.value || '').trim();
   const longKey = (document.getElementById('modal-input-long-key')?.value || '').trim().toUpperCase();
   const longMacroId = (document.getElementById('modal-select-long-macro')?.value || '').trim();
-  const longMods = [];
-  if (document.getElementById('modal-chk-long-alt')?.checked) longMods.push('ALT');
-  if (document.getElementById('modal-chk-long-ctrl')?.checked) longMods.push('CTRL');
-  if (document.getElementById('modal-chk-long-shift')?.checked) longMods.push('SHIFT');
+  const longMods = _readModalMods(LR_LONG_MOD_FIELDS);
   const longThresh = parseInt(document.getElementById('modal-slider-long-threshold')?.value || '450', 10);
   const longHold = Math.max(20, Math.min(10000, parseInt(document.getElementById('modal-input-long-hold')?.value || '120', 10) || 120));
 
-  const payload = {
-    type: 'update_mapping',
-    action_id: editingActionId,
-    key: key,
+  const entry = {
+    key,
     modifiers: mods,
-    desc: desc,
+    desc,
     hold_ms: hold,
+    press_mode: pressMode,
+    mode_action: modeAction,
+    rgb_color: rgbColor,
+    rgb_duration_ms: rgbDurationMs,
     macro_id: macroId,
     long_key: longKey,
     long_modifiers: longMods,
@@ -2696,29 +2974,22 @@ function saveModalKey() {
     long_threshold_ms: longThresh
   };
 
-  cachedMatrixMappings[editingActionId] = {
-    key: key,
-    modifiers: mods,
-    desc: desc,
-    hold_ms: hold,
-    macro_id: macroId,
-    long_key: longKey,
-    long_modifiers: longMods,
-    long_hold_ms: longHold,
-    long_macro_id: longMacroId,
-    long_threshold_ms: longThresh
-  };
+  cachedMatrixMappings[editingActionId] = { ...entry };
 
-  if (X56_GLOBAL_MODE_IDS.includes(editingActionId)) {
+  if (singleModeEnabled || X56_GLOBAL_MODE_IDS.includes(editingActionId)) {
     Object.values(CLIENT_PROFILES).forEach(p => {
-      if (p && p.mappings) p.mappings[editingActionId] = { ...cachedMatrixMappings[editingActionId] };
+      if (p && p.mappings) p.mappings[editingActionId] = { ...entry };
     });
   } else if (CLIENT_PROFILES[currentProfile]) {
-    CLIENT_PROFILES[currentProfile].mappings[editingActionId] = { ...cachedMatrixMappings[editingActionId] };
+    CLIENT_PROFILES[currentProfile].mappings[editingActionId] = { ...entry };
   }
 
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(payload));
+    ws.send(JSON.stringify({
+      type: 'update_mapping',
+      action_id: editingActionId,
+      ...entry
+    }));
   }
 
   renderMatrixRows();
@@ -2728,11 +2999,21 @@ function saveModalKey() {
 
 function clearCurrentModalKey() {
   document.getElementById('modal-input-key').value = '';
-  document.getElementById('modal-chk-alt').checked = false;
-  document.getElementById('modal-chk-ctrl').checked = false;
-  document.getElementById('modal-chk-shift').checked = false;
+  _writeModalMods(LR_MOD_FIELDS, []);
+  _writeModalMods(LR_LONG_MOD_FIELDS, []);
   const selMacro = document.getElementById('modal-select-macro');
   if (selMacro) selMacro.value = '';
+  const selModeAct = document.getElementById('modal-select-mode-action');
+  if (selModeAct) selModeAct.value = '';
+  const selPress = document.getElementById('modal-select-press-mode');
+  if (selPress) selPress.value = 'auto';
+  const chkRgb = document.getElementById('modal-chk-rgb-temp');
+  if (chkRgb) chkRgb.checked = false;
+  const longKey = document.getElementById('modal-input-long-key');
+  if (longKey) longKey.value = '';
+  const longMac = document.getElementById('modal-select-long-macro');
+  if (longMac) longMac.value = '';
+  toggleModalRgbInputs();
   updateModalPreview();
   saveModalKey();
 }
@@ -2744,6 +3025,8 @@ function quickClearKey(actionId) {
   cachedMatrixMappings[actionId].key = '';
   cachedMatrixMappings[actionId].modifiers = [];
   cachedMatrixMappings[actionId].macro_id = '';
+  cachedMatrixMappings[actionId].mode_action = '';
+  cachedMatrixMappings[actionId].rgb_color = '';
 
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({
@@ -2752,6 +3035,8 @@ function quickClearKey(actionId) {
       key: '',
       modifiers: [],
       macro_id: '',
+      mode_action: '',
+      rgb_color: '',
       desc: cachedMatrixMappings[actionId].desc,
       hold_ms: cachedMatrixMappings[actionId].hold_ms || 60
     }));
@@ -2766,17 +3051,19 @@ function testModalKey() {
     const key = document.getElementById('modal-input-key').value.trim().toUpperCase();
     const numInputEl = document.getElementById('modal-input-hold');
     const hold = Math.max(20, Math.min(10000, parseInt(numInputEl ? numInputEl.value : document.getElementById('modal-slider-hold').value, 10) || 60));
-    const mods = [];
-    if (document.getElementById('modal-chk-alt').checked) mods.push('ALT');
-    if (document.getElementById('modal-chk-ctrl').checked) mods.push('CTRL');
-    if (document.getElementById('modal-chk-shift').checked) mods.push('SHIFT');
+    const mods = _readModalMods(LR_MOD_FIELDS);
+    const rgbOn = !!document.getElementById('modal-chk-rgb-temp')?.checked;
+    const rgbColor = rgbOn ? (document.getElementById('modal-input-rgb-color')?.value || '') : '';
+    const rgbDur = rgbOn ? (parseInt(document.getElementById('modal-input-rgb-ms')?.value || '1200', 10) || 1200) : 0;
     ws.send(JSON.stringify({
       type: 'trigger_action',
       action_id: editingActionId,
       preview: true,
       key: key,
       modifiers: mods,
-      hold_ms: hold
+      hold_ms: hold,
+      rgb_color: rgbColor,
+      rgb_duration_ms: rgbDur
     }));
   }
 }
@@ -2790,7 +3077,7 @@ function saveAllCurrentMappings() {
 }
 
 function resetActiveProfileMappings() {
-  if (confirm(`Tem a certeza que deseja restaurar as teclas padrão de fábrica para o perfil "${CLIENT_PROFILES[currentProfile]?.name || currentProfile}"?`)) {
+  if (confirm(`Tem a certeza que deseja restaurar as teclas padrão de fábrica para o modo "${CLIENT_PROFILES[currentProfile]?.name || currentProfile}"?`)) {
     initAudio();
     playCockpitSound('chirp');
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -2802,7 +3089,7 @@ function resetActiveProfileMappings() {
 function onMappingUpdated(data) {
   if (data.mappings) {
     cachedMatrixMappings = { ...data.mappings };
-    if (data.action_id && X56_GLOBAL_MODE_IDS.includes(data.action_id) && data.mapping) {
+    if (data.action_id && (singleModeEnabled || X56_GLOBAL_MODE_IDS.includes(data.action_id)) && data.mapping) {
       Object.values(CLIENT_PROFILES).forEach(p => {
         if (p && p.mappings) p.mappings[data.action_id] = { ...data.mapping };
       });
@@ -2819,6 +3106,7 @@ window.addEventListener('DOMContentLoaded', () => {
   connectWebSocket();
   document.body.addEventListener('click', initAudio, { once: true });
   window.addEventListener('keydown', handleGlobalKeyCapture, true);
+  window.addEventListener('keyup', handleGlobalKeyUp, true);
 
   const lBox = document.getElementById('modal-key-listener-box');
   if (lBox) {
@@ -2864,16 +3152,79 @@ let cachedMacros = {
     id: 'macro_full_landing',
     name: 'Aterragem Completa (ATC + Trem + VTOL + Faróis)',
     icon: '🛬',
+    loop_mode: 'once',
+    loop_count: 2,
+    loop_delay_ms: 300,
+    rgb_color: '',
+    rgb_duration_ms: 1500,
     steps: [
-      { key: 'N', modifiers: ['ALT'], hold_ms: 80, delay_after_ms: 450, note: 'Chamar Torre ATC' },
+      { key: 'N', modifiers: ['LALT'], hold_ms: 80, delay_after_ms: 450, note: 'Chamar Torre ATC' },
       { key: 'N', modifiers: [], hold_ms: 80, delay_after_ms: 350, note: 'Baixar Trem' },
       { key: 'K', modifiers: [], hold_ms: 80, delay_after_ms: 350, note: 'Ativar VTOL' },
       { key: 'L', modifiers: [], hold_ms: 80, delay_after_ms: 0, note: 'Ligar Faróis' }
     ]
   }
 };
+let activeMacroLoops = [];
 let editingMacroId = null;
 let editingMacroSteps = [];
+
+const MACRO_LR_MODS = [
+  { mod: 'LCTRL', lbl: 'LC' },
+  { mod: 'RCTRL', lbl: 'RC' },
+  { mod: 'LALT', lbl: 'LA' },
+  { mod: 'RALT', lbl: 'RA' },
+  { mod: 'LSHIFT', lbl: 'LS' },
+  { mod: 'RSHIFT', lbl: 'RS' }
+];
+
+function updateMacroLoopControlsUI() {
+  const mode = document.getElementById('macro-select-loop-mode')?.value || 'once';
+  const cntWrap = document.getElementById('macro-loop-count-wrap');
+  const dlyWrap = document.getElementById('macro-loop-delay-wrap');
+  if (cntWrap) cntWrap.style.display = (mode === 'count') ? 'flex' : 'none';
+  if (dlyWrap) dlyWrap.style.display = (mode !== 'once') ? 'flex' : 'none';
+}
+
+function toggleMacroRgbInputs() {
+  const on = !!document.getElementById('macro-chk-rgb')?.checked;
+  const col = document.getElementById('macro-input-rgb-color');
+  const ms = document.getElementById('macro-input-rgb-ms');
+  if (col) col.disabled = !on;
+  if (ms) ms.disabled = !on;
+}
+
+function applyActiveLoopsStatus(loops) {
+  activeMacroLoops = Array.isArray(loops) ? loops : [];
+  const count = activeMacroLoops.length;
+  const topBtn = document.getElementById('btn-stop-loops-top');
+  const macBtn = document.getElementById('btn-stop-loops-macros');
+  if (topBtn) {
+    topBtn.classList.toggle('hidden', count === 0);
+    topBtn.textContent = `⏹ Parar Loops (${count})`;
+  }
+  if (macBtn) {
+    macBtn.classList.toggle('hidden', count === 0);
+    macBtn.textContent = `⏹ Parar Loops (${count})`;
+  }
+  renderMacrosList();
+}
+
+function stopMacroLoop(macroId) {
+  initAudio();
+  playCockpitSound('click');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'stop_macro', macro_id: macroId }));
+  }
+}
+
+function stopAllMacroLoops() {
+  initAudio();
+  playCockpitSound('alert');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'stop_all_macros' }));
+  }
+}
 
 function renderMacrosList() {
   const cont = document.getElementById('macros-list-container');
@@ -2883,24 +3234,48 @@ function renderMacrosList() {
     cont.innerHTML = `<div style="font-size:12px; color:var(--text-dim); padding:10px;">Nenhuma macro criada. Clica em "+ Nova Macro".</div>`;
     return;
   }
-  cont.innerHTML = entries.map(m => `
-    <div class="macro-card">
-      <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-        <span style="font-size:18px;">${m.icon || '⚡'}</span>
-        <div style="min-width:0;">
-          <div style="font-weight:700; font-size:13px; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${m.name}</div>
-          <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-secondary);">
-            ${(m.steps || []).length} passos • ${(m.steps || []).map(s => ((s.modifiers||[]).length ? s.modifiers.join('+')+'+' : '') + s.key).join(' ➔ ')}
+  const runningIds = new Set(activeMacroLoops.map(l => l.macro_id));
+
+  cont.innerHTML = entries.map(m => {
+    const isRunning = runningIds.has(m.id);
+    const lm = (m.loop_mode || 'once').toLowerCase();
+    const loopPill = lm === 'count'
+      ? `<span class="key-badge hold-pill" style="font-size:9px; padding:1px 5px; margin-left:4px;">🔁 ${m.loop_count || 2}x</span>`
+      : (lm === 'toggle'
+        ? `<span class="key-badge hold-pill" style="font-size:9px; padding:1px 5px; margin-left:4px;">🔁 Toggle</span>`
+        : (lm === 'while_held'
+          ? `<span class="key-badge hold-pill" style="font-size:9px; padding:1px 5px; margin-left:4px;">✊ Hold Loop</span>`
+          : ''));
+    const rgbDot = m.rgb_color
+      ? `<span class="rgb-action-dot" style="background:${m.rgb_color}; box-shadow:0 0 5px ${m.rgb_color};" title="RGB Temp: ${m.rgb_color}"></span>`
+      : '';
+    const actionBtn = isRunning
+      ? `<button class="btn-secondary" style="padding:3px 8px; font-size:11px; color:var(--mil-red); border-color:rgba(255,59,92,0.7);" onclick="stopMacroLoop('${m.id}')" title="Parar Loop">⏹</button>`
+      : `<button class="btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="runMacro('${m.id}')" title="Executar Macro Agora">▶</button>`;
+
+    return `
+      <div class="macro-card" style="${isRunning ? 'border-left-color: var(--mil-red); background: rgba(255,59,92,0.12);' : ''}">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+          <span style="font-size:18px;">${m.icon || '⚡'}</span>
+          <div style="min-width:0;">
+            <div style="font-weight:700; font-size:13px; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+              ${m.name}${loopPill}${rgbDot}
+            </div>
+            <div style="font-family:var(--font-mono); font-size:10.5px; color:var(--text-secondary);">
+              ${(m.steps || []).length} passos • ${(m.steps || []).map(s => {
+                const nm = normalizeModsListJS(s.modifiers);
+                return (nm.length ? nm.join('+') + '+' : '') + s.key;
+              }).join(' ➔ ')}
+            </div>
           </div>
         </div>
-      </div>
-      <div style="display:flex; gap:5px; flex-shrink:0;">
-        <button class="btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="runMacro('${m.id}')" title="Executar Macro Agora">▶</button>
-        <button class="edit-btn-pill" onclick="openMacroEditor('${m.id}')" title="Editar Passos">✏️</button>
-        <button class="btn-secondary" style="padding:3px 7px; font-size:11px; color:var(--mil-red);" onclick="deleteMacro('${m.id}')" title="Eliminar Macro">🗑️</button>
-      </div>
-    </div>
-  `).join('');
+        <div style="display:flex; gap:5px; flex-shrink:0;">
+          ${actionBtn}
+          <button class="edit-btn-pill" onclick="openMacroEditor('${m.id}')" title="Editar Passos & Loop">✏️</button>
+          <button class="btn-secondary" style="padding:3px 7px; font-size:11px; color:var(--mil-red);" onclick="deleteMacro('${m.id}')" title="Eliminar Macro">🗑️</button>
+        </div>
+      </div>`;
+  }).join('');
 
   if (!editingMacroId && entries.length > 0) {
     openMacroEditor(entries[0].id);
@@ -2914,6 +3289,14 @@ function createNewMacro() {
   document.getElementById('macro-input-icon').value = '⚡';
   document.getElementById('macro-input-name').value = 'Nova Sequência Tática';
   const vEl = document.getElementById('macro-input-voice'); if (vEl) vEl.value = '';
+  const lmEl = document.getElementById('macro-select-loop-mode'); if (lmEl) lmEl.value = 'once';
+  const lcEl = document.getElementById('macro-input-loop-count'); if (lcEl) lcEl.value = 3;
+  const ldEl = document.getElementById('macro-input-loop-delay'); if (ldEl) ldEl.value = 300;
+  const rChk = document.getElementById('macro-chk-rgb'); if (rChk) rChk.checked = false;
+  const rCol = document.getElementById('macro-input-rgb-color'); if (rCol) rCol.value = '#FF1E2D';
+  const rMs = document.getElementById('macro-input-rgb-ms'); if (rMs) rMs.value = 1500;
+  updateMacroLoopControlsUI();
+  toggleMacroRgbInputs();
   renderMacroSteps();
 }
 
@@ -2921,7 +3304,10 @@ function openMacroEditor(macroId) {
   const m = cachedMacros[macroId];
   if (!m) return;
   editingMacroId = m.id;
-  editingMacroSteps = JSON.parse(JSON.stringify(m.steps || []));
+  editingMacroSteps = JSON.parse(JSON.stringify(m.steps || [])).map(s => ({
+    ...s,
+    modifiers: normalizeModsListJS(s.modifiers)
+  }));
   const idEl = document.getElementById('macro-editing-id');
   if (idEl) idEl.textContent = m.id;
   const iconEl = document.getElementById('macro-input-icon');
@@ -2930,31 +3316,47 @@ function openMacroEditor(macroId) {
   if (nameEl) nameEl.value = m.name || '';
   const voiceEl = document.getElementById('macro-input-voice');
   if (voiceEl) voiceEl.value = m.voice_text || '';
+  const lmEl = document.getElementById('macro-select-loop-mode');
+  if (lmEl) lmEl.value = m.loop_mode || 'once';
+  const lcEl = document.getElementById('macro-input-loop-count');
+  if (lcEl) lcEl.value = m.loop_count || 2;
+  const ldEl = document.getElementById('macro-input-loop-delay');
+  if (ldEl) ldEl.value = m.loop_delay_ms ?? 300;
+  const hasRgb = Boolean(m.rgb_color && m.rgb_color.trim());
+  const rChk = document.getElementById('macro-chk-rgb');
+  const rCol = document.getElementById('macro-input-rgb-color');
+  const rMs = document.getElementById('macro-input-rgb-ms');
+  if (rChk) rChk.checked = hasRgb;
+  if (rCol) rCol.value = hasRgb ? m.rgb_color : '#FF1E2D';
+  if (rMs) rMs.value = (m.rgb_duration_ms !== undefined && m.rgb_duration_ms !== null) ? m.rgb_duration_ms : 1500;
+  updateMacroLoopControlsUI();
+  toggleMacroRgbInputs();
   renderMacroSteps();
 }
 
 function renderMacroSteps() {
   const cont = document.getElementById('macro-steps-container');
   if (!cont) return;
-  cont.innerHTML = editingMacroSteps.map((s, idx) => `
-    <div class="macro-step-row">
-      <span style="color:var(--mil-amber); font-weight:700;">#${idx + 1}</span>
-      <input type="text" class="form-input" style="padding:3px 6px; font-size:11px;" value="${s.key || ''}" placeholder="Tecla/Rato" onchange="editingMacroSteps[${idx}].key = this.value.trim().toUpperCase()">
-      <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
-        <label style="font-size:10px; cursor:pointer;"><input type="checkbox" ${(s.modifiers||[]).includes('ALT') ? 'checked' : ''} onchange="toggleMacroStepMod(${idx}, 'ALT', this.checked)"> ALT</label>
-        <label style="font-size:10px; cursor:pointer;"><input type="checkbox" ${(s.modifiers||[]).includes('CTRL') ? 'checked' : ''} onchange="toggleMacroStepMod(${idx}, 'CTRL', this.checked)"> CTRL</label>
-        <label style="font-size:10px; cursor:pointer;"><input type="checkbox" ${(s.modifiers||[]).includes('SHIFT') ? 'checked' : ''} onchange="toggleMacroStepMod(${idx}, 'SHIFT', this.checked)"> SHIFT</label>
-      </div>
-      <input type="number" class="form-input" style="padding:3px 5px; font-size:11px;" value="${s.hold_ms || 80}" min="20" max="1500" title="Pulso (ms)" onchange="editingMacroSteps[${idx}].hold_ms = parseInt(this.value||80,10)">
-      <input type="number" class="form-input" style="padding:3px 5px; font-size:11px;" value="${s.delay_after_ms || 0}" min="0" max="5000" title="Pausa após passo (ms)" onchange="editingMacroSteps[${idx}].delay_after_ms = parseInt(this.value||0,10)">
-      <button class="btn-secondary" style="padding:2px 5px; font-size:10px; color:var(--mil-red);" onclick="removeMacroStep(${idx})" title="Remover passo">✕</button>
-    </div>
-  `).join('');
+  cont.innerHTML = editingMacroSteps.map((s, idx) => {
+    const normMods = normalizeModsListJS(s.modifiers);
+    const modChecks = MACRO_LR_MODS.map(m =>
+      `<label title="${m.mod}"><input type="checkbox" ${normMods.includes(m.mod) ? 'checked' : ''} onchange="toggleMacroStepMod(${idx}, '${m.mod}', this.checked)">${m.lbl}</label>`
+    ).join('');
+    return `
+      <div class="macro-step-row">
+        <span style="color:var(--mil-amber); font-weight:700;">#${idx + 1}</span>
+        <input type="text" class="form-input" style="padding:3px 6px; font-size:11px;" value="${s.key || ''}" placeholder="Tecla/Rato" onchange="editingMacroSteps[${idx}].key = this.value.trim().toUpperCase()">
+        <div class="macro-lr-mods">${modChecks}</div>
+        <input type="number" class="form-input" style="padding:3px 4px; font-size:10.5px;" value="${s.hold_ms || 80}" min="20" max="10000" title="Pulso (ms)" onchange="editingMacroSteps[${idx}].hold_ms = parseInt(this.value||80,10)">
+        <input type="number" class="form-input" style="padding:3px 4px; font-size:10.5px;" value="${s.delay_after_ms || 0}" min="0" max="60000" title="Pausa após passo (ms)" onchange="editingMacroSteps[${idx}].delay_after_ms = parseInt(this.value||0,10)">
+        <button class="btn-secondary" style="padding:2px 5px; font-size:10px; color:var(--mil-red);" onclick="removeMacroStep(${idx})" title="Remover passo">✕</button>
+      </div>`;
+  }).join('');
 }
 
 function toggleMacroStepMod(idx, mod, checked) {
-  const mods = new Set(editingMacroSteps[idx].modifiers || []);
-  if (checked) mods.add(mod); else mods.delete(mod);
+  const mods = new Set(normalizeModsListJS(editingMacroSteps[idx].modifiers));
+  if (checked) mods.add(normalizeModJS(mod)); else mods.delete(normalizeModJS(mod));
   editingMacroSteps[idx].modifiers = Array.from(mods);
 }
 
@@ -2970,11 +3372,23 @@ function removeMacroStep(idx) {
 
 function saveCurrentMacro() {
   if (!editingMacroId) editingMacroId = 'macro_' + Date.now();
+  const loopMode = document.getElementById('macro-select-loop-mode')?.value || 'once';
+  const loopCount = Math.max(1, parseInt(document.getElementById('macro-input-loop-count')?.value || '2', 10) || 2);
+  const loopDelay = Math.max(0, parseInt(document.getElementById('macro-input-loop-delay')?.value || '300', 10) || 0);
+  const rgbOn = !!document.getElementById('macro-chk-rgb')?.checked;
+  const rgbColor = rgbOn ? (document.getElementById('macro-input-rgb-color')?.value || '#FF1E2D').toUpperCase() : '';
+  const rgbDur = rgbOn ? Math.max(0, parseInt(document.getElementById('macro-input-rgb-ms')?.value || '1500', 10) || 0) : 1200;
+
   const macro = {
     id: editingMacroId,
     icon: (document.getElementById('macro-input-icon')?.value || '⚡').trim(),
     name: (document.getElementById('macro-input-name')?.value || 'Macro Personalizada').trim(),
     voice_text: (document.getElementById('macro-input-voice')?.value || '').trim(),
+    loop_mode: loopMode,
+    loop_count: loopCount,
+    loop_delay_ms: loopDelay,
+    rgb_color: rgbColor,
+    rgb_duration_ms: rgbDur,
     steps: editingMacroSteps.filter(s => s.key && s.key.trim())
   };
   cachedMacros[macro.id] = macro;
@@ -4538,12 +4952,25 @@ function renderX56RgbUI() {
   if (chkLink) chkLink.checked = linked;
   if (chkSync) chkSync.checked = !!st.profile_sync;
 
-  // Destaca a borda esquerda do painel com a cor RGB ativa quando em modo X56
+  // Destaca a borda esquerda do painel com a cor RGB ativa (ou cor temporária de ação se ativa!)
+  const tempBadge = document.getElementById('x56-rgb-temp-badge');
+  const activeTemp = (st.active_temp_color || '').trim().toUpperCase();
+  if (tempBadge) {
+    if (activeTemp) {
+      tempBadge.classList.remove('hidden');
+      tempBadge.textContent = `⚡ ${activeTemp}`;
+      tempBadge.style.background = activeTemp;
+      tempBadge.style.boxShadow = `0 0 10px ${activeTemp}`;
+    } else {
+      tempBadge.classList.add('hidden');
+    }
+  }
+  const displayAccent = activeTemp || thrHex;
   const container = document.getElementById('panel-lighting-container');
   const pX56 = document.getElementById('panel-x56-rgb');
   if (container && pX56 && pX56.style.display !== 'none') {
-    container.style.borderLeft = (br > 0 && thrHex !== '#000000')
-      ? `3px solid ${thrHex}`
+    container.style.borderLeft = ((br > 0 || activeTemp) && displayAccent !== '#000000')
+      ? `3px solid ${displayAccent}`
       : '3px solid rgba(112, 198, 226, 0.25)';
   }
 }
@@ -4660,3 +5087,318 @@ function rescanX56Rgb() {
     ws.send(JSON.stringify({ type: 'rescan_x56_rgb' }));
   }
 }
+
+
+// ==============================================================================
+// v6.0 MODES MANAGER (MODO ÚNICO + MODOS PERSONALIZADOS CRIADOS À PARTE),
+// INPUT GUARD (SÓ SC / LIVRE / SIMULAÇÃO) & BACKUP XML/JSON
+// ==============================================================================
+let singleModeEnabled = true;
+let cachedModesSummary = [
+  { id: 'combat', name: '⚔️ Combate / Dogfight', icon: '⚔️', is_custom: false, is_active: true },
+  { id: 'mining', name: '⛏️ Mineração & Salvage', icon: '⛏️', is_custom: false, is_active: false },
+  { id: 'cargo', name: '📦 Carga & Transporte', icon: '📦', is_custom: false, is_active: false },
+  { id: 'ground', name: '🚜 Veículos Terrestres', icon: '🚜', is_custom: false, is_active: false }
+];
+let currentInputSendMode = 'sc_only';
+
+function syncSingleModeUI() {
+  const chkSide = document.getElementById('chk-single-mode');
+  const chkMod = document.getElementById('modal-chk-single-mode');
+  const sub = document.getElementById('single-mode-sub');
+  const list = document.getElementById('sidebar-modes-list');
+  const titleEl = document.getElementById('active-prof-title');
+
+  if (chkSide) chkSide.checked = !!singleModeEnabled;
+  if (chkMod) chkMod.checked = !!singleModeEnabled;
+  if (sub) sub.textContent = singleModeEnabled ? 'Teclas iguais p/ tudo' : 'Multi-Modos ativo';
+  if (list) list.classList.toggle('single-mode-locked', !!singleModeEnabled);
+  if (titleEl) {
+    if (singleModeEnabled) {
+      titleEl.textContent = '🔒 Modo Único (Teclas Iguais)';
+    } else {
+      const cur = cachedModesSummary.find(p => p.id === currentProfile) || CLIENT_PROFILES[currentProfile];
+      titleEl.textContent = cur ? cur.name : currentProfile;
+    }
+  }
+}
+
+function toggleSingleMode(enabled) {
+  initAudio();
+  playCockpitSound('chirp');
+  singleModeEnabled = !!enabled;
+  syncSingleModeUI();
+  renderVisualMapping();
+  renderMatrixRows();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'set_single_mode', enabled: singleModeEnabled }));
+  }
+}
+
+function applyModesState(data) {
+  if (!data) return;
+  if (data.single_mode_enabled !== undefined) {
+    singleModeEnabled = !!data.single_mode_enabled;
+  }
+  if (Array.isArray(data.profiles) && data.profiles.length > 0) {
+    cachedModesSummary = data.profiles;
+    for (const p of cachedModesSummary) {
+      if (!CLIENT_PROFILES[p.id]) {
+        CLIENT_PROFILES[p.id] = {
+          id: p.id,
+          name: p.name,
+          description: p.description || p.name,
+          icon: p.icon || '🎛️',
+          borderColor: p.rgb_color || '#00d2ff',
+          afterburner_auto_boost: false,
+          split_throttle_mode: p.split_throttle_mode || 'speed_limiter',
+          slider_label: 'LIMITADOR VELOC. (Slider 1):',
+          curve_type: p.curve_type || 'expo',
+          curve_exponent: p.curve_exponent || 1.8,
+          highlights: p.highlights || p.description || '',
+          ui_cards: {},
+          mappings: { ...BASE_MAPPINGS_JS }
+        };
+      }
+    }
+  }
+  if (data.active_profile) {
+    currentProfile = data.active_profile;
+  }
+  renderSidebarModes();
+  renderModesManagerList();
+  populateModeActionSelect();
+  syncSingleModeUI();
+}
+
+function renderSidebarModes() {
+  const cont = document.getElementById('sidebar-modes-list');
+  if (!cont) return;
+  cont.innerHTML = cachedModesSummary.map(p => {
+    const shortName = String(p.name || p.id).replace(/^[^\wÀ-ÿ]+\s*/, '').split('/')[0].trim();
+    const label = `${p.icon || '🎛️'} ${shortName}`;
+    const isAct = p.id === currentProfile;
+    return `<button id="prof-${p.id}" class="prof-pill ${isAct ? 'active' : ''}" onclick="onSidebarModeClick('${p.id}')" title="${p.name}">${label}</button>`;
+  }).join('');
+  cont.classList.toggle('single-mode-locked', !!singleModeEnabled);
+}
+
+function onSidebarModeClick(profileId) {
+  if (singleModeEnabled) {
+    if (!confirm('O Modo Único está ativo (teclas iguais para tudo). Desejas desativar o Modo Único para trocar para este modo?')) {
+      return;
+    }
+    toggleSingleMode(false);
+  }
+  selectProfile(profileId);
+}
+
+function populateModeActionSelect() {
+  const sel = document.getElementById('modal-select-mode-action');
+  if (!sel) return;
+  const curVal = sel.value;
+  let html = '<option value="">— Não mudar de modo —</option>';
+  html += '<option value="cycle">🔄 Ciclar Próximo Modo</option>';
+  for (const p of cachedModesSummary) {
+    html += `<option value="${p.id}">${p.icon || '🎛️'} Ativar Modo: ${p.name}</option>`;
+  }
+  sel.innerHTML = html;
+  sel.value = curVal;
+}
+
+function openModesManagerModal() {
+  initAudio();
+  playCockpitSound('chirp');
+  renderModesManagerList();
+  syncSingleModeUI();
+  const modal = document.getElementById('modes-manager-modal');
+  if (modal) modal.classList.add('active');
+}
+
+function closeModesManagerModal() {
+  const modal = document.getElementById('modes-manager-modal');
+  if (modal) modal.classList.remove('active');
+}
+
+function renderModesManagerList() {
+  const list = document.getElementById('modes-manager-list');
+  const cloneSel = document.getElementById('new-mode-clone');
+  if (cloneSel) {
+    const prev = cloneSel.value;
+    cloneSel.innerHTML = cachedModesSummary.map(p => `<option value="${p.id}">Clonar teclas de: ${p.name}</option>`).join('');
+    if (prev && cachedModesSummary.some(p => p.id === prev)) cloneSel.value = prev;
+  }
+  if (!list) return;
+  list.innerHTML = cachedModesSummary.map(p => {
+    const isAct = p.id === currentProfile;
+    const delBtn = p.is_custom
+      ? `<button type="button" class="btn-secondary" style="padding:2px 7px; font-size:10.5px; color:var(--mil-red);" onclick="deleteCustomMode('${p.id}')" title="Eliminar modo personalizado">🗑️</button>`
+      : `<span style="font-family:var(--font-mono); font-size:9px; color:var(--text-dim);">BASE</span>`;
+    return `
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; background:rgba(6,12,20,0.75); border:1px solid ${isAct ? 'rgba(72,220,255,0.55)' : 'rgba(72,220,255,0.16)'};">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <span style="font-size:16px;">${p.icon || '🎛️'}</span>
+          <div style="min-width:0;">
+            <div style="font-weight:700; font-size:12px; color:#fff;">${p.name} ${isAct ? '<span style="color:var(--mil-green); font-size:10px;">● ATIVO</span>' : ''}</div>
+            <div style="font-family:var(--font-mono); font-size:9.5px; color:var(--text-dim);">ID: ${p.id}</div>
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+          <button type="button" class="btn-secondary" style="padding:2px 8px; font-size:10.5px;" onclick="onSidebarModeClick('${p.id}'); closeModesManagerModal();">Ativar</button>
+          ${delBtn}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function createCustomModeFromModal() {
+  initAudio();
+  const nameEl = document.getElementById('new-mode-name');
+  const iconEl = document.getElementById('new-mode-icon');
+  const rgbEl = document.getElementById('new-mode-rgb');
+  const cloneEl = document.getElementById('new-mode-clone');
+  const name = (nameEl?.value || '').trim();
+  if (!name) {
+    alert('Escreve um nome para o novo modo (ex.: Salvage, FPS, Corrida).');
+    return;
+  }
+  playCockpitSound('chirp');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: 'create_mode',
+      name,
+      icon: (iconEl?.value || '🚀').trim() || '🚀',
+      rgb_color: rgbEl?.value || '#00D2FF',
+      clone_from: cloneEl?.value || 'combat',
+      activate: false
+    }));
+  }
+  if (nameEl) nameEl.value = '';
+}
+
+function deleteCustomMode(modeId) {
+  if (!confirm(`Eliminar permanentemente o modo "${modeId}"?`)) return;
+  initAudio();
+  playCockpitSound('click');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'delete_mode', mode_id: modeId }));
+  }
+}
+
+// ---------------- INPUT SEND GUARD (SC ONLY / ANYWHERE / SIMULATE) ----------------
+function setInputSendMode(mode) {
+  initAudio();
+  playCockpitSound('chirp');
+  currentInputSendMode = mode;
+  applyInputModeStatus({ input_send_mode: mode });
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'set_input_send_mode', mode }));
+  }
+}
+
+function applyInputModeStatus(st) {
+  if (!st) return;
+  const mode = st.input_send_mode || currentInputSendMode || 'sc_only';
+  currentInputSendMode = mode;
+
+  ['sc_only', 'anywhere', 'simulate'].forEach(m => {
+    const b = document.getElementById(`btn-guard-${m}`);
+    if (b) {
+      b.className = 'guard-pill' + (m === mode ? ` active ${m}` : '');
+    }
+  });
+
+  const pill = document.getElementById('input-guard-pill');
+  if (pill) {
+    const fg = st.foreground_app || '';
+    if (mode === 'simulate') {
+      pill.className = 'mil-stamp guard-status-badge simulate';
+      pill.textContent = '🧪 SIMULAÇÃO (OFF)';
+      pill.title = 'Modo teste seguro: nenhuma tecla real é enviada ao Windows';
+    } else if (mode === 'anywhere') {
+      pill.className = 'mil-stamp guard-status-badge armed';
+      pill.textContent = fg ? `📝 LIVRE (${fg})` : '📝 LIVRE (NOTEPAD)';
+      pill.title = `Envia teclas para qualquer janela ativa (${fg || 'todas'})`;
+    } else {
+      if (st.sc_focused) {
+        pill.className = 'mil-stamp guard-status-badge armed';
+        pill.textContent = '🟢 SC FOCADO';
+        pill.title = 'StarCitizen.exe em primeiro plano — teclas armadas!';
+      } else {
+        pill.className = 'mil-stamp guard-status-badge blocked';
+        pill.textContent = fg ? `🛡️ PAUSADO (${fg})` : '🛡️ FORA DO SC';
+        pill.title = `Teclas bloqueadas fora do Star Citizen (janela ativa: ${fg || 'desconhecida'}). Muda para "Livre" para testar no Notepad.`;
+      }
+    }
+  }
+}
+
+// ---------------- XML & JSON BACKUP EXPORT / IMPORT ----------------
+function exportBackup(fmt = 'xml') {
+  initAudio();
+  playCockpitSound('chirp');
+  const url = `/api/backup/export?fmt=${encodeURIComponent(fmt)}`;
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  appendLog(new Date().toTimeString().slice(0, 8), `A exportar backup completo (${fmt.toUpperCase()})...`, '📤 DOWNLOAD');
+}
+
+function triggerImportBackup() {
+  initAudio();
+  const inp = document.getElementById('backup-file-input');
+  if (inp) {
+    inp.value = '';
+    inp.click();
+  }
+}
+
+function handleBackupFileSelected(inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const content = String(reader.result || '');
+    if (!content.trim()) {
+      alert('O ficheiro selecionado está vazio.');
+      return;
+    }
+    if (!confirm(`Importar backup "${file.name}"?\nTodas as teclas, macros, modos, RGB e voz serão restaurados.`)) {
+      return;
+    }
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'import_backup', content }));
+    } else {
+      try {
+        const resp = await fetch('/api/backup/import', { method: 'POST', body: content });
+        const json = await resp.json();
+        onBackupImported(json);
+      } catch (e) {
+        alert('Erro ao importar backup: ' + e);
+      }
+    }
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
+function onBackupImported(res) {
+  if (!res) return;
+  playCockpitSound(res.ok ? 'chirp' : 'alert');
+  alert((res.ok ? '✅ ' : '⚠️ ') + (res.message || 'Backup processado.'));
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  const mModal = document.getElementById('modes-manager-modal');
+  if (mModal) {
+    mModal.addEventListener('click', (e) => {
+      if (e.target === mModal) closeModesManagerModal();
+    });
+  }
+  renderSidebarModes();
+  syncSingleModeUI();
+  updateMacroLoopControlsUI();
+  toggleMacroRgbInputs();
+});

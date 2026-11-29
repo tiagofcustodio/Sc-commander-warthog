@@ -1,32 +1,78 @@
 """
-Switch Engine - Logic & State Transition Engine
-Processa todas as transições físicas dos interruptores do Warthog segundo as tabelas oficiais
-da Thrustmaster (VID_044F&PID_0402.dev para o Manche de 19 botões e VID_044F&PID_0404.dev
-para a Manete de 32 botões), Camada Shift no Pinky Lever (Botão 4), Debounce Inteligente do
-Duplo Detentor Idle Cutoff (Botões 29/30), Detetor de Pós-Combustão e Sincronização dos 5 LEDs.
+Switch Engine - Logic & State Transition Engine (v6.0)
+Processa todas as transições físicas dos interruptores do Warthog e Logitech G X56:
+- Clique contínuo (Hold) automático por defeito quando não existe ação de pressão longa
+- Suporte a modificadores L/R independentes (LALT/RALT, LCTRL/RCTRL, LSHIFT/RSHIFT)
+- Qualquer tecla/botão pode mudar de Modo (incluindo M1/M2/S1 100% mapeáveis livremente)
+- Modo Único opcional (teclas iguais para tudo, sem troca acidental de modos)
+- Motor de Macros com Loop (uma vez, N repetições, toggle ON/OFF, enquanto premido) + Paragem de Emergência
+- RGB temporário no Logitech X56 por ação ou macro (temporizado ou enquanto premido)
+- Feedback claro de modo Simulação / Bloqueio Fora do Star Citizen
 """
 
 import time
 import threading
 from typing import Callable, Optional
 from warthog_constants import STICK_BUTTONS, THROTTLE_BUTTONS, X56_STICK_BUTTONS, X56_THROTTLE_BUTTONS
-from input_sender import send_key_pulse, send_key_state
+from input_sender import (
+    send_key_pulse,
+    send_key_state,
+    normalize_modifiers,
+    release_all_held_inputs,
+)
 from warthog_leds import WarthogLEDController
+
+# Mínimo de 35ms para cliques contínuos rápidos (ex.: switches com mola SW 1-6 / TGL 1-4 no X56)
+MIN_CONTINUOUS_HOLD_SEC = 0.035
+
+
+def _format_combo(key: str, modifiers: list[str]) -> str:
+    norm_mods = normalize_modifiers(modifiers)
+    mod_str = "+".join(norm_mods) + "+" if norm_mods else ""
+    return f"{mod_str}{key}" if key else ""
+
+
+def _tag_guard_reason(combo: str, injected: bool, reason: str) -> str:
+    if injected:
+        return combo
+    if reason == "simulate":
+        return f"{combo} [SIMULADO]"
+    if reason == "outside_sc":
+        return f"{combo} [FORA SC]"
+    return combo
 
 
 class SwitchEngine:
-    """Motor de transição, pulsos momentâneos, camada Shift, Macros e Ação Dupla (Tap/Hold)."""
+    """Motor de transição, clique contínuo, camada Shift, Macros c/ Loop, RGB temporário e Ação Dupla."""
 
-    def __init__(self, mappings: dict, default_hold_ms: int = 60, led_controller: Optional[WarthogLEDController] = None, macros: Optional[dict] = None):
+    def __init__(
+        self,
+        mappings: dict,
+        default_hold_ms: int = 60,
+        led_controller: Optional[WarthogLEDController] = None,
+        macros: Optional[dict] = None,
+        x56_rgb=None,
+        single_mode_enabled: bool = True,
+    ):
         self.mappings = mappings
         self.default_hold_ms = default_hold_ms
         self.led_controller = led_controller or WarthogLEDController()
+        self.x56_rgb = x56_rgb
         self.macros: dict = macros or {}
+        self.single_mode_enabled: bool = bool(single_mode_enabled)
 
         # Dual-Action (Tap Curto vs Pressão Longa)
         self._hold_timers: dict[str, threading.Timer] = {}
         self._hold_fired: dict[str, bool] = {}
         self._hold_lock = threading.Lock()
+
+        # Clique Contínuo (Hold ativo por botão)
+        self._active_holds: dict[str, dict] = {}
+        self._active_holds_lock = threading.Lock()
+
+        # Macros em Loop
+        self._active_loops: dict[str, dict] = {}
+        self._loops_lock = threading.RLock()
 
         # Callbacks
         self.on_action_triggered: Optional[Callable[[str, str, str], None]] = None
@@ -34,22 +80,22 @@ class SwitchEngine:
         self.on_afterburner_change: Optional[Callable[[bool], None]] = None
         self.on_profile_cycle_requested: Optional[Callable[[], None]] = None
         self.on_profile_select_requested: Optional[Callable[[str], None]] = None
+        self.on_loops_changed: Optional[Callable[[list[dict]], None]] = None
 
         # Estado da Camada Shift (Pinky Lever - Botão 4 no Warthog, Botão 6 no Logitech X56)
         self.active_kit = "warthog"
         self.shift_active = False
 
-        # Estado de Pós-Combustão (Afterburner Detent no eixo Z desativado para evitar LSHIFT preso / Shift+Z)
+        # Pós-combustão por eixo desativada para evitar LSHIFT preso
         self.afterburner_enabled = False
         self.afterburner_active = False
-        self.afterburner_threshold = 5500  # Eixo Z/Rz próximo de 0 (avanço > 92%)
-        send_key_state("LSHIFT", False)
+        self.afterburner_threshold = 5500
 
-        # Anti-duplo disparo para quando as duas manetes (Botões 29 e 30) saem/entram no Cutoff unidas
+        # Anti-duplo disparo para quando as duas manetes Warthog (Botões 29 e 30) saem/entram no Cutoff unidas
         self._last_cutoff_event_time = 0.0
         self._last_cutoff_state: Optional[bool] = None
 
-        # Estados dos Sistemas de Voo para os 5 LEDs físicos da Manete
+        # Estados dos Sistemas de Voo para os 5 LEDs físicos da Manete Warthog
         self.flight_state = {
             "nav_mode": False,       # LED 1 (EAC / Master Mode)
             "gear_down": False,      # LED 2 (RDR ALTM - Trem de Aterragem)
@@ -58,7 +104,7 @@ class SwitchEngine:
             "quantum_spool": False,  # LED 5 (Boat FWD - Quantum)
         }
 
-        # Rastreio de estados dos 7 interruptores de 3-posições
+        # Rastreio de estados dos 7 interruptores de 3-posições do Warthog
         self._3way_states = {
             "speedbrake": None,
             "boat": None,
@@ -69,7 +115,11 @@ class SwitchEngine:
             "ap_mode": None,
         }
 
+    def set_single_mode(self, enabled: bool):
+        self.single_mode_enabled = bool(enabled)
+
     def update_mappings(self, new_mappings: dict, hold_ms: int, afterburner_enabled: bool = False):
+        self.release_all_active_holds()
         self.mappings = new_mappings
         self.default_hold_ms = hold_ms
         if self.afterburner_active:
@@ -79,8 +129,54 @@ class SwitchEngine:
                 self.on_afterburner_change(False)
         self.afterburner_enabled = False
 
+    def release_all_active_holds(self):
+        """Liberta todos os botões em clique contínuo e cores temporárias hold."""
+        with self._active_holds_lock:
+            items = list(self._active_holds.values())
+            self._active_holds.clear()
+        for h in items:
+            try:
+                send_key_state(h["key"], False, h["modifiers"])
+            except Exception:
+                pass
+            if h.get("rgb_hold") and self.x56_rgb:
+                self.x56_rgb.set_action_hold_color(h["action_id"], None)
+        release_all_held_inputs()
+
+    def _trigger_temp_rgb(self, hex_color: str, duration_ms: int = 1200):
+        if not self.x56_rgb:
+            return
+        col = str(hex_color or "").strip()
+        if not col:
+            return
+        dur = max(250, int(duration_ms or 1200))
+        self.x56_rgb.trigger_temporary_color(col, dur)
+
+    def _execute_mode_action(self, action_id: str, mode_action: str, desc: str) -> bool:
+        """Executa troca ou ciclo de Modo a partir de QUALQUER botão configurado com mode_action."""
+        ma = str(mode_action or "").strip()
+        if not ma:
+            return False
+        if self.single_mode_enabled:
+            if self.on_action_triggered:
+                self.on_action_triggered(
+                    action_id,
+                    "🔒 MODO ÚNICO",
+                    f"{desc} (desativa Modo Único para alternar modos)",
+                )
+            return True
+
+        if ma == "cycle":
+            if self.on_profile_cycle_requested:
+                self.on_profile_cycle_requested()
+            return True
+
+        if self.on_profile_select_requested:
+            self.on_profile_select_requested(ma)
+        return True
+
     def handle_axis_event(self, device: str, axis_name: str, value: int):
-        """Desativado: Não injeta LSHIFT no eixo Z para evitar conflitos Shift+Z."""
+        """Desativado: Não injeta LSHIFT no eixo Z para evitar conflitos."""
         if self.afterburner_active:
             self.afterburner_active = False
             send_key_state("LSHIFT", False)
@@ -89,7 +185,7 @@ class SwitchEngine:
         return
 
     def handle_hat_event(self, device: str, direction: str):
-        """Processa movimentos dos POV Hats (Trim Hat do Manche e Coolie Hat da Manete) usando os mapeamentos editáveis."""
+        """Processa movimentos dos POV Hats usando os mapeamentos editáveis."""
         if direction == "CENTER":
             return
 
@@ -105,9 +201,9 @@ class SwitchEngine:
                 if act_id in self.mappings:
                     self._dispatch_action(act_id, default_desc)
                 else:
-                    send_key_pulse(default_key, [], self.default_hold_ms)
+                    inj, reason = send_key_pulse(default_key, [], self.default_hold_ms)
                     if self.on_action_triggered:
-                        self.on_action_triggered(act_id, default_key, default_desc)
+                        self.on_action_triggered(act_id, _tag_guard_reason(default_key, inj, reason), default_desc)
 
         elif device == "throttle":
             coolie_desc = {
@@ -118,18 +214,18 @@ class SwitchEngine:
             }
             if direction in coolie_desc:
                 act_id, key_lbl, desc = coolie_desc[direction]
-                if act_id in self.mappings and self.mappings[act_id].get("key", "").strip():
+                m = self.mappings.get(act_id) or {}
+                if (m.get("key") or "").strip() or (m.get("macro_id") or "").strip() or (m.get("mode_action") or "").strip():
                     self._dispatch_action(act_id, desc)
                 elif self.on_action_triggered:
                     self.on_action_triggered(act_id, key_lbl, desc)
 
     def set_active_kit(self, kit_id: str):
-        """Atualiza o kit HOTAS ativo para adaptar botões específicos (ex: Pinky Shift e Cutoff)."""
         if kit_id:
             self.active_kit = kit_id
 
     def handle_button_event(self, device: str, button: int, is_down: bool):
-        """Processa todos os botões do Manche (1 a 32) e da Manete (1 a 32)."""
+        """Processa todos os botões do Manche (1 a 32) e da Manete (1 a 40)."""
 
         # ======================================================================
         # 1. MANCHE (STICK)
@@ -137,7 +233,6 @@ class SwitchEngine:
         if device == "stick":
             pinky_btn = 6 if self.active_kit == "saitek_x56" else 4
             if button == pinky_btn:
-                # Pinky Lever = Modificador Shift Global
                 self.shift_active = is_down
                 if self.on_shift_change:
                     self.on_shift_change(is_down)
@@ -148,45 +243,60 @@ class SwitchEngine:
 
             if self.shift_active and is_down:
                 if button == 3:
-                    # S4 (Shift) + S3 (BTN 3) = Ciclar Perfil de Atividade (Combate -> Mineração -> Carga -> Terrestre)
-                    if self.on_profile_cycle_requested:
+                    if not self.single_mode_enabled and self.on_profile_cycle_requested:
                         self.on_profile_cycle_requested()
+                    elif self.single_mode_enabled and self.on_action_triggered:
+                        self.on_action_triggered("SHIFT_CYCLE_MODE", "🔒 MODO ÚNICO", "Troca de modos bloqueada pelo Modo Único")
                     return
 
                 shift_combos = {
-                    2: ("S2_SHIFT", "J", ["ALT"], "Ejetar Carga / Jettison Cargo (Alt+J)"),
+                    2: ("S2_SHIFT", "J", ["LALT"], "Ejetar Carga / Jettison Cargo (LAlt+J)"),
                     5: ("S1_SHIFT", "K", [], "Alternar Modo VTOL (K)"),
                     7: ("TMS_UP_SHIFT", "8", [], "Sub-Target: Próximo Sub-componente (8)"),
                     8: ("TMS_RIGHT_SHIFT", "6", [], "Selecionar Próximo Aliado (6)"),
-                    9: ("TMS_DOWN_SHIFT", "8", ["ALT"], "Reset Sub-componente (Alt+8)"),
+                    9: ("TMS_DOWN_SHIFT", "8", ["LALT"], "Reset Sub-componente (LAlt+8)"),
                     11: ("DMS_UP_SHIFT", "NUM8", [], "Reforçar Escudo Frontal (Num 8)"),
                     12: ("DMS_RIGHT_SHIFT", "NUM6", [], "Reforçar Escudo Direito (Num 6)"),
                     13: ("DMS_DOWN_SHIFT", "NUM2", [], "Reforçar Escudo Traseiro (Num 2)"),
                     14: ("DMS_LEFT_SHIFT", "NUM4", [], "Reforçar Escudo Esquerdo (Num 4)"),
                     16: ("CMS_RIGHT_SHIFT", "G", [], "Aumentar Mísseis Armados (G)"),
-                    18: ("CMS_LEFT_SHIFT", "G", ["ALT"], "Reset Mísseis Armados (Alt+G)"),
+                    18: ("CMS_LEFT_SHIFT", "G", ["LALT"], "Reset Mísseis Armados (LAlt+G)"),
                 }
                 if button in shift_combos:
                     act_id, default_key, default_mods, default_desc = shift_combos[button]
                     if act_id in self.mappings:
                         self._dispatch_action(act_id, f"[SHIFT] {default_desc}")
                     else:
-                        send_key_pulse(default_key, default_mods, self.default_hold_ms)
+                        inj, reason = send_key_pulse(default_key, default_mods, self.default_hold_ms)
                         if self.on_action_triggered:
-                            mod_str = "+".join(default_mods) + "+" if default_mods else ""
-                            self.on_action_triggered(act_id, f"{mod_str}{default_key}", f"[SHIFT] {default_desc}")
+                            combo = _format_combo(default_key, default_mods)
+                            self.on_action_triggered(act_id, _tag_guard_reason(combo, inj, reason), f"[SHIFT] {default_desc}")
                     return
 
             if self.active_kit == "saitek_x56":
                 info = X56_STICK_BUTTONS.get(button, {"name": f"X56 BTN {button}", "desc": f"Botão Stick {button}"})
                 act_id = f"X56_STK_{button}"
-                self._handle_dual_action(f"x56_stk_{button}", is_down, act_id, info["desc"], fallback_name=info["name"])
+                self._handle_dual_action(
+                    f"x56_stk_{button}",
+                    is_down,
+                    act_id,
+                    info["desc"],
+                    fallback_name=info["name"],
+                    allow_continuous_hold=True,
+                )
                 return
 
             if button in STICK_BUTTONS:
                 info = STICK_BUTTONS[button]
                 act_id = f"STICK_BTN_{button}"
-                self._handle_dual_action(f"stick_{button}", is_down, act_id, info["desc"], fallback_name=info["name"])
+                self._handle_dual_action(
+                    f"stick_{button}",
+                    is_down,
+                    act_id,
+                    info["desc"],
+                    fallback_name=info["name"],
+                    allow_continuous_hold=True,
+                )
             return
 
         # ======================================================================
@@ -195,9 +305,6 @@ class SwitchEngine:
         if device != "throttle":
             return
 
-        # --- LOGITECH G / SAITEK X56 RHINO THROTTLE (Botões 1..32 Momentâneos / Toggles c/ Mola) ---
-        # IMPORTANTE: No X56 todos os switches SW 1-6, TGL 1-4 e Hats H3/H4 regressam ao centro por mola!
-        # Nunca devem passar pela lógica de toggles fixos 2-way/3-way do Warthog (senão disparam 2x ao largar!).
         if self.active_kit == "saitek_x56":
             self._handle_x56_throttle_button(button, is_down)
             return
@@ -221,96 +328,102 @@ class SwitchEngine:
             return
 
         # --- B. INTERRUPTORES DE 2 POSIÇÕES DA BASE (2-WAY TOGGLES) ---
-        if button == 16:  # EFLNORM (Engine Fuel Left NORM)
+        if button == 16:
             action_id = "FUEL_L_ON" if is_down else "FUEL_L_OFF"
             self._dispatch_action(action_id, f"Fuel Left {'NORM (Propulsores ON)' if is_down else 'OVERRIDE (Propulsores OFF)'}")
 
-        elif button == 17:  # EFRNORM (Engine Fuel Right NORM)
+        elif button == 17:
             action_id = "FUEL_R_ON" if is_down else "FUEL_R_OFF"
             self._dispatch_action(action_id, f"Fuel Right {'NORM (Armas ON)' if is_down else 'OVERRIDE (Armas OFF)'}")
 
-        elif button == 20:  # APUON (APU Start / Off)
+        elif button == 20:
             action_id = "APU_ON" if is_down else "APU_OFF"
             self._dispatch_action(action_id, f"APU Switch {'START (Flight Ready)' if is_down else 'OFF (Power Off)'}")
 
-        elif button == 24:  # EACON (EAC ARM / OFF) -> Controla LED 1!
+        elif button == 24:
             action_id = "EAC_ON" if is_down else "EAC_OFF"
             self.flight_state["nav_mode"] = is_down
             self._update_leds()
             self._dispatch_action(action_id, f"EAC {'ARM [LED 1 ON]' if is_down else 'OFF [LED 1 OFF]'}")
 
-        elif button == 25:  # RDRNRM (RDR ALTM NRM / DIS) -> Controla LED 2!
+        elif button == 25:
             action_id = "RDR_ALTM_ON" if is_down else "RDR_ALTM_OFF"
-            self.flight_state["gear_down"] = not is_down  # DIS (baixo) = Trem descido (LED 2 aceso)
+            self.flight_state["gear_down"] = not is_down
             self._update_leds()
             self._dispatch_action(action_id, f"RDR ALTM {'NRM (Recolher Trem)' if is_down else 'DIS (Baixar Trem) [LED 2 ON]'}")
 
-        elif button == 21:  # LDGH (Landing Gear Horn Silence - Botão Vermelho Base)
-            self._handle_dual_action("throttle_21", is_down, "LDGHORN_PRESS", "Chamar Torre ATC / Pedir Aterragem (Alt+N)")
+        elif button == 21:
+            self._handle_dual_action("throttle_21", is_down, "LDGHORN_PRESS", "Chamar Torre ATC / Pedir Aterragem (LAlt+N)", allow_continuous_hold=True)
 
-        elif button == 26:  # APENG (Botão Autopilot Engage/Disengage)
-            self._handle_dual_action("throttle_26", is_down, "AP_ENGAGE_PRESS", "Autopilot Engage: Chamar ATC / Aterragem (Alt+N)")
+        elif button == 26:
+            self._handle_dual_action("throttle_26", is_down, "AP_ENGAGE_PRESS", "Autopilot Engage: Chamar ATC / Aterragem (LAlt+N)", allow_continuous_hold=True)
 
         # --- C. INTERRUPTORES DE 3 POSIÇÕES (3-WAY TOGGLES COM CENTRO SINTETIZADO) ---
-        elif button in (22, 23):  # FLAPS (FLAPU=22, FLAPD=23, FLAPM=Centro) -> Controla LED 3!
+        elif button in (22, 23):
             self.flight_state["vtol_on"] = (button == 23 and is_down)
             self._update_leds()
-            self._handle_3way("flaps", button, is_down, btn_a=22, btn_b=23,
-                              act_a="FLAPS_UP", act_b="FLAPS_DN", act_mid="FLAPS_MID",
-                              name_a="Flaps UP (Cruise)", name_b="Flaps DN (VTOL) [LED 3 ON]", name_mid="Flaps MVR (Voo Normal)")
+            self._handle_3way(
+                "flaps", button, is_down, btn_a=22, btn_b=23,
+                act_a="FLAPS_UP", act_b="FLAPS_DN", act_mid="FLAPS_MID",
+                name_a="Flaps UP (Cruise)", name_b="Flaps DN (VTOL) [LED 3 ON]", name_mid="Flaps MVR (Voo Normal)",
+            )
 
-        elif button in (13, 14):  # PINKY SWITCH (PSF=13, PSB=14, PSM=Centro) -> Controla LED 4!
+        elif button in (13, 14):
             self.flight_state["lights_on"] = (button == 13 and is_down)
             self._update_leds()
-            self._handle_3way("pinky", button, is_down, btn_a=13, btn_b=14,
-                              act_a="PINKY_FWD", act_b="PINKY_AFT", act_mid="PINKY_MID",
-                              name_a="Pinky FWD (Faróis ON) [LED 4 ON]", name_b="Pinky AFT (Luzes Cabine)", name_mid="Pinky MID (Faróis OFF)")
+            self._handle_3way(
+                "pinky", button, is_down, btn_a=13, btn_b=14,
+                act_a="PINKY_FWD", act_b="PINKY_AFT", act_mid="PINKY_MID",
+                name_a="Pinky FWD (Faróis ON) [LED 4 ON]", name_b="Pinky AFT (Luzes Cabine)", name_mid="Pinky MID (Faróis OFF)",
+            )
 
-        elif button in (9, 10):  # BOAT SWITCH (BSF=9, BSB=10, BSM=Centro) -> Controla LED 5!
+        elif button in (9, 10):
             self.flight_state["quantum_spool"] = (button == 9 and is_down)
             self._update_leds()
-            self._handle_3way("boat", button, is_down, btn_a=9, btn_b=10,
-                              act_a="BOAT_FWD", act_b="BOAT_AFT", act_mid="BOAT_MID",
-                              name_a="Boat FWD (Quantum Mode) [LED 5 ON]", name_b="Boat AFT (SCM / Armas)", name_mid="Boat MID (Neutro)")
+            self._handle_3way(
+                "boat", button, is_down, btn_a=9, btn_b=10,
+                act_a="BOAT_FWD", act_b="BOAT_AFT", act_mid="BOAT_MID",
+                name_a="Boat FWD (Quantum Mode) [LED 5 ON]", name_b="Boat AFT (SCM / Armas)", name_mid="Boat MID (Neutro)",
+            )
 
-        elif button in (7, 8):  # SPEED BRAKE (SPDF=7 Fixo, SPDB=8 Mola, SPDM=Centro)
+        elif button in (7, 8):
             if button == 8:
-                spd_map = self.mappings.get("SPDBRK_AFT", {"key": "X", "modifiers": [], "desc": "Space Brake Ativo (Travão Espacial)"})
-                spd_key = spd_map.get("key", "X").strip()
-                spd_mods = spd_map.get("modifiers", [])
-                spd_desc = spd_map.get("desc", "Space Brake Ativo (Travão Espacial)")
-
-                if not spd_key:
-                    if is_down and self.on_action_triggered:
-                        self.on_action_triggered("SPDBRK_AFT", "Desativado", spd_desc)
-                elif spd_key.upper() in ("MWHEEL_UP", "MWHEEL_DOWN") or spd_mods:
-                    if is_down:
-                        self._dispatch_action("SPDBRK_AFT", spd_desc)
-                else:
-                    send_key_state(spd_key, is_down)
-                    if is_down and self.on_action_triggered:
-                        self.on_action_triggered("SPDBRK_AFT", f"{spd_key} (HOLD)", spd_desc)
-                    elif not is_down and self.on_action_triggered:
-                        self.on_action_triggered("SPDBRK_RELEASE", f"{spd_key} (RELEASE)", f"{spd_desc} — Libertado")
+                # Speedbrake AFT (mola): suporta clique contínuo com modificadores e RGB temporário
+                self._handle_dual_action(
+                    "throttle_spdbrk_8",
+                    is_down,
+                    "SPDBRK_AFT",
+                    "Space Brake Ativo (Travão Espacial)",
+                    fallback_name="SPDBRK AFT",
+                    allow_continuous_hold=True,
+                )
             else:
-                self._handle_3way("speedbrake", button, is_down, btn_a=7, btn_b=8,
-                                  act_a="SPDBRK_FWD", act_b="SPDBRK_AFT", act_mid="SPDBRK_MID",
-                                  name_a="Speedbrake FWD (Cruise Control)", name_b="Speedbrake AFT (Space Brake)", name_mid="Speedbrake Neutro")
+                self._handle_3way(
+                    "speedbrake", button, is_down, btn_a=7, btn_b=8,
+                    act_a="SPDBRK_FWD", act_b="SPDBRK_AFT", act_mid="SPDBRK_MID",
+                    name_a="Speedbrake FWD (Cruise Control)", name_b="Speedbrake AFT (Space Brake)", name_mid="Speedbrake Neutro",
+                )
 
-        elif button in (31, 18):  # ENGINE OPER LEFT (EOLIGN=31 Cima Mola, EOLMOTOR=18 Baixo Fixo, EOLNORM=Centro)
-            self._handle_3way("eng_l", button, is_down, btn_a=31, btn_b=18,
-                              act_a="ENG_L_IGN", act_b="ENG_L_MOTOR", act_mid="ENG_L_NORM",
-                              name_a="Eng L IGN (Limpar Visor Alt+X)", name_b="Eng L MOTOR (Motores OFF)", name_mid="Eng L NORM (Motores ON)")
+        elif button in (31, 18):
+            self._handle_3way(
+                "eng_l", button, is_down, btn_a=31, btn_b=18,
+                act_a="ENG_L_IGN", act_b="ENG_L_MOTOR", act_mid="ENG_L_NORM",
+                name_a="Eng L IGN (Limpar Visor LAlt+X)", name_b="Eng L MOTOR (Motores OFF)", name_mid="Eng L NORM (Motores ON)",
+            )
 
-        elif button in (32, 19):  # ENGINE OPER RIGHT (EORIGN=32 Cima Mola, EORMOTOR=19 Baixo Fixo, EORNORM=Centro)
-            self._handle_3way("eng_r", button, is_down, btn_a=32, btn_b=19,
-                              act_a="ENG_R_IGN", act_b="ENG_R_MOTOR", act_mid="ENG_R_NORM",
-                              name_a="Eng R IGN (Armas)", name_b="Eng R MOTOR (Armas OFF)", name_mid="Eng R NORM (Armas ON)")
+        elif button in (32, 19):
+            self._handle_3way(
+                "eng_r", button, is_down, btn_a=32, btn_b=19,
+                act_a="ENG_R_IGN", act_b="ENG_R_MOTOR", act_mid="ENG_R_NORM",
+                name_a="Eng R IGN (Armas)", name_b="Eng R MOTOR (Armas OFF)", name_mid="Eng R NORM (Armas ON)",
+            )
 
-        elif button in (27, 28):  # AUTOPILOT MODE (APPAT=27 Cima, APALT=28 Baixo, APAH=Centro)
-            self._handle_3way("ap_mode", button, is_down, btn_a=27, btn_b=28,
-                              act_a="AP_PATH", act_b="AP_ALT", act_mid="AP_MID",
-                              name_a="AP PATH (Abrir Portas)", name_b="AP ALT (Trancar Portas)", name_mid="AP ALT/HDG (Fechar Portas)")
+        elif button in (27, 28):
+            self._handle_3way(
+                "ap_mode", button, is_down, btn_a=27, btn_b=28,
+                act_a="AP_PATH", act_b="AP_ALT", act_mid="AP_MID",
+                name_a="AP PATH (Abrir Portas)", name_b="AP ALT (Trancar Portas)", name_mid="AP ALT/HDG (Fechar Portas)",
+            )
 
         # --- D. BOTÕES MOMENTÂNEOS DAS PEGAS DA MANETE (1..6, 11, 12, 15) ---
         else:
@@ -332,7 +445,8 @@ class SwitchEngine:
                     is_down,
                     momentary_map[button],
                     info.get("desc", f"Botão {button}"),
-                    fallback_name=info.get("name", f"BTN {button}")
+                    fallback_name=info.get("name", f"BTN {button}"),
+                    allow_continuous_hold=True,
                 )
             elif is_down and button in THROTTLE_BUTTONS and self.on_action_triggered:
                 info = THROTTLE_BUTTONS[button]
@@ -340,28 +454,41 @@ class SwitchEngine:
 
     def _handle_x56_throttle_button(self, button: int, is_down: bool):
         """
-        Processamento dedicado para Logitech G / Saitek X56 Rhino Throttle (Botões 1..32).
-        - Disparo limpo apenas ao premir (sem duplo-disparo ao soltar os switches SW/TGL com mola!).
-        - Suporte contínuo (Hold) automático para teclas de voo mantidas (Boost LShift, Space Brake X, Strafe WASD/Space/Ctrl)
-          quando não há ação de pressão longa nem macro configurada.
-        - Suporte total a Ação Dupla (Tap Curto vs Pressão Longa) e Macros em todos os 32 botões.
+        Processamento dedicado para Logitech G / Saitek X56 Rhino Throttle (Botões 1..36):
+        - MODE M1/M2/S1 (BTN 34/35/36) são 100% mapeáveis a qualquer tecla, macro ou modo!
+        - Seletor MODE e SLD (BTN 33) são físicos latching -> usam pulso por defeito em auto (nunca prendem tecla!).
+        - Todos os restantes botões momentâneos/mola (1..32) suportam clique contínuo (Hold) por defeito
+          quando não existe ação de pressão longa, mais Macros com Loop e RGB temporário.
         """
         act_id = f"X56_THR_{button}"
         info = X56_THROTTLE_BUTTONS.get(button, {"name": f"X56 THR {button}", "desc": f"Botão Manete {button}"})
         m = self.mappings.get(act_id) or {}
         key = str(m.get("key", "")).strip()
-        mods = m.get("modifiers") or []
         macro_id = str(m.get("macro_id", "")).strip()
+        mode_action = str(m.get("mode_action", "")).strip()
         desc = m.get("desc") or info["desc"]
 
         # Seletor Rotativo MODE do X56 (BTN 34 = M1, BTN 35 = M2, BTN 36 = S1):
-        # Fica continuamente premido enquanto selecionado — dispara apenas na entrada (is_down=True)!
-        # Se tiver tecla ou macro personalizada, executa-a; caso contrário troca o Perfil de Cockpit!
+        # Fica continuamente fechado enquanto selecionado — dispara apenas na entrada (is_down=True)!
         if button in (34, 35, 36):
             if not is_down:
                 return
+            if mode_action:
+                self._execute_mode_action(act_id, mode_action, desc)
+                if m.get("rgb_color"):
+                    self._trigger_temp_rgb(m.get("rgb_color", ""), m.get("rgb_duration_ms", 1200))
+                return
             if key or macro_id:
                 self._dispatch_action(act_id, desc)
+                return
+            # Sem mapeamento personalizado: se Modo Único estiver OFF, usa M1/M2/S1 como seletor rápido padrão
+            if self.single_mode_enabled:
+                if self.on_action_triggered:
+                    self.on_action_triggered(
+                        act_id,
+                        f"{info['name']} (Livre)",
+                        f"{desc} — Modo Único ativo (edita para atribuir uma tecla/macro)",
+                    )
                 return
             mode_profile_map = {34: ("combat", "MODE M1"), 35: ("mining", "MODE M2"), 36: ("cargo", "MODE S1")}
             target_prof, mode_lbl = mode_profile_map[button]
@@ -371,55 +498,208 @@ class SwitchEngine:
                 self.on_action_triggered(act_id, mode_lbl, desc)
             return
 
-        # Teclas contínuas (Boost, Space Brake, Strafe) seguram a tecla enquanto o botão está premido,
-        # EXCETO se o utilizador configurou explicitamente um impulso temporizado longo (hold_ms > 100ms).
-        try:
-            configured_hold = int(m.get("hold_ms") or self.default_hold_ms)
-        except (TypeError, ValueError):
-            configured_hold = self.default_hold_ms
-        holdable_keys = {"LSHIFT", "RSHIFT", "X", "SPACE", "LCTRL", "A", "D", "S", "W"}
-        if key.upper() in holdable_keys and configured_hold <= 100 and not mods and not macro_id and not self._has_long_press(act_id):
-            send_key_state(key, is_down)
-            if is_down and self.on_action_triggered:
-                self.on_action_triggered(act_id, f"{key} (HOLD)", desc)
-            return
-
+        # Botão 33 (SLD) é slide latching -> pulso por defeito em "auto" (hold apenas se o utilizador forçar "hold")
+        is_latching_hw = (button == 33)
         self._handle_dual_action(
             f"x56_thr_{button}",
             is_down,
             act_id,
             desc,
-            fallback_name=info["name"]
+            fallback_name=info["name"],
+            allow_continuous_hold=(not is_latching_hw),
         )
 
     def update_macros(self, macros: dict):
-        """Atualiza o dicionário de macros ativas."""
         self.macros = macros or {}
 
-    def run_macro(self, macro_id: str, trigger_label: str = ""):
-        """Executa uma macro multi-passo em thread separada sem bloquear o polling."""
+    def get_active_loops(self) -> list[dict]:
+        with self._loops_lock:
+            return [
+                {
+                    "macro_id": mid,
+                    "name": st["name"],
+                    "icon": st["icon"],
+                    "loop_mode": st["loop_mode"],
+                    "iteration": st["iteration"],
+                    "total": st["total"],
+                }
+                for mid, st in self._active_loops.items()
+            ]
+
+    def _emit_loops_changed(self):
+        cb = self.on_loops_changed
+        if cb:
+            try:
+                cb(self.get_active_loops())
+            except Exception:
+                pass
+
+    def stop_macro(self, macro_id: str, log_stop: bool = True) -> bool:
+        with self._loops_lock:
+            st = self._active_loops.pop(macro_id, None)
+        if not st:
+            return False
+        st["stop_event"].set()
+        if st.get("rgb_hold_id") and self.x56_rgb:
+            self.x56_rgb.set_action_hold_color(st["rgb_hold_id"], None)
+        self._emit_loops_changed()
+        if log_stop and self.on_action_triggered:
+            self.on_action_triggered(f"MACRO_STOP:{macro_id}", "⏹ LOOP PARADO", f"{st['icon']} {st['name']}")
+        return True
+
+    def stop_macro_by_hold_key(self, hold_key: str) -> int:
+        to_stop = []
+        with self._loops_lock:
+            for mid, st in list(self._active_loops.items()):
+                if st.get("hold_key") == hold_key:
+                    to_stop.append(mid)
+        for mid in to_stop:
+            self.stop_macro(mid, log_stop=False)
+        return len(to_stop)
+
+    def stop_all_macros(self) -> int:
+        with self._loops_lock:
+            items = list(self._active_loops.items())
+            self._active_loops.clear()
+        for _, st in items:
+            st["stop_event"].set()
+            if st.get("rgb_hold_id") and self.x56_rgb:
+                self.x56_rgb.set_action_hold_color(st["rgb_hold_id"], None)
+        if items:
+            self._emit_loops_changed()
+            if self.on_action_triggered:
+                self.on_action_triggered("MACRO_STOP_ALL", f"⏹ {len(items)} LOOP(S) PARADOS", "Todas as macros em loop foram interrompidas")
+        return len(items)
+
+    def run_macro(self, macro_id: str, trigger_label: str = "", hold_key: Optional[str] = None):
+        """
+        Executa uma macro multi-passo com suporte completo a Loops:
+          - 'once':       executa 1 vez
+          - 'count':      repete N vezes (loop_count)
+          - 'toggle':     arranca loop infinito; voltar a premir pára imediatamente
+          - 'while_held': repete enquanto o botão estiver premido (ou toggle se disparado manualmente na UI)
+        """
         macro = self.macros.get(macro_id)
         if not macro:
             return
         steps = macro.get("steps", [])
         name = macro.get("name", macro_id)
         icon = macro.get("icon", "⚡")
+        loop_mode = str(macro.get("loop_mode", "once") or "once").strip().lower()
+        if loop_mode not in ("once", "count", "toggle", "while_held"):
+            loop_mode = "once"
+        try:
+            loop_count = max(1, min(999, int(macro.get("loop_count", 2) or 2)))
+        except (TypeError, ValueError):
+            loop_count = 2
+        try:
+            loop_delay_ms = max(0, min(60000, int(macro.get("loop_delay_ms", 300) or 0)))
+        except (TypeError, ValueError):
+            loop_delay_ms = 300
+
+        macro_rgb = str(macro.get("rgb_color", "") or "").strip()
+        try:
+            macro_rgb_dur = int(macro.get("rgb_duration_ms", 1200))
+        except (TypeError, ValueError):
+            macro_rgb_dur = 1200
+
+        # Toggle (ou while_held disparado por clique manual na UI): se já está a correr, pára!
+        is_toggle_like = (loop_mode == "toggle") or (loop_mode == "while_held" and hold_key is None)
+        with self._loops_lock:
+            if macro_id in self._active_loops:
+                if is_toggle_like:
+                    self.stop_macro(macro_id, log_stop=True)
+                    return
+                # Cancela execução anterior antes de reiniciar
+                prev = self._active_loops.pop(macro_id)
+                prev["stop_event"].set()
+                if prev.get("rgb_hold_id") and self.x56_rgb:
+                    self.x56_rgb.set_action_hold_color(prev["rgb_hold_id"], None)
+
+            stop_event = threading.Event()
+            total_runs = 1 if loop_mode == "once" else (loop_count if loop_mode == "count" else None)
+            rgb_hold_id = f"macro_loop:{macro_id}" if (macro_rgb and (macro_rgb_dur == 0 or loop_mode in ("toggle", "while_held"))) else None
+
+            state_rec = {
+                "macro_id": macro_id,
+                "name": name,
+                "icon": icon,
+                "loop_mode": loop_mode,
+                "stop_event": stop_event,
+                "hold_key": hold_key,
+                "iteration": 1,
+                "total": total_runs,
+                "rgb_hold_id": rgb_hold_id,
+            }
+            if loop_mode != "once":
+                self._active_loops[macro_id] = state_rec
+
+        if rgb_hold_id and self.x56_rgb:
+            self.x56_rgb.set_action_hold_color(rgb_hold_id, macro_rgb)
+        elif macro_rgb:
+            self._trigger_temp_rgb(macro_rgb, macro_rgb_dur)
+
+        if loop_mode != "once":
+            self._emit_loops_changed()
 
         if self.on_action_triggered:
+            mode_badge = {
+                "once": f"⚡ {len(steps)} passos",
+                "count": f"🔁 {loop_count}x ({len(steps)} passos)",
+                "toggle": f"🔁 LOOP ON ({len(steps)} passos)",
+                "while_held": f"🔁 HOLD LOOP ({len(steps)} passos)",
+            }.get(loop_mode, f"⚡ {len(steps)} passos")
             lbl = f"{icon} MACRO: {name}" + (f" ({trigger_label})" if trigger_label else "")
-            self.on_action_triggered(f"MACRO:{macro_id}", f"⚡ {len(steps)} passos", lbl)
+            self.on_action_triggered(f"MACRO:{macro_id}", mode_badge, lbl)
 
         def _exec_steps():
-            for step in steps:
-                s_key = str(step.get("key", "")).strip().upper()
-                s_mods = [str(m).strip().upper() for m in step.get("modifiers", []) if m]
-                s_hold = max(20, int(step.get("hold_ms") or self.default_hold_ms))
-                s_delay = max(0, int(step.get("delay_after_ms") or 0))
-                if s_key and s_key != "Z":
-                    # blocking=True garante que o delay_after_ms começa APÓS o impulso s_hold terminar!
-                    send_key_pulse(s_key, s_mods, s_hold, blocking=True)
-                if s_delay > 0:
-                    time.sleep(s_delay / 1000.0)
+            iteration = 0
+            try:
+                while not stop_event.is_set():
+                    iteration += 1
+                    state_rec["iteration"] = iteration
+                    for step in steps:
+                        if stop_event.is_set():
+                            break
+                        s_key = str(step.get("key", "")).strip().upper()
+                        s_mods = normalize_modifiers(step.get("modifiers", []))
+                        try:
+                            s_hold = max(20, int(step.get("hold_ms") or self.default_hold_ms))
+                        except (TypeError, ValueError):
+                            s_hold = self.default_hold_ms
+                        try:
+                            s_delay = max(0, int(step.get("delay_after_ms") or 0))
+                        except (TypeError, ValueError):
+                            s_delay = 0
+                        if s_key:
+                            send_key_pulse(s_key, s_mods, s_hold, blocking=True)
+                        if s_delay > 0:
+                            if stop_event.wait(s_delay / 1000.0):
+                                break
+
+                    if loop_mode == "once":
+                        break
+                    if loop_mode == "count" and iteration >= loop_count:
+                        break
+                    if stop_event.is_set():
+                        break
+                    if loop_delay_ms > 0:
+                        if stop_event.wait(loop_delay_ms / 1000.0):
+                            break
+                    else:
+                        # Evita CPU spin em loop infinito sem atraso configurado
+                        if stop_event.wait(0.025):
+                            break
+            finally:
+                removed = False
+                with self._loops_lock:
+                    if self._active_loops.get(macro_id) is state_rec:
+                        self._active_loops.pop(macro_id, None)
+                        removed = True
+                if rgb_hold_id and self.x56_rgb:
+                    self.x56_rgb.set_action_hold_color(rgb_hold_id, None)
+                if removed:
+                    self._emit_loops_changed()
 
         threading.Thread(target=_exec_steps, daemon=True).start()
 
@@ -429,23 +709,148 @@ class SwitchEngine:
             return False
         return bool((m.get("long_key") or "").strip() or (m.get("long_macro_id") or "").strip())
 
-    def _handle_dual_action(self, btn_key: str, is_down: bool, action_id: str, fallback_desc: str, fallback_name: str = ""):
+    def _should_use_continuous_hold(self, action_id: str, mapping: dict, allow_continuous_hold: bool) -> bool:
         """
-        Gere Ação Dupla (Toque Curto vs Pressão Longa):
-        - Se NÃO existir Pressão Longa configurada -> dispara instantaneamente em is_down (zero latência).
-        - Se EXISTIR Pressão Longa -> inicia temporizador; se segurar >= limiar dispara Pressão Longa;
-          se soltar antes do limiar dispara Toque Curto.
+        Decide se o botão deve usar clique contínuo (manter tecla/rato premido enquanto o botão está premido):
+        - Por defeito ('auto'): ATIVO automaticamente em qualquer botão momentâneo quando NÃO há ação de pressão longa,
+          nem macro, nem mode_action, nem roda do rato, nem impulso longo manual (> 100ms).
+        - 'hold': força clique contínuo sempre que houver tecla/rato (e não houver pressão longa).
+        - 'pulse': força sempre impulso temporizado (hold_ms).
         """
+        if not mapping or self._has_long_press(action_id):
+            return False
+        if (mapping.get("macro_id") or "").strip() or (mapping.get("mode_action") or "").strip():
+            return False
+        key = str(mapping.get("key", "")).strip().upper()
+        if not key or key in ("MWHEEL_UP", "MWHEEL_DOWN"):
+            return False
+
+        press_mode = str(mapping.get("press_mode", "auto") or "auto").strip().lower()
+        if press_mode == "pulse":
+            return False
+        if press_mode == "hold":
+            return True
+
+        # Modo 'auto' (padrão): clique contínuo por defeito em botões momentâneos sem impulso longo manual (>100ms)
+        if not allow_continuous_hold:
+            return False
+        try:
+            configured_hold = int(mapping.get("hold_ms") or self.default_hold_ms)
+        except (TypeError, ValueError):
+            configured_hold = self.default_hold_ms
+        return configured_hold <= 100
+
+    def _handle_continuous_hold(self, btn_key: str, is_down: bool, action_id: str, mapping: dict, fallback_desc: str):
+        key = str(mapping.get("key", "")).strip().upper()
+        mods = normalize_modifiers(mapping.get("modifiers", []))
+        desc = mapping.get("desc", fallback_desc)
+        rgb_col = str(mapping.get("rgb_color", "") or "").strip()
+        try:
+            rgb_dur = int(mapping.get("rgb_duration_ms", 0) if mapping.get("rgb_duration_ms") is not None else 0)
+        except (TypeError, ValueError):
+            rgb_dur = 0
+
+        if is_down:
+            inj, reason = send_key_state(key, True, mods)
+            rgb_is_hold = bool(rgb_col and rgb_dur == 0)
+            with self._active_holds_lock:
+                self._active_holds[btn_key] = {
+                    "action_id": action_id,
+                    "key": key,
+                    "modifiers": mods,
+                    "down_ts": time.perf_counter(),
+                    "rgb_hold": rgb_is_hold,
+                }
+            if rgb_col:
+                if rgb_is_hold and self.x56_rgb:
+                    self.x56_rgb.set_action_hold_color(action_id, rgb_col)
+                else:
+                    self._trigger_temp_rgb(rgb_col, rgb_dur or 1200)
+            if self.on_action_triggered:
+                combo = f"{_format_combo(key, mods)} (HOLD)"
+                self.on_action_triggered(action_id, _tag_guard_reason(combo, inj, reason), desc)
+        else:
+            with self._active_holds_lock:
+                held = self._active_holds.pop(btn_key, None)
+            if not held:
+                return
+            elapsed = time.perf_counter() - held["down_ts"]
+            rem = MIN_CONTINUOUS_HOLD_SEC - elapsed
+
+            def _do_release():
+                send_key_state(held["key"], False, held["modifiers"])
+                if held.get("rgb_hold") and self.x56_rgb:
+                    self.x56_rgb.set_action_hold_color(held["action_id"], None)
+
+            if rem > 0.002:
+                t = threading.Timer(rem, _do_release)
+                t.daemon = True
+                t.start()
+            else:
+                _do_release()
+
+    def _handle_dual_action(
+        self,
+        btn_key: str,
+        is_down: bool,
+        action_id: str,
+        fallback_desc: str,
+        fallback_name: str = "",
+        allow_continuous_hold: bool = True,
+    ):
+        """
+        Gere Clique Contínuo, Macros while_held e Ação Dupla (Toque Curto vs Pressão Longa):
+        - Sem Pressão Longa:
+          • Macro em modo 'while_held' -> repete enquanto premido e pára ao soltar.
+          • Tecla/Rato em modo 'auto'/'hold' -> mantém tecla premida continuamente enquanto segurado (zero latência!).
+          • Caso contrário (mode_action, macro normal, roda do rato, modo 'pulse') -> dispara instantaneamente em is_down.
+        - Com Pressão Longa:
+          • Temporizador decide entre Pressão Longa (>= limiar) e Toque Curto (ao soltar antes do limiar).
+        """
+        mapping = self.mappings.get(action_id) or {}
+
         if not self._has_long_press(action_id):
-            if is_down:
-                mapping = self.mappings.get(action_id)
-                if mapping and ((mapping.get("key") or "").strip() or (mapping.get("macro_id") or "").strip()):
-                    self._dispatch_action(action_id, fallback_desc)
-                elif self.on_action_triggered:
-                    self.on_action_triggered(action_id, fallback_name or "Nativo XML", fallback_desc)
+            # 1. Macro 'while_held'
+            macro_id = str(mapping.get("macro_id", "") or "").strip()
+            if macro_id and macro_id in self.macros:
+                m_loop_mode = str(self.macros[macro_id].get("loop_mode", "once") or "once").strip().lower()
+                if m_loop_mode == "while_held":
+                    if is_down:
+                        self.run_macro(macro_id, trigger_label=action_id, hold_key=btn_key)
+                    else:
+                        self.stop_macro_by_hold_key(btn_key)
+                    return
+
+            # 2. Clique Contínuo por defeito (ou forçado)
+            if self._should_use_continuous_hold(action_id, mapping, allow_continuous_hold):
+                self._handle_continuous_hold(btn_key, is_down, action_id, mapping, fallback_desc)
+                return
+
+            # 3. Se estava um hold ativo anteriormente (ex: edição em voo), garante release ao soltar
+            if not is_down:
+                with self._active_holds_lock:
+                    held = self._active_holds.pop(btn_key, None)
+                if held:
+                    send_key_state(held["key"], False, held["modifiers"])
+                    if held.get("rgb_hold") and self.x56_rgb:
+                        self.x56_rgb.set_action_hold_color(held["action_id"], None)
+                return
+
+            # 4. Disparo instantâneo em is_down (pulso, macro, mode_action ou nativo XML)
+            has_binding = bool(
+                (mapping.get("key") or "").strip()
+                or (mapping.get("macro_id") or "").strip()
+                or (mapping.get("mode_action") or "").strip()
+            )
+            if has_binding:
+                self._dispatch_action(action_id, fallback_desc)
+            elif self.on_action_triggered:
+                if mapping.get("rgb_color"):
+                    self._trigger_temp_rgb(mapping.get("rgb_color", ""), mapping.get("rgb_duration_ms", 1200))
+                self.on_action_triggered(action_id, fallback_name or "Nativo XML", fallback_desc)
             return
 
-        mapping = self.mappings.get(action_id, {})
+        # Com Pressão Longa configurada -> temporizador Tap vs Hold
         threshold_ms = max(180, int(mapping.get("long_threshold_ms", 450)))
 
         with self._hold_lock:
@@ -476,29 +881,34 @@ class SwitchEngine:
         if not mapping:
             return
 
+        rgb_col = str(mapping.get("rgb_color", "") or "").strip()
+        if rgb_col:
+            self._trigger_temp_rgb(rgb_col, int(mapping.get("rgb_duration_ms") or 1200))
+
         long_macro = (mapping.get("long_macro_id") or "").strip()
         if long_macro and long_macro in self.macros:
             self.run_macro(long_macro, trigger_label="Pressão Longa")
             return
 
-        key = (mapping.get("long_key") or "").strip()
-        modifiers = mapping.get("long_modifiers", [])
-        hold_ms = int(mapping.get("long_hold_ms", 120))
+        key = (mapping.get("long_key") or "").strip().upper()
+        modifiers = normalize_modifiers(mapping.get("long_modifiers", []))
+        hold_ms = max(20, int(mapping.get("long_hold_ms", 120)))
         desc = mapping.get("desc", label)
 
-        if key.upper() == "Z":
-            key = ""
-
+        injected, reason = (True, "")
         if key:
-            send_key_pulse(key, modifiers, hold_ms)
+            injected, reason = send_key_pulse(key, modifiers, hold_ms)
 
         if self.on_action_triggered:
-            mod_str = "+".join(modifiers) + "+" if modifiers else ""
-            key_combo = f"⏱️ HOLD: {mod_str}{key}" if key else "⏱️ HOLD"
-            self.on_action_triggered(f"{action_id}_LONG", key_combo, f"[PRESSÃO LONGA] {desc}")
+            combo = _format_combo(key, modifiers)
+            key_combo = f"⏱️ HOLD: {combo}" if combo else "⏱️ HOLD"
+            self.on_action_triggered(
+                f"{action_id}_LONG",
+                _tag_guard_reason(key_combo, injected, reason) if key else key_combo,
+                f"[PRESSÃO LONGA] {desc}",
+            )
 
     def _update_leds(self):
-        """Atualiza os 5 LEDs verdes físicos da base da manete."""
         if self.led_controller:
             self.led_controller.sync_flight_state(
                 self.flight_state["nav_mode"],
@@ -508,10 +918,20 @@ class SwitchEngine:
                 self.flight_state["quantum_spool"],
             )
 
-    def _handle_3way(self, group: str, button: int, is_down: bool,
-                     btn_a: int, btn_b: int,
-                     act_a: str, act_b: str, act_mid: str,
-                     name_a: str, name_b: str, name_mid: str):
+    def _handle_3way(
+        self,
+        group: str,
+        button: int,
+        is_down: bool,
+        btn_a: int,
+        btn_b: int,
+        act_a: str,
+        act_b: str,
+        act_mid: str,
+        name_a: str,
+        name_b: str,
+        name_mid: str,
+    ):
         last = self._3way_states[group]
         if is_down:
             if button == btn_a:
@@ -530,30 +950,39 @@ class SwitchEngine:
         if not mapping:
             return
 
+        # RGB temporário por ação (dispara sempre em paralelo, sem atrasar a tecla!)
+        rgb_col = str(mapping.get("rgb_color", "") or "").strip()
+        if rgb_col:
+            self._trigger_temp_rgb(rgb_col, int(mapping.get("rgb_duration_ms") or 1200))
+
+        # Troca de Modo configurável em qualquer botão
+        mode_action = str(mapping.get("mode_action", "") or "").strip()
+        if mode_action:
+            self._execute_mode_action(action_id, mode_action, mapping.get("desc", label))
+            return
+
         macro_id = (mapping.get("macro_id") or "").strip()
         if macro_id and macro_id in self.macros:
             self.run_macro(macro_id, trigger_label=action_id)
             return
 
-        key = mapping.get("key", "").strip()
-        modifiers = mapping.get("modifiers", [])
+        key = str(mapping.get("key", "") or "").strip().upper()
+        modifiers = normalize_modifiers(mapping.get("modifiers", []))
         try:
             hold_ms = max(20, int(mapping.get("hold_ms") or self.default_hold_ms))
         except (TypeError, ValueError):
             hold_ms = self.default_hold_ms
         desc = mapping.get("desc", label)
 
-        # Bloqueio explícito de Z / Shift+Z
-        if key.upper() == "Z":
-            key = ""
-
+        injected, reason = (True, "")
         if key:
-            send_key_pulse(key, modifiers, hold_ms)
+            injected, reason = send_key_pulse(key, modifiers, hold_ms)
 
         if self.on_action_triggered:
-            mod_str = "+".join(modifiers) + "+" if modifiers else ""
             if key:
-                key_combo = f"{mod_str}{key} ({hold_ms}ms)" if hold_ms > 100 else f"{mod_str}{key}"
+                combo = _format_combo(key, modifiers)
+                base_lbl = f"{combo} ({hold_ms}ms)" if hold_ms > 100 else combo
+                key_combo = _tag_guard_reason(base_lbl, injected, reason)
             else:
                 key_combo = "Nativo XML"
             self.on_action_triggered(action_id, key_combo, desc)

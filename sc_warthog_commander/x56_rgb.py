@@ -570,11 +570,43 @@ class X56RGBController:
                 p_colors[k] = hex_v
         self.profile_colors: dict[str, str] = p_colors
 
+        # Estado RGB temporário por ação (flash temporizado ou enquanto premido)
+        self._flash_override: Optional[tuple[str, Optional[int]]] = None
+        self._flash_timer: Optional[threading.Timer] = None
+        self._hold_rgb_stack: list[tuple[str, str]] = []
+
+        # Worker assíncrono para aplicar RGB temporário sem atrasar o polling DirectInput
+        self._hw_cond = threading.Condition()
+        self._hw_dirty = False
+        self._hw_closed = False
+        self._hw_thread = threading.Thread(target=self._hw_worker_loop, daemon=True)
+        self._hw_thread.start()
+
         self.on_state_change: Optional[Callable[[dict], None]] = None
 
         # Deteta ambos os motores ao arrancar (nunca levanta exceção se o X56 não estiver ligado)
         self._scan_hid_devices_locked()
         self._try_connect_directoutput()
+
+    def _hw_worker_loop(self) -> None:
+        while True:
+            with self._hw_cond:
+                while not self._hw_dirty and not self._hw_closed:
+                    self._hw_cond.wait(timeout=1.0)
+                if self._hw_closed:
+                    return
+                self._hw_dirty = False
+            try:
+                self.apply_to_hardware()
+            except Exception:
+                pass
+
+    def request_hardware_apply_async(self) -> None:
+        """Agenda aplicação ao hardware em background (zero latência para o motor de botões)."""
+        with self._hw_cond:
+            if not self._hw_closed:
+                self._hw_dirty = True
+                self._hw_cond.notify()
 
     def _scan_hid_devices_locked(self) -> list[dict]:
         try:
@@ -853,9 +885,100 @@ class X56RGBController:
             return self.throttle_color
         return self.stick_color if role == "stick" else self.throttle_color
 
+    def _effective_color_and_brightness_locked(self, role: str) -> tuple[str, int]:
+        """Resolve cor e brilho efetivos, respeitando RGB temporário (flash ou hold) acima da cor base."""
+        if self._flash_override is not None:
+            f_hex, f_br = self._flash_override
+            eff_br = f_br if f_br is not None else (self.brightness if self.brightness > 0 else 85)
+            return f_hex, max(0, min(100, int(eff_br)))
+        if self._hold_rgb_stack:
+            h_hex = self._hold_rgb_stack[-1][1]
+            eff_br = self.brightness if self.brightness > 0 else 85
+            return h_hex, max(0, min(100, int(eff_br)))
+        return self._target_color_for_role(role), self.brightness
+
+    def trigger_temporary_color(
+        self,
+        hex_color: str,
+        duration_ms: int = 1200,
+        brightness: Optional[int] = None,
+    ) -> None:
+        """
+        Aplica uma cor RGB temporária no X56 durante `duration_ms` ms (ex.: alerta de ação/macro)
+        e restaura automaticamente a cor base guardada (ou hold ativo) ao terminar.
+        Nunca bloqueia o thread chamador.
+        """
+        raw = str(hex_color or "").strip()
+        if not raw:
+            return
+        _, _, _, norm_hex = parse_hex_color(raw)
+        dur_ms = max(150, min(60000, int(duration_ms or 1200)))
+        br_val = None if brightness is None else max(0, min(100, int(brightness)))
+
+        with self._lock:
+            if self._flash_timer is not None:
+                try:
+                    self._flash_timer.cancel()
+                except Exception:
+                    pass
+                self._flash_timer = None
+            self._flash_override = (norm_hex, br_val)
+
+            def _restore():
+                with self._lock:
+                    self._flash_override = None
+                    self._flash_timer = None
+                self.request_hardware_apply_async()
+                self._emit_state()
+
+            t = threading.Timer(dur_ms / 1000.0, _restore)
+            t.daemon = True
+            self._flash_timer = t
+            t.start()
+
+        self.request_hardware_apply_async()
+        self._emit_state()
+
+    def set_action_hold_color(self, action_id: str, hex_color: Optional[str]) -> None:
+        """
+        Ativa uma cor RGB temporária enquanto um botão/ação está premido (`hex_color`),
+        ou liberta-a quando `hex_color` é None/vazio, restaurando automaticamente a cor base.
+        """
+        aid = str(action_id or "").strip()
+        if not aid:
+            return
+        changed = False
+        with self._lock:
+            prev_stack = list(self._hold_rgb_stack)
+            self._hold_rgb_stack = [(k, c) for (k, c) in self._hold_rgb_stack if k != aid]
+            if hex_color and str(hex_color).strip():
+                _, _, _, norm_hex = parse_hex_color(str(hex_color).strip())
+                self._hold_rgb_stack.append((aid, norm_hex))
+            changed = (self._hold_rgb_stack != prev_stack)
+
+        if changed:
+            self.request_hardware_apply_async()
+            self._emit_state()
+
+    def clear_temporary_colors(self) -> None:
+        """Cancela qualquer cor temporária (flash ou hold) e restaura a cor base."""
+        with self._lock:
+            if self._flash_timer is not None:
+                try:
+                    self._flash_timer.cancel()
+                except Exception:
+                    pass
+                self._flash_timer = None
+            had_temp = (self._flash_override is not None) or bool(self._hold_rgb_stack)
+            self._flash_override = None
+            self._hold_rgb_stack.clear()
+        if had_temp:
+            self.request_hardware_apply_async()
+            self._emit_state()
+
     def apply_to_hardware(self) -> int:
         """
-        Aplica a cor e brilho atuais ao X56 usando AMBOS os motores disponíveis:
+        Aplica a cor e brilho atuais (ou override temporário ativo) ao X56 usando AMBOS os motores disponíveis:
           1) DirectOutput.dll (transação AddPage -> SetLed -> RemovePage) se presente
           2) USB HID Feature Report direto (MI_02: 0x09 cor + 0x01 commit) — funciona SEM drivers!
         """
@@ -867,8 +990,8 @@ class X56RGBController:
             # Motor 1: DirectOutput.dll (atualiza serviço Logitech se ativo)
             if self._initialized and self._dll and self._devices:
                 for h_int, info in list(self._devices.items()):
-                    target_hex = self._target_color_for_role(info.get("role", "x56"))
-                    ok, err = self._send_directoutput_to_handle_locked(h_int, target_hex, self.brightness)
+                    target_hex, target_br = self._effective_color_and_brightness_locked(info.get("role", "x56"))
+                    ok, err = self._send_directoutput_to_handle_locked(h_int, target_hex, target_br)
                     if ok:
                         sent_do += 1
                     elif err:
@@ -881,9 +1004,9 @@ class X56RGBController:
             if self._hid_devices:
                 failed_hid = False
                 for dev in list(self._hid_devices):
-                    target_hex = self._target_color_for_role(dev.get("role", "x56"))
+                    target_hex, target_br = self._effective_color_and_brightness_locked(dev.get("role", "x56"))
                     ok, err = send_x56_hid_rgb(
-                        dev["path"], target_hex, self.brightness, dev.get("feature_len", 64)
+                        dev["path"], target_hex, target_br, dev.get("feature_len", 64)
                     )
                     if ok:
                         sent_hid += 1
@@ -896,9 +1019,9 @@ class X56RGBController:
                 if failed_hid and sent_hid == 0:
                     self._scan_hid_devices_locked()
                     for dev in list(self._hid_devices):
-                        target_hex = self._target_color_for_role(dev.get("role", "x56"))
+                        target_hex, target_br = self._effective_color_and_brightness_locked(dev.get("role", "x56"))
                         ok, err = send_x56_hid_rgb(
-                            dev["path"], target_hex, self.brightness, dev.get("feature_len", 64)
+                            dev["path"], target_hex, target_br, dev.get("feature_len", 64)
                         )
                         if ok:
                             sent_hid += 1
@@ -1034,6 +1157,12 @@ class X56RGBController:
             if self._last_error and status_code == "ready":
                 message = f"{message} • Nota: {self._last_error}"
 
+            active_temp = ""
+            if self._flash_override is not None:
+                active_temp = self._flash_override[0]
+            elif self._hold_rgb_stack:
+                active_temp = self._hold_rgb_stack[-1][1]
+
             return {
                 "status": status_code,
                 "backend": backend_label,
@@ -1049,6 +1178,7 @@ class X56RGBController:
                 "color": self.throttle_color,
                 "stick_color": self.stick_color,
                 "throttle_color": self.throttle_color,
+                "active_temp_color": active_temp,
                 "brightness": self.brightness,
                 "profile_sync": self.profile_sync,
                 "profile_colors": dict(self.profile_colors),
@@ -1065,8 +1195,19 @@ class X56RGBController:
                 pass
 
     def close(self) -> None:
-        """Encerra a sessão DirectOutput de forma limpa."""
+        """Encerra a sessão DirectOutput e timers/worker de forma limpa."""
+        with self._hw_cond:
+            self._hw_closed = True
+            self._hw_cond.notify_all()
         with self._lock:
+            if self._flash_timer is not None:
+                try:
+                    self._flash_timer.cancel()
+                except Exception:
+                    pass
+                self._flash_timer = None
+            self._flash_override = None
+            self._hold_rgb_stack.clear()
             if self._dll and self._initialized:
                 try:
                     self._dll.DirectOutput_Deinitialize()

@@ -17,9 +17,9 @@ import webbrowser
 from typing import Set
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from warthog_constants import (
     DEFAULT_SC_MAPPINGS,
@@ -30,7 +30,21 @@ from warthog_constants import (
     THROTTLE_HATS,
     THROTTLE_AXES
 )
-from config import load_config, save_config, get_resource_dir
+from config import (
+    load_config,
+    save_config,
+    get_resource_dir,
+    get_config_path,
+    export_config_to_xml,
+    export_config_to_json,
+    import_config_auto,
+)
+from input_sender import (
+    set_input_send_mode,
+    get_input_guard_status,
+    normalize_modifiers,
+    send_key_pulse,
+)
 from dinput_reader import WarthogDeviceWatcher
 from switch_engine import SwitchEngine
 from warthog_leds import WarthogLEDController
@@ -88,8 +102,107 @@ async def get_version():
     return {
         "version": APP_VERSION,
         "frozen": bool(getattr(sys, "frozen", False)),
+        "config_path": get_config_path(),
         "update_info": latest_update_info,
     }
+
+
+def _sync_live_config_snapshot() -> dict:
+    config["active_profile"] = profile_mgr.active_profile_id
+    config["single_mode_enabled"] = profile_mgr.single_mode_enabled
+    config["custom_modes"] = profile_mgr.export_custom_modes()
+    config["mappings"] = profile_mgr.get_active_profile().get("mappings", DEFAULT_SC_MAPPINGS)
+    config["x56_rgb"] = x56_rgb.export_config()
+    config["input_send_mode"] = get_input_guard_status()["input_send_mode"]
+    return config
+
+
+@app.get("/api/backup/export")
+async def export_backup(fmt: str = "xml"):
+    """Exporta todas as configurações, teclas, modos, macros (com loops), RGB, voz e curvas em XML ou JSON."""
+    snap = _sync_live_config_snapshot()
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    fmt_clean = str(fmt or "xml").strip().lower()
+    if fmt_clean == "json":
+        content = export_config_to_json(snap, APP_VERSION)
+        filename = f"SC_HOTAS_Commander_Backup_{stamp}.json"
+        return Response(
+            content=content,
+            media_type="application/json; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+    content = export_config_to_xml(snap, APP_VERSION)
+    filename = f"SC_HOTAS_Commander_Backup_{stamp}.xml"
+    return Response(
+        content=content,
+        media_type="application/xml; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
+    """Valida, carrega, aplica e persiste um backup XML ou JSON completo."""
+    try:
+        imported = import_config_auto(raw_text)
+    except Exception as e:
+        return False, f"Erro ao ler backup: {e}"
+
+    engine.stop_all_macros()
+    engine.release_all_active_holds()
+
+    config.clear()
+    config.update(imported)
+
+    set_input_send_mode(config.get("input_send_mode", "sc_only"))
+    single_mode = bool(config.get("single_mode_enabled", True))
+    profile_mgr.reload_from_config(
+        active_profile=config.get("active_profile", "combat"),
+        custom_overrides=config.get("custom_profile_mappings", {}),
+        custom_modes=config.get("custom_modes", {}),
+        single_mode_enabled=single_mode,
+    )
+    pdata = profile_mgr.get_active_profile()
+    engine.set_single_mode(single_mode)
+    engine.update_mappings(
+        pdata.get("mappings", DEFAULT_SC_MAPPINGS),
+        config.get("pulse_hold_ms", 60),
+        afterburner_enabled=False,
+    )
+    engine.update_macros(config.get("macros", {}))
+    engine.set_active_kit(config.get("selected_hotas_kit", "warthog"))
+
+    rgb_cfg = config.get("x56_rgb") or {}
+    x56_rgb.update_settings(
+        linked=rgb_cfg.get("linked", True),
+        stick_color=rgb_cfg.get("stick_color", "#00D2FF"),
+        throttle_color=rgb_cfg.get("throttle_color", "#00D2FF"),
+        brightness=rgb_cfg.get("brightness", 80),
+        profile_sync=rgb_cfg.get("profile_sync", False),
+        profile_colors=rgb_cfg.get("profile_colors"),
+        push=True,
+    )
+    led_controller.set_brightness(config.get("throttle_led_brightness", 3))
+    config["mappings"] = pdata.get("mappings", DEFAULT_SC_MAPPINGS)
+    config["active_profile"] = profile_mgr.active_profile_id
+    save_config(config)
+    return True, f"Backup restaurado com sucesso ({len(config.get('macros', {}))} macros, {len(profile_mgr.profile_order)} modos)."
+
+
+@app.post("/api/backup/import")
+async def import_backup_http(request: Request):
+    raw_bytes = await request.body()
+    raw_text = raw_bytes.decode("utf-8", errors="replace")
+    ok, msg = _apply_imported_backup(raw_text)
+    if ok:
+        await _broadcast_full_state_after_import(msg)
+        return JSONResponse({"ok": True, "message": msg})
+    return JSONResponse({"ok": False, "message": msg}, status_code=400)
 
 
 @app.get("/favicon.ico")
@@ -134,12 +247,15 @@ hub = WebSocketHub()
 
 # Global state instances
 config = load_config()
+set_input_send_mode(config.get("input_send_mode", "sc_only"))
 led_controller = WarthogLEDController(initial_brightness=config.get("throttle_led_brightness", 3))
 x56_rgb = X56RGBController(initial_settings=config.get("x56_rgb"))
 atexit.register(x56_rgb.close)
 profile_mgr = ProfileManager(
     config.get("active_profile", "combat"),
-    config.get("custom_profile_mappings", {})
+    config.get("custom_profile_mappings", {}),
+    custom_modes=config.get("custom_modes", {}),
+    single_mode_enabled=config.get("single_mode_enabled", True),
 )
 sc_monitor = StarCitizenProcessMonitor()
 
@@ -150,7 +266,9 @@ engine = SwitchEngine(
     active_profile_data.get("mappings", DEFAULT_SC_MAPPINGS),
     config.get("pulse_hold_ms", 60),
     led_controller=led_controller,
-    macros=config.get("macros", {})
+    macros=config.get("macros", {}),
+    x56_rgb=x56_rgb,
+    single_mode_enabled=config.get("single_mode_enabled", True),
 )
 engine.set_active_kit(config.get("selected_hotas_kit", "warthog"))
 engine.afterburner_enabled = False
@@ -235,6 +353,56 @@ def on_x56_rgb_change(status: dict):
     broadcast_threadsafe({
         "type": "x56_rgb_status",
         **status
+    })
+
+
+def on_loops_changed(loops: list[dict]):
+    broadcast_threadsafe({
+        "type": "active_loops_status",
+        "loops": loops
+    })
+
+
+def _build_modes_state_payload() -> dict:
+    return {
+        "type": "modes_state",
+        "single_mode_enabled": profile_mgr.single_mode_enabled,
+        "active_profile": profile_mgr.active_profile_id,
+        "profiles": profile_mgr.get_all_profiles_summary(),
+    }
+
+
+async def _broadcast_full_state_after_import(msg: str):
+    pdata = profile_mgr.get_active_profile()
+    await hub.broadcast(_build_modes_state_payload())
+    await hub.broadcast({
+        "type": "profile_changed",
+        "profile_id": profile_mgr.active_profile_id,
+        "profile_data": pdata,
+    })
+    await hub.broadcast({"type": "macros_updated", "macros": config.get("macros", {})})
+    await hub.broadcast({"type": "voice_settings_updated", "voice_settings": config.get("voice_settings", {})})
+    await hub.broadcast({"type": "axis_calibration_updated", "axis_calibration": config.get("axis_calibration", {})})
+    await hub.broadcast({"type": "x56_rgb_status", **x56_rgb.get_status()})
+    await hub.broadcast({"type": "input_mode_status", **get_input_guard_status()})
+    await hub.broadcast({"type": "active_loops_status", "loops": engine.get_active_loops()})
+    await hub.broadcast({
+        "type": "config",
+        "config": {
+            **config,
+            "app_version": APP_VERSION,
+            "config_path": get_config_path(),
+            "active_profile": profile_mgr.active_profile_id,
+            "single_mode_enabled": profile_mgr.single_mode_enabled,
+            "mappings": engine.mappings,
+        },
+    })
+    await hub.broadcast({"type": "backup_imported", "ok": True, "message": msg})
+    await hub.broadcast({
+        "type": "log",
+        "timestamp": time.strftime("%H:%M:%S"),
+        "text": msg,
+        "key_hit": "📥 BACKUP IMPORTADO",
     })
 
 
@@ -325,9 +493,10 @@ def apply_and_persist_profile(pid: str) -> dict:
 
 
 def on_profile_cycle_requested():
-    """Cicla para o próximo perfil quando o utilizador prime S4 (Shift) + S3 (BTN 3) no Manche."""
+    """Cicla para o próximo modo quando um botão com mode_action='cycle' (ou S4+S3) é premido."""
     next_id, pdata = profile_mgr.cycle_next_profile()
     apply_and_persist_profile(next_id)
+    broadcast_threadsafe(_build_modes_state_payload())
     broadcast_threadsafe({
         "type": "profile_changed",
         "profile_id": next_id,
@@ -336,15 +505,16 @@ def on_profile_cycle_requested():
     broadcast_threadsafe({
         "type": "log",
         "timestamp": time.strftime("%H:%M:%S"),
-        "text": f"[HOTAS S4+S3] Perfil alternado para: {pdata['name']}",
+        "text": f"[MODO] Alternado para: {pdata['name']}",
         "key_hit": f"{pdata['icon']} {pdata.get('highlights', '')}"
     })
 
 
 def on_profile_select_requested(profile_id: str):
-    """Seleciona diretamente um perfil de atividade (usado pelo seletor rotativo MODE M1/M2/S1 do X56)."""
+    """Seleciona diretamente um modo (a partir de M1/M2/S1 ou qualquer botão com mode_action)."""
     pdata = apply_and_persist_profile(profile_id)
     actual_pid = profile_mgr.active_profile_id
+    broadcast_threadsafe(_build_modes_state_payload())
     broadcast_threadsafe({
         "type": "profile_changed",
         "profile_id": actual_pid,
@@ -353,7 +523,7 @@ def on_profile_select_requested(profile_id: str):
     broadcast_threadsafe({
         "type": "log",
         "timestamp": time.strftime("%H:%M:%S"),
-        "text": f"[X56 MODE] Perfil selecionado: {pdata['name']}",
+        "text": f"[MODO] Modo selecionado: {pdata['name']}",
         "key_hit": f"{pdata['icon']} {pdata.get('highlights', '')}"
     })
 
@@ -368,9 +538,24 @@ engine.on_shift_change = on_shift_change
 engine.on_afterburner_change = on_afterburner_change
 engine.on_profile_cycle_requested = on_profile_cycle_requested
 engine.on_profile_select_requested = on_profile_select_requested
+engine.on_loops_changed = on_loops_changed
 led_controller.on_state_change = on_led_state_change
 x56_rgb.on_state_change = on_x56_rgb_change
 sc_monitor.on_state_change = on_sc_process_change
+
+
+def start_focus_watcher():
+    """Monitoriza a janela ativa do Windows para atualizar o indicador 'Só no SC / Livre / Simulação'."""
+    def _loop():
+        prev = None
+        while True:
+            st = get_input_guard_status()
+            if st != prev:
+                prev = dict(st)
+                broadcast_threadsafe({"type": "input_mode_status", **st})
+            time.sleep(0.5)
+
+    threading.Thread(target=_loop, daemon=True).start()
 
 
 # Background axis streamer (Slew Radar + Throttle Z / Rz / Slider + Stick X / Y)
@@ -469,6 +654,33 @@ async def websocket_endpoint(websocket: WebSocket):
         "stick_pov": watcher.prev_stick_pov
     }))
 
+    await websocket.send_text(json.dumps(_build_modes_state_payload()))
+
+    await websocket.send_text(json.dumps({
+        "type": "input_mode_status",
+        **get_input_guard_status()
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "active_loops_status",
+        "loops": engine.get_active_loops()
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "macros_updated",
+        "macros": config.get("macros", {})
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "voice_settings_updated",
+        "voice_settings": config.get("voice_settings", {})
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "axis_calibration_updated",
+        "axis_calibration": config.get("axis_calibration", {})
+    }))
+
     await websocket.send_text(json.dumps({
         "type": "profile_changed",
         "profile_id": profile_mgr.active_profile_id,
@@ -480,7 +692,10 @@ async def websocket_endpoint(websocket: WebSocket):
         "config": {
             **config,
             "app_version": APP_VERSION,
+            "config_path": get_config_path(),
             "active_profile": profile_mgr.active_profile_id,
+            "single_mode_enabled": profile_mgr.single_mode_enabled,
+            "input_send_mode": get_input_guard_status()["input_send_mode"],
             "mappings": engine.mappings
         }
     }))
@@ -511,6 +726,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 pdata = apply_and_persist_profile(pid)
                 actual_pid = profile_mgr.active_profile_id
 
+                await hub.broadcast(_build_modes_state_payload())
                 await hub.broadcast({
                     "type": "profile_changed",
                     "profile_id": actual_pid,
@@ -519,9 +735,118 @@ async def websocket_endpoint(websocket: WebSocket):
                 await hub.broadcast({
                     "type": "log",
                     "timestamp": time.strftime("%H:%M:%S"),
-                    "text": f"Perfil alterado para: {pdata['name']}",
+                    "text": f"Modo alterado para: {pdata['name']}",
                     "key_hit": f"{pdata['icon']} {pdata.get('highlights', '')}"
                 })
+
+            elif msg_type == "set_input_send_mode":
+                req_mode = str(data.get("mode", "sc_only")).strip().lower()
+                actual_mode = set_input_send_mode(req_mode)
+                config["input_send_mode"] = actual_mode
+                save_config(config)
+                st = get_input_guard_status()
+                await hub.broadcast({"type": "input_mode_status", **st})
+                mode_labels = {
+                    "sc_only": "🎮 Só no Star Citizen (seguro fora do jogo)",
+                    "anywhere": "📝 Livre — Envia p/ qualquer janela (Notepad/Teste)",
+                    "simulate": "🧪 Simulação Pura — Sem enviar teclas ao Windows",
+                }
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Modo de Envio de Teclas: {mode_labels.get(actual_mode, actual_mode)}",
+                    "key_hit": actual_mode.upper(),
+                })
+
+            elif msg_type == "set_single_mode":
+                en = bool(data.get("enabled", True))
+                profile_mgr.set_single_mode(en)
+                engine.set_single_mode(en)
+                config["single_mode_enabled"] = en
+                save_config(config)
+                await hub.broadcast(_build_modes_state_payload())
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": "🔒 Modo Único ATIVADO (teclas iguais para tudo)" if en else "🎛️ Multi-Modos ATIVADO (podes alternar entre modos personalizados)",
+                    "key_hit": "MODO ÚNICO" if en else "MULTI-MODOS",
+                })
+
+            elif msg_type == "create_mode":
+                m_name = str(data.get("name", "")).strip()
+                m_icon = str(data.get("icon", "🎛️")).strip() or "🎛️"
+                m_desc = str(data.get("description", "")).strip()
+                m_clone = str(data.get("clone_from", "")).strip() or None
+                m_rgb = str(data.get("rgb_color", "#00D2FF")).strip() or "#00D2FF"
+                if m_name:
+                    try:
+                        created = profile_mgr.create_mode(m_name, m_icon, m_desc, clone_from=m_clone, rgb_color=m_rgb)
+                        config["custom_modes"] = profile_mgr.export_custom_modes()
+                        if m_rgb:
+                            x56_rgb.update_settings(profile_colors={created["id"]: m_rgb}, push=False)
+                            config["x56_rgb"] = x56_rgb.export_config()
+                        if data.get("activate", False):
+                            apply_and_persist_profile(created["id"])
+                        else:
+                            save_config(config)
+                        await hub.broadcast(_build_modes_state_payload())
+                        await hub.broadcast({"type": "x56_rgb_status", **x56_rgb.get_status()})
+                        if data.get("activate", False):
+                            await hub.broadcast({
+                                "type": "profile_changed",
+                                "profile_id": profile_mgr.active_profile_id,
+                                "profile_data": profile_mgr.get_active_profile(),
+                            })
+                        await hub.broadcast({
+                            "type": "log",
+                            "timestamp": time.strftime("%H:%M:%S"),
+                            "text": f"Novo Modo criado: {created['icon']} {created['name']}",
+                            "key_hit": f"ID: {created['id']}",
+                        })
+                    except Exception as e:
+                        await hub.broadcast({
+                            "type": "log",
+                            "timestamp": time.strftime("%H:%M:%S"),
+                            "text": f"Erro ao criar modo: {e}",
+                            "key_hit": "⚠️ ERRO",
+                        })
+
+            elif msg_type == "delete_mode":
+                mid = str(data.get("mode_id", "")).strip()
+                if mid and profile_mgr.delete_mode(mid):
+                    config["custom_modes"] = profile_mgr.export_custom_modes()
+                    config.setdefault("custom_profile_mappings", {}).pop(mid, None)
+                    pdata = profile_mgr.get_active_profile()
+                    engine.update_mappings(pdata.get("mappings", DEFAULT_SC_MAPPINGS), config.get("pulse_hold_ms", 60))
+                    config["active_profile"] = profile_mgr.active_profile_id
+                    config["mappings"] = pdata.get("mappings", DEFAULT_SC_MAPPINGS)
+                    save_config(config)
+                    await hub.broadcast(_build_modes_state_payload())
+                    await hub.broadcast({
+                        "type": "profile_changed",
+                        "profile_id": profile_mgr.active_profile_id,
+                        "profile_data": pdata,
+                    })
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": f"Modo personalizado eliminado: {mid}",
+                        "key_hit": "🗑️ REMOVIDO",
+                    })
+
+            elif msg_type == "import_backup":
+                raw_content = str(data.get("content", ""))
+                ok, msg = _apply_imported_backup(raw_content)
+                if ok:
+                    await _broadcast_full_state_after_import(msg)
+                else:
+                    await hub.broadcast({"type": "backup_imported", "ok": False, "message": msg})
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": msg,
+                        "key_hit": "⚠️ ERRO BACKUP",
+                    })
 
             elif msg_type == "set_led":
                 idx = data.get("led", 1)
@@ -589,26 +914,38 @@ async def websocket_endpoint(websocket: WebSocket):
 
             elif msg_type == "trigger_action":
                 act_id = data.get("action_id")
-                if data.get("preview") and data.get("key"):
-                    from input_sender import send_key_pulse
-                    p_key = str(data.get("key", "")).strip().upper()
-                    p_mods = [str(m).strip().upper() for m in (data.get("modifiers") or []) if m]
+                if data.get("preview"):
+                    p_rgb = str(data.get("rgb_color", "") or "").strip()
+                    p_rgb_dur = max(300, int(data.get("rgb_duration_ms") or 1200))
+                    if p_rgb:
+                        x56_rgb.trigger_temporary_color(p_rgb, p_rgb_dur)
+                    p_key = str(data.get("key", "") or "").strip().upper()
+                    p_mods = normalize_modifiers(data.get("modifiers") or [])
                     p_hold = max(20, int(data.get("hold_ms") or 60))
-                    if p_key and p_key != "Z":
-                        send_key_pulse(p_key, p_mods, p_hold)
+                    if p_key:
+                        inj, reason = send_key_pulse(p_key, p_mods, p_hold)
                         mod_str = "+".join(p_mods) + "+" if p_mods else ""
+                        tag = "" if inj else (" [SIMULADO]" if reason == "simulate" else " [FORA SC]")
                         await hub.broadcast({
                             "type": "log",
                             "timestamp": time.strftime("%H:%M:%S"),
                             "action_id": act_id or "PREVIEW",
                             "text": f"Teste Manual [{act_id or p_key}]",
-                            "key_hit": f"{mod_str}{p_key} ({p_hold}ms)"
+                            "key_hit": f"{mod_str}{p_key} ({p_hold}ms){tag}"
+                        })
+                    elif p_rgb:
+                        await hub.broadcast({
+                            "type": "log",
+                            "timestamp": time.strftime("%H:%M:%S"),
+                            "action_id": act_id or "PREVIEW_RGB",
+                            "text": f"Teste RGB Temporário [{act_id or 'X56'}]",
+                            "key_hit": f"🌈 {p_rgb} ({p_rgb_dur}ms)"
                         })
                 else:
                     mode_btn_map = {"X56_THR_34": 34, "X56_THR_35": 35, "X56_THR_36": 36}
                     if act_id in mode_btn_map:
                         m_entry = engine.mappings.get(act_id) or {}
-                        if m_entry.get("key") or m_entry.get("macro_id"):
+                        if m_entry.get("key") or m_entry.get("macro_id") or m_entry.get("mode_action"):
                             engine._dispatch_action(act_id, f"Teste Manual {act_id}")
                         else:
                             engine._handle_x56_throttle_button(mode_btn_map[act_id], True)
@@ -624,8 +961,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     engine.mappings = pdata["mappings"]
 
                     custom_all = config.setdefault("custom_profile_mappings", {})
-                    if act_id in GLOBAL_MODE_ACTION_IDS:
-                        for p in PROFILE_ORDER:
+                    if profile_mgr.single_mode_enabled or act_id in GLOBAL_MODE_ACTION_IDS:
+                        for p in profile_mgr.profile_order:
                             custom_all.setdefault(p, {})[act_id] = dict(updated_entry)
                     else:
                         custom_prof = custom_all.setdefault(active_pid, {})
@@ -634,14 +971,21 @@ async def websocket_endpoint(websocket: WebSocket):
                     save_config(config)
 
                     mod_str = "+".join(updated_entry["modifiers"]) + "+" if updated_entry["modifiers"] else ""
-                    if updated_entry.get("macro_id"):
+                    if updated_entry.get("mode_action"):
+                        ma = updated_entry["mode_action"]
+                        combo_lbl = "🔄 Ciclar Modo" if ma == "cycle" else f"🎛️ Modo: {ma}"
+                    elif updated_entry.get("macro_id"):
                         combo_lbl = f"⚡ MACRO: {updated_entry['macro_id']}"
                     elif updated_entry["key"]:
-                        combo_lbl = f"{mod_str}{updated_entry['key']} ({updated_entry.get('hold_ms', 60)}ms)"
+                        pm = updated_entry.get("press_mode", "auto")
+                        pm_tag = " [HOLD]" if pm == "hold" else (" [PULSO]" if pm == "pulse" else "")
+                        combo_lbl = f"{mod_str}{updated_entry['key']}{pm_tag}"
                     elif act_id in GLOBAL_MODE_ACTION_IDS:
-                        combo_lbl = "Padrão (Trocar Perfil)"
+                        combo_lbl = "Livre / Trocar Modo"
                     else:
                         combo_lbl = "Desativado / Nativo XML"
+                    if updated_entry.get("rgb_color"):
+                        combo_lbl += f" 🌈{updated_entry['rgb_color']}"
                     await hub.broadcast({
                         "type": "mapping_updated",
                         "profile_id": active_pid,
@@ -705,28 +1049,62 @@ async def websocket_endpoint(websocket: WebSocket):
                 macro = data.get("macro", {})
                 mid = str(macro.get("id", "")).strip()
                 if mid:
+                    loop_mode = str(macro.get("loop_mode", "once") or "once").strip().lower()
+                    if loop_mode not in ("once", "count", "toggle", "while_held"):
+                        loop_mode = "once"
+                    try:
+                        loop_count = max(1, min(999, int(macro.get("loop_count", 2) or 2)))
+                    except (TypeError, ValueError):
+                        loop_count = 2
+                    try:
+                        loop_delay_ms = max(0, min(60000, int(macro.get("loop_delay_ms", 300) or 0)))
+                    except (TypeError, ValueError):
+                        loop_delay_ms = 300
+                    try:
+                        rgb_dur = max(0, int(macro.get("rgb_duration_ms", 1200) if macro.get("rgb_duration_ms") is not None else 1200))
+                    except (TypeError, ValueError):
+                        rgb_dur = 1200
+
+                    clean_steps = []
+                    for st in (macro.get("steps") or []):
+                        if isinstance(st, dict):
+                            clean_steps.append({
+                                "key": str(st.get("key", "") or "").strip().upper(),
+                                "modifiers": normalize_modifiers(st.get("modifiers", [])),
+                                "hold_ms": max(20, int(st.get("hold_ms") or 60)),
+                                "delay_after_ms": max(0, int(st.get("delay_after_ms") or 0)),
+                                "note": str(st.get("note", "") or ""),
+                            })
+
                     macros_dict = config.setdefault("macros", {})
                     macros_dict[mid] = {
                         "id": mid,
                         "name": str(macro.get("name", mid)).strip(),
                         "icon": str(macro.get("icon", "⚡")).strip() or "⚡",
                         "voice_text": str(macro.get("voice_text", "")).strip(),
-                        "steps": macro.get("steps", [])
+                        "loop_mode": loop_mode,
+                        "loop_count": loop_count,
+                        "loop_delay_ms": loop_delay_ms,
+                        "rgb_color": str(macro.get("rgb_color", "") or "").strip(),
+                        "rgb_duration_ms": rgb_dur,
+                        "steps": clean_steps,
                     }
                     engine.update_macros(macros_dict)
                     save_config(config)
+                    loop_tag = f" • 🔁 {loop_mode}" if loop_mode != "once" else ""
                     await hub.broadcast({"type": "macros_updated", "macros": macros_dict})
                     await hub.broadcast({
                         "type": "log",
                         "timestamp": time.strftime("%H:%M:%S"),
                         "text": f"Macro guardada: {macros_dict[mid]['name']}",
-                        "key_hit": f"⚡ {len(macros_dict[mid]['steps'])} passos"
+                        "key_hit": f"⚡ {len(clean_steps)} passos{loop_tag}"
                     })
 
             elif msg_type == "delete_macro":
                 mid = str(data.get("macro_id", "")).strip()
                 macros_dict = config.setdefault("macros", {})
                 if mid in macros_dict:
+                    engine.stop_macro(mid, log_stop=False)
                     removed_name = macros_dict[mid].get("name", mid)
                     macros_dict.pop(mid, None)
                     engine.update_macros(macros_dict)
@@ -743,6 +1121,14 @@ async def websocket_endpoint(websocket: WebSocket):
                 mid = str(data.get("macro_id", "")).strip()
                 if mid:
                     engine.run_macro(mid, trigger_label="Execução Manual")
+
+            elif msg_type == "stop_macro":
+                mid = str(data.get("macro_id", "")).strip()
+                if mid:
+                    engine.stop_macro(mid, log_stop=True)
+
+            elif msg_type == "stop_all_macros":
+                engine.stop_all_macros()
 
             elif msg_type == "save_voice_settings":
                 vs = data.get("voice_settings", {})
@@ -1041,6 +1427,7 @@ def run_glassmorphism_app():
     watcher.start()
     sc_monitor.start()
     start_axis_streamer()
+    start_focus_watcher()
 
     global tray_icon_ref
     tray = WarthogTrayIcon(on_open_dashboard=open_desktop_window)
