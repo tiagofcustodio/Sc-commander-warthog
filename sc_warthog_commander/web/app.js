@@ -1209,7 +1209,7 @@ const X56_COORDINATES = {
     '3': { x: 53.5, y: 18.0, num: 'BTN 03', name: 'Botão B (Lateral)' },
     '4': { x: 45.0, y: 31.0, num: 'BTN 04', name: 'Botão C (C-Stick Push)' },
     '5': { x: 44.0, y: 36.0, num: 'BTN 05', name: 'Botão D (Polegar)' },
-    '6': { x: 39.0, y: 49.0, num: 'BTN 06', name: 'Pinky Lever (Shift Global)' },
+    '6': { x: 39.0, y: 49.0, num: 'BTN 06', name: 'Pinky Lever (Alavanca Metálica)' },
     'hat-up':    { x: 50.8, y: 8.5,  num: 'POV ▲', name: 'POV Hat Cima' },
     'hat-right': { x: 53.8, y: 11.0, num: 'POV ▶', name: 'POV Hat Direita' },
     'hat-down':  { x: 50.8, y: 13.5, num: 'POV ▼', name: 'POV Hat Baixo' },
@@ -1561,7 +1561,7 @@ function updateShiftLayer(isActive) {
   const text = document.getElementById('hud-alert-text');
   if (isActive) {
     strip.className = 'hud-alert-strip';
-    text.textContent = '⚡ SHIFT LAYER ATIVA (PINKY LEVER PREMIDO - BOTÕES DUPLICADOS)';
+    text.textContent = '⚡ CAMADA SHIFT ATIVA (PINKY LEVER PREMIDO)';
     playCockpitSound('chirp');
   } else {
     if (!strip.classList.contains('afterburner')) {
@@ -2220,7 +2220,22 @@ function logHardwareButton(data) {
   const bNumStr = String(data.button).padStart(2, '0');
   let btnName = `BTN ${bNumStr}`;
   let scAct = '';
-  if (window.cachedCatalog) {
+  // Procura primeiro no mapa do kit ativo (ex: Logitech X56, Warthog, T.16000M...) para nunca mostrar nomes errados!
+  let foundInActiveKit = false;
+  if (typeof getActiveVisualGroups === 'function') {
+    const groups = getActiveVisualGroups(data.device) || [];
+    for (const grp of groups) {
+      for (const item of (grp.items || [])) {
+        if (!item.isAxis && !item.hatDir && String(item.id) === String(data.button)) {
+          btnName = `BTN ${bNumStr} • ${item.name}`;
+          foundInActiveKit = true;
+          break;
+        }
+      }
+      if (foundInActiveKit) break;
+    }
+  }
+  if (!foundInActiveKit && window.cachedCatalog) {
     const dict = data.device === 'stick' ? window.cachedCatalog.stick_buttons : window.cachedCatalog.throttle_buttons;
     if (dict && dict[data.button]) {
       btnName = `BTN ${bNumStr} • ${dict[data.button].name}`;
@@ -5598,7 +5613,7 @@ function openUpdatePromptModal(data) {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
 
-  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.1.2').replace(/^v/i, '');
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.1.3').replace(/^v/i, '');
   if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
   if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
   if (stEl) {

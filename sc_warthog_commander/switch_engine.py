@@ -117,11 +117,19 @@ class SwitchEngine:
 
     def set_single_mode(self, enabled: bool):
         self.single_mode_enabled = bool(enabled)
+        if self.single_mode_enabled and self.shift_active:
+            self.shift_active = False
+            if self.on_shift_change:
+                self.on_shift_change(False)
 
     def update_mappings(self, new_mappings: dict, hold_ms: int, afterburner_enabled: bool = False):
         self.release_all_active_holds()
         self.mappings = new_mappings
         self.default_hold_ms = hold_ms
+        if self.shift_active:
+            self.shift_active = False
+            if self.on_shift_change:
+                self.on_shift_change(False)
         if self.afterburner_active:
             self.afterburner_active = False
             send_key_state("LSHIFT", False)
@@ -274,13 +282,30 @@ class SwitchEngine:
         if device == "stick":
             pinky_btn = 6 if self.active_kit == "saitek_x56" else 4
             if button == pinky_btn:
-                self.shift_active = is_down
-                if self.on_shift_change:
-                    self.on_shift_change(is_down)
-                if is_down and self.on_action_triggered:
-                    lbl = "X56 PINKY (HOLD)" if self.active_kit == "saitek_x56" else "S4 PINKY (HOLD)"
-                    self.on_action_triggered("SHIFT_MODIFIER_ON", lbl, "Camada Shift Ativada")
-                return
+                pinky_act_id = "X56_STK_6" if self.active_kit == "saitek_x56" else "STICK_BTN_4"
+                pm = self.mappings.get(pinky_act_id) or {}
+                pinky_has_custom_action = bool(
+                    str(pm.get("key", "")).strip()
+                    or str(pm.get("macro_id", "")).strip()
+                    or str(pm.get("mode_action", "")).strip()
+                    or str(pm.get("long_key", "")).strip()
+                    or str(pm.get("long_macro_id", "")).strip()
+                    or str(pm.get("rgb_color", "")).strip()
+                    or (str(pm.get("rgb_effect", "solid") or "solid").strip().lower() not in ("", "solid"))
+                )
+                # Só ativa Camada Shift se o Pinky Lever NÃO tiver ação mapeada E não estiver em Modo Único!
+                if (not pinky_has_custom_action) and (not self.single_mode_enabled):
+                    self.shift_active = is_down
+                    if self.on_shift_change:
+                        self.on_shift_change(is_down)
+                    if is_down and self.on_action_triggered:
+                        lbl = "X56 PINKY (HOLD)" if self.active_kit == "saitek_x56" else "S4 PINKY (HOLD)"
+                        self.on_action_triggered("SHIFT_MODIFIER_ON", lbl, "Camada Shift Ativada")
+                    return
+                if self.shift_active:
+                    self.shift_active = False
+                    if self.on_shift_change:
+                        self.on_shift_change(False)
 
             if self.shift_active and is_down:
                 if button == 3:
