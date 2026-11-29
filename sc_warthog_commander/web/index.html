@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AEGIS // HOTAS SC Commander v6.1 — UEE MIL-GLASS</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.1">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.1">
+  <title>AEGIS // HOTAS SC Commander v6.1.1 — UEE MIL-GLASS</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.1.1">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.1.1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.1.0">
+  <link rel="stylesheet" href="style.css?v=6.1.1">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>HOTAS MFD</h1>
-          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.1.0</span>
+          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.1.1</span>
         </div>
       </div>
 
@@ -129,7 +129,7 @@
           <div class="backup-topbar-group">
             <button type="button" class="btn-secondary topbar-mini-btn" onclick="exportBackup('xml')" title="Exportar backup completo das teclas, macros, modos e RGB em XML">📤 XML</button>
             <button type="button" class="btn-secondary topbar-mini-btn" onclick="exportBackup('json')" title="Exportar backup completo em JSON">📤 JSON</button>
-            <button type="button" class="btn-secondary topbar-mini-btn" onclick="triggerImportBackup()" title="Importar backup XML ou JSON">📥 Importar</button>
+            <button type="button" class="btn-secondary topbar-mini-btn" onclick="triggerImportBackup()" title="Importar Backup XML/JSON do Commander OU XML nativo do Star Citizen (ActionMaps / actionmaps.xml)">📥 Importar</button>
             <input type="file" id="backup-file-input" accept=".xml,.json" style="display: none;" onchange="handleBackupFileSelected(this)">
           </div>
 
@@ -667,6 +667,7 @@
                 Consola do Star Citizen (tecla ~): <strong>pp_rebindkeys layout_warthog_sc_fixed</strong>
               </div>
               <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <button class="btn-secondary" style="border-color: rgba(72, 220, 255, 0.55); color: var(--sc-cyan);" onclick="triggerImportBackup()" title="Importa um ficheiro XML do Star Citizen (layout_*.xml / actionmaps.xml) diretamente para o Commander">📂 Importar XML do Star Citizen</button>
                 <button class="btn-secondary" onclick="installProfile()">📥 Instalar Perfil XML no SC</button>
                 <button class="btn-secondary" onclick="createBackup()">💾 Backup SC ActionMaps</button>
                 <button class="btn-secondary" onclick="requestDiagnosis()">🔄 Re-analisar</button>
@@ -1106,7 +1107,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.1.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.1.1</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -1129,6 +1130,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=6.1.0"></script>
+  <script src="app.js?v=6.1.1"></script>
 </body>
 </html>

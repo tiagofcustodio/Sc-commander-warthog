@@ -38,6 +38,7 @@ from config import (
     export_config_to_xml,
     export_config_to_json,
     import_config_auto,
+    import_config_auto_with_meta,
 )
 from input_sender import (
     set_input_send_mode,
@@ -147,11 +148,12 @@ async def export_backup(fmt: str = "xml"):
 
 
 def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
-    """Valida, carrega, aplica e persiste um backup XML ou JSON completo."""
+    """Valida, carrega, aplica e persiste um backup XML/JSON do Commander OU um XML nativo do Star Citizen (<ActionMaps>/<ActionProfiles>)."""
     try:
-        imported = import_config_auto(raw_text)
+        base_snap = _sync_live_config_snapshot()
+        imported, meta = import_config_auto_with_meta(raw_text, base_config=base_snap)
     except Exception as e:
-        return False, f"Erro ao ler backup: {e}"
+        return False, f"Erro ao ler ficheiro XML/JSON: {e}"
 
     engine.stop_all_macros()
     engine.release_all_active_holds()
@@ -193,6 +195,17 @@ def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
     config["mappings"] = pdata.get("mappings", DEFAULT_SC_MAPPINGS)
     config["active_profile"] = profile_mgr.active_profile_id
     save_config(config)
+
+    if meta.get("kind") == "star_citizen_actionmaps":
+        prof_label = meta.get("profile_name") or "Star Citizen XML"
+        b_cnt = int(meta.get("bindings_imported", 0))
+        a_cnt = int(meta.get("actions_updated", 0))
+        ax_cnt = int(meta.get("axes_imported", 0))
+        return True, (
+            f"XML do Star Citizen importado ('{prof_label}'): {b_cnt} botões/hats "
+            f"({a_cnt} ações mapeadas) e {ax_cnt} ajustes de eixos aplicados! "
+            f"(Macros, RGB X56, Voz e Modos preservados.)"
+        )
     return True, f"Backup restaurado com sucesso ({len(config.get('macros', {}))} macros, {len(profile_mgr.profile_order)} modos)."
 
 

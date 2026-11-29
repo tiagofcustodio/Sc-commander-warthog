@@ -39,7 +39,7 @@ def generate_warthog_xml_content() -> str:
   </deviceoptions>
 
   <options type="keyboard" instance="1" Product="Keyboard  {6F1D2B61-D5A0-11CF-BFC7-444553540000}"/>
-  <options type="ouse" instance="1" Product="Mouse  {6F1D2B60-D5A0-11CF-BFC7-444553540000}"/>
+  <options type="mouse" instance="1" Product="Mouse  {6F1D2B60-D5A0-11CF-BFC7-444553540000}"/>
   <options type="joystick" instance="1" Product="Joystick - HOTAS Warthog  {0402044F-0000-0000-0000-504944564944}">
     <flight_move_pitch exponent="1.2"/>
     <flight_move_roll exponent="1.2"/>

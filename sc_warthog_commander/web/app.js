@@ -5484,7 +5484,11 @@ function handleBackupFileSelected(inputEl) {
       alert('O ficheiro selecionado está vazio.');
       return;
     }
-    if (!confirm(`Importar backup "${file.name}"?\nTodas as teclas, macros, modos, RGB e voz serão restaurados.`)) {
+    const isScXml = /<\s*(ActionMaps|ActionProfiles)\b/i.test(content);
+    const confirmMsg = isScXml
+      ? `Importar perfil XML do Star Citizen "${file.name}"?\nOs botões, hats e curvas de eixos do XML serão mapeados para o teu HOTAS (preservando as tuas Macros, RGB X56, Voz e Modos).`
+      : `Importar backup "${file.name}"?\nTodas as teclas, macros, modos, RGB e voz serão restaurados.`;
+    if (!confirm(confirmMsg)) {
       return;
     }
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -5587,7 +5591,7 @@ function openUpdatePromptModal(data) {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
 
-  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.1.0').replace(/^v/i, '');
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.1.1').replace(/^v/i, '');
   if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
   if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
   if (stEl) {

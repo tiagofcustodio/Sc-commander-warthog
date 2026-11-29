@@ -8,9 +8,11 @@ import copy
 import datetime
 import json
 import os
+import re
 import sys
 import threading
 import xml.etree.ElementTree as ET
+from typing import Optional
 from warthog_constants import DEFAULT_SC_MAPPINGS
 from input_sender import normalize_modifiers
 
@@ -531,11 +533,398 @@ def export_config_to_xml(cfg: dict, app_version: str = "6.0.0") -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
 
 
-def import_config_from_xml(xml_str: str) -> dict:
-    """Lê um ficheiro XML de backup e devolve o dicionário completo de configuração pronto a aplicar."""
+# ---------------------------------------------------------------------------
+# Importador Nativo de XML do Star Citizen (<ActionMaps> / <ActionProfiles>)
+# ---------------------------------------------------------------------------
+_WARTHOG_THR_BTN_TO_ACTION = {
+    1: "SLEW_PUSH_PRESS", 2: "MIC_PUSH_PRESS", 3: "MIC_UP_PRESS", 4: "MIC_RIGHT_PRESS",
+    5: "MIC_DOWN_PRESS", 6: "MIC_LEFT_PRESS", 7: "SPDBRK_FWD", 8: "SPDBRK_AFT",
+    9: "BOAT_FWD", 10: "BOAT_AFT", 11: "CHINA_FWD_PRESS", 12: "CHINA_AFT_PRESS",
+    13: "PINKY_FWD", 14: "PINKY_AFT", 15: "LTB_PRESS", 16: "FUEL_L_ON",
+    17: "FUEL_R_ON", 18: "ENG_L_MOTOR", 19: "ENG_R_MOTOR", 20: "APU_ON",
+    21: "LDGHORN_PRESS", 22: "FLAPS_UP", 23: "FLAPS_DN", 24: "EAC_ON",
+    25: "RDR_ALTM_ON", 26: "AP_ENGAGE_PRESS", 27: "AP_PATH", 28: "AP_ALT",
+    29: "IDLE_R_OFF", 30: "IDLE_L_OFF", 31: "ENG_L_IGN", 32: "ENG_R_IGN",
+}
+
+_PRIMARY_SC_ACTIONMAPS = {
+    "seat_general",
+    "spaceship_general",
+    "spaceship_view",
+    "spaceship_movement",
+    "spaceship_quantum",
+    "spaceship_weapons",
+    "spaceship_missiles",
+    "spaceship_defensive",
+    "spaceship_targeting",
+    "spaceship_targeting_advanced",
+    "spaceship_radar",
+    "vehicle_capacitor_assignment",
+    "spaceship_power",
+    "lights_controller",
+    "spaceship_hud",
+    "player_input_optical_tracking",
+}
+
+# Mapeamento oficial de ações Star Citizen 4.x -> (tecla, modificadores L/R, descrição PT, hold_ms)
+SC_ACTION_DEFAULT_KEYS: dict[str, tuple[str, list[str], str, int]] = {
+    "v_flightready": ("R", ["LALT"], "Flight Ready — Ligar Tudo (LAlt+R)", 80),
+    "v_power_toggle": ("U", [], "Energia Geral ON/OFF (U)", 60),
+    "v_toggle_quantum_mode": ("B", [], "Master Mode / Quantum (B)", 350),
+    "v_toggle_qdrive_engagement": ("B", [], "Salto Quântico / Spool (B)", 60),
+    "v_toggle_guns_mode": ("B", [], "Modo Armas / SCM (B)", 60),
+    "v_toggle_missile_mode": ("MOUSE3", [], "Modo Mísseis (Mouse3)", 60),
+    "v_toggle_scan_mode": ("V", [], "Modo Scan (V)", 60),
+    "v_toggle_mining_mode": ("M", [], "Modo Mineração / Salvage (M)", 60),
+    "v_eject": ("Y", ["LALT"], "Ejeção de Emergência (LAlt+Y)", 300),
+    "v_open_all_doors": ("K", ["LALT"], "Abrir Portas / Rampas (LAlt+K)", 60),
+    "v_close_all_doors": ("O", ["LALT"], "Fechar Portas / Rampas (LAlt+O)", 60),
+    "v_lock_all_doors": ("L", ["LALT"], "Trancar Portas (LAlt+L)", 60),
+    "v_view_cycle_fwd": ("F4", [], "Câmara Externa 3ª Pessoa (F4)", 60),
+    "v_afterburner": ("LSHIFT", [], "Boost / Pós-Combustão (LShift)", 60),
+    "v_space_brake": ("X", [], "Space Brake / Travão Espacial (X)", 60),
+    "v_ifcs_toggle_cruise_control": ("C", [], "Cruise Control ON/OFF (C)", 60),
+    "v_ifcs_toggle_vector_decoupling": ("C", ["LALT"], "Modo Decoupled (LAlt+C)", 60),
+    "v_target_match_vel": ("F", [], "Igualar Velocidade / Interação (F)", 60),
+    "v_strafe_longitudinal_invert": ("S", [], "Inverter Propulsão / Recuar (S)", 60),
+    "v_strafe_back": ("S", [], "Propulsor Traseiro / Recuar (S)", 60),
+    "v_strafe_up": ("SPACE", [], "Strafe Cima (Space)", 60),
+    "v_strafe_down": ("LCTRL", [], "Strafe Baixo (LCtrl)", 60),
+    "v_strafe_left": ("A", [], "Strafe Esquerda (A)", 60),
+    "v_strafe_right": ("D", [], "Strafe Direita (D)", 60),
+    "v_yaw_left": ("A", [], "Guiada Esquerda", 60),
+    "v_yaw_right": ("D", [], "Guiada Direita", 60),
+    "v_toggle_landing_system": ("N", [], "Trem de Aterragem (N)", 60),
+    "v_retract_landing_system": ("N", [], "Recolher Trem de Aterragem (N)", 60),
+    "v_deploy_landing_system": ("N", [], "Baixar Trem de Aterragem (N)", 60),
+    "v_vtol_toggle": ("K", [], "Alternar Modo VTOL / Hover (K)", 60),
+    "v_toggle_vtol": ("K", [], "Alternar Modo VTOL / Hover (K)", 60),
+    "v_atc_request": ("N", ["LALT"], "Chamar Torre ATC (LAlt+N)", 80),
+    "v_attack1_group1": ("MOUSE1", [], "Disparo Primário Grupo 1 (Mouse1)", 60),
+    "v_attack1_group2": ("MOUSE2", [], "Disparo Secundário Grupo 2 (Mouse2)", 60),
+    "v_weapon_cycle_aimmode": ("G", [], "Alternar Modo Gimbal (G)", 60),
+    "v_weapon_toggle_launch_missile": ("MOUSE3", [], "Travar / Lançar Míssil (Mouse3)", 60),
+    "v_weapon_cycle_missile_fwd": ("G", [], "Próximo Tipo de Míssil (G)", 60),
+    "v_weapon_cycle_missile_back": ("G", ["LALT"], "Míssil Anterior (LAlt+G)", 60),
+    "v_weapon_increase_max_missiles": ("G", [], "Aumentar Salva de Mísseis (G)", 60),
+    "v_weapon_bombing_toggle_desired_impact_point_hold": ("T", ["LALT"], "Mira Bombardeamento (LAlt+T)", 80),
+    "v_weapon_countermeasure_noise_launch": ("J", [], "Lançar Ruído / Chaff (J)", 60),
+    "v_weapon_countermeasure_decoy_launch": ("H", [], "Lançar Decoy / Flare (H)", 60),
+    "v_weapon_countermeasure_decoy_burst_increase": ("H", ["RALT"], "Aumentar Salva Decoy (RAlt+H)", 60),
+    "v_weapon_countermeasure_decoy_burst_decrease": ("H", ["LALT"], "Diminuir Salva Decoy (LAlt+H)", 60),
+    "v_weapon_countermeasure_decoy_launch_panic": ("H", [], "Salva de Pânico Contramedidas (H)", 250),
+    "v_shield_reset_level": ("NUM5", [], "Equilibrar Escudos (Num5)", 60),
+    "v_target_lock_selected": ("T", [], "Selecionar Alvo na Mira (T)", 60),
+    "v_target_pin_selected": ("1", [], "Fixar Alvo (Pin)", 60),
+    "v_target_cycle_in_view_fwd": ("T", [], "Selecionar Alvo na Mira (T)", 60),
+    "v_target_cycle_in_view_reset": ("T", [], "Selecionar Alvo na Mira (T)", 60),
+    "v_target_cycle_hostile_fwd": ("5", [], "Próximo Alvo Hostil (5)", 60),
+    "v_target_cycle_hostile_reset": ("4", [], "Alvo Hostil Mais Próximo (4)", 60),
+    "v_target_cycle_hostile_back": ("5", ["LALT"], "Alvo Hostil Anterior (LAlt+5)", 60),
+    "v_target_cycle_all_fwd": ("7", [], "Próximo Alvo Geral (7)", 60),
+    "v_target_cycle_all_back": ("7", ["LALT"], "Alvo Geral Anterior (LAlt+7)", 60),
+    "v_invoke_ping": ("TAB", [], "Ping de Radar (Tab)", 80),
+    "v_inc_ping_focus_angle": ("PERIOD", [], "Aumentar Ângulo Ping", 60),
+    "v_dec_ping_focus_angle": ("COMMA", [], "Diminuir Ângulo Ping", 60),
+    "v_scanning_trigger_scan": ("MOUSE1", [], "Disparar Scan (Mouse1)", 60),
+    "v_inc_scan_focus_level": ("MWHEEL_UP", [], "Aumentar Foco Scan", 60),
+    "v_dec_scan_focus_level": ("MWHEEL_DOWN", [], "Diminuir Foco Scan", 60),
+    "v_toggle_mining_laser_fire": ("MOUSE1", [], "Ativar Laser de Mineração (Mouse1)", 60),
+    "v_toggle_mining_laser_type": ("MOUSE2", [], "Trocar Modo Laser Mineração (Mouse2)", 60),
+    "v_capacitor_assignment_engine_combined_increase_max": ("F6", [], "Capacitor: Propulsores (F6)", 60),
+    "v_capacitor_assignment_shield_combined_increase_max": ("F7", [], "Capacitor: Escudos (F7)", 60),
+    "v_capacitor_assignment_weapon_combined_increase_max": ("F5", [], "Capacitor: Armas (F5)", 60),
+    "v_capacitor_assignment_reset": ("F8", [], "Capacitor: Equilibrar (F8)", 60),
+    "v_power_toggle_thrusters": ("I", [], "Energia Propulsores ON/OFF (I)", 60),
+    "v_power_set_thrusters_off": ("I", [], "Desligar Propulsores (I)", 60),
+    "v_power_toggle_weapons": ("P", [], "Energia Armas ON/OFF (P)", 60),
+    "v_power_set_weapons_off": ("P", [], "Desligar Armas (P)", 60),
+    "v_power_toggle_shields": ("O", [], "Energia Escudos ON/OFF (O)", 60),
+    "v_lights": ("L", [], "Faróis Exteriores ON/OFF (L)", 60),
+    "v_toggle_cabin_lights": ("L", [], "Luzes da Cabine (L)", 60),
+    "visor_wipe": ("X", ["LALT"], "Limpar Visor do Capacete (LAlt+X)", 60),
+    "foip_pushtotalk": ("NUM_ADD", [], "Push-to-Talk VOIP (Num+)", 60),
+    "v_horn": ("SPACE", [], "Buzina Veículo (Space)", 60),
+    "v_boost": ("LSHIFT", [], "Turbo Veículo (LShift)", 60),
+    "v_brake": ("SPACE", [], "Travão de Mão (Space)", 60),
+}
+
+_SC_KB_MOD_MAP = {
+    "lalt": "LALT", "ralt": "RALT", "alt": "LALT",
+    "lctrl": "LCTRL", "rctrl": "RCTRL", "ctrl": "LCTRL",
+    "lshift": "LSHIFT", "rshift": "RSHIFT", "shift": "LSHIFT",
+}
+
+
+def _parse_sc_kb_or_mouse_input(inp: str) -> tuple[str, list[str]]:
+    """Converte um rebind Star Citizen kb1_... / mo1_... em (key, modifiers)."""
+    s = str(inp or "").strip().lower()
+    if s.startswith("mo1_"):
+        token = s[4:].strip()
+        m_map = {
+            "mouse1": "MOUSE1", "mouse2": "MOUSE2", "mouse3": "MOUSE3",
+            "mouse4": "MOUSE4", "mouse5": "MOUSE5",
+            "mwheel_up": "MWHEEL_UP", "mwheel_down": "MWHEEL_DOWN",
+        }
+        return m_map.get(token, ""), []
+    if s.startswith("kb1_"):
+        rest = s[4:].strip()
+        if not rest:
+            return "", []
+        parts = [p.strip() for p in rest.split("+") if p.strip()]
+        mods = []
+        key = ""
+        for p in parts:
+            if p in _SC_KB_MOD_MAP and len(parts) > 1:
+                mods.append(_SC_KB_MOD_MAP[p])
+            else:
+                key = p.upper()
+        if key.startswith("NP_"):
+            key = "NUM" + key[3:]
+        return key, normalize_modifiers(mods)
+    return "", []
+
+
+def _pretty_sc_action_name(action_name: str) -> str:
+    clean = re.sub(r"^(v_|pc_|turret_|foip_)", "", str(action_name or "").strip())
+    return clean.replace("_", " ").strip().title() or str(action_name)
+
+
+def import_star_citizen_actionmaps_xml(root: ET.Element, base_config: Optional[dict] = None) -> tuple[dict, dict]:
+    """
+    Importa diretamente um XML nativo do Star Citizen (<ActionMaps> de Controls/Mappings
+    ou <ActionProfiles> de actionmaps.xml) preservando Macros, RGB X56, Voz e Modos existentes!
+    Retorna (merged_config, import_meta).
+    """
+    cfg = copy.deepcopy(base_config) if isinstance(base_config, dict) else copy.deepcopy(DEFAULT_CONFIG)
+    cfg = _merge_defaults(cfg)
+
+    profile_name = (
+        root.attrib.get("profileName")
+        or (root.find("CustomisationUIHeader").attrib.get("label") if root.find("CustomisationUIHeader") is not None else "")
+        or "Star Citizen XML"
+    )
+
+    # 1. Deteta instâncias js1/js2 (stick vs throttle) e modelo HOTAS do XML
+    js_roles: dict[int, str] = {1: "stick", 2: "throttle"}
+    xml_kit: Optional[str] = None
+    axis_cal = copy.deepcopy(cfg.get("axis_calibration") or DEFAULT_AXIS_CALIBRATION)
+    axes_imported = 0
+
+    for opt in root.findall(".//options"):
+        if (opt.attrib.get("type") or "").lower() != "joystick":
+            continue
+        try:
+            inst = int(opt.attrib.get("instance", "0"))
+        except ValueError:
+            continue
+        prod = str(opt.attrib.get("Product") or "").lower()
+        if "x56" in prod or "2221" in prod or "a221" in prod:
+            xml_kit = "saitek_x56"
+        elif "warthog" in prod or "0402" in prod or "0404" in prod:
+            xml_kit = "warthog"
+        elif "16000" in prod:
+            xml_kit = "tm_t16000m"
+
+        if "throttle" in prod or "a221" in prod or "0404" in prod:
+            js_roles[inst] = "throttle"
+        elif "stick" in prod or "joystick" in prod or "2221" in prod or "0402" in prod:
+            js_roles[inst] = "stick"
+
+        # Extrai expoentes e inversão de eixos
+        axis_tag_map = {
+            "flight_move_roll": "x",
+            "flight_move_pitch": "y",
+            "flight_move_yaw": "z",
+            "flight_throttle_abs": "z",
+        }
+        for child in opt:
+            ax_id = axis_tag_map.get(child.tag)
+            if not ax_id:
+                continue
+            if "exponent" in child.attrib:
+                try:
+                    exp_val = max(1.0, min(3.5, float(child.attrib["exponent"])))
+                    axis_cal.setdefault(ax_id, dict(DEFAULT_AXIS_CALIBRATION["x"]))["exponent"] = round(exp_val, 2)
+                    axis_cal[ax_id]["curve_type"] = "linear" if abs(exp_val - 1.0) < 0.05 else "expo"
+                    axes_imported += 1
+                except ValueError:
+                    pass
+            if "invert" in child.attrib:
+                axis_cal.setdefault(ax_id, dict(DEFAULT_AXIS_CALIBRATION["x"]))["invert"] = (str(child.attrib["invert"]) == "1")
+
+    # Extrai deadzones de <deviceoptions>
+    for devopt in root.findall(".//deviceoptions"):
+        dname = str(devopt.attrib.get("name") or "").lower()
+        is_stick_dev = ("stick" in dname or "joystick" in dname or "2221" in dname or "0402" in dname) and ("throttle" not in dname)
+        for opt_el in devopt.findall("option"):
+            inp = (opt_el.attrib.get("input") or "").lower()
+            if "deadzone" not in opt_el.attrib:
+                continue
+            try:
+                dz_pct = max(0, min(50, int(round(float(opt_el.attrib["deadzone"]) * 100))))
+            except ValueError:
+                continue
+            if is_stick_dev and inp in ("x", "y"):
+                axis_cal.setdefault(inp, dict(DEFAULT_AXIS_CALIBRATION["x"]))["deadzone"] = dz_pct
+                axes_imported += 1
+            elif inp in ("z", "rz") and is_stick_dev:
+                axis_cal.setdefault("z", dict(DEFAULT_AXIS_CALIBRATION["z"]))["deadzone"] = dz_pct
+                axes_imported += 1
+
+    cfg["axis_calibration"] = axis_cal
+
+    # 2. Primeira passagem: recolhe teclas kb1/mo1 definidas no próprio XML por nome de ação
+    xml_kb_by_action: dict[str, tuple[str, list[str]]] = {}
+    all_actionmaps = root.findall(".//actionmap")
+    for am in all_actionmaps:
+        for act in am.findall("action"):
+            aname = (act.attrib.get("name") or "").strip()
+            if not aname:
+                continue
+            for reb in act.findall("rebind"):
+                inp = (reb.attrib.get("input") or "").strip()
+                if inp.lower().startswith(("kb1_", "mo1_")):
+                    k, mods = _parse_sc_kb_or_mouse_input(inp)
+                    if k:
+                        xml_kb_by_action[aname] = (k, mods)
+
+    # 3. Segunda passagem: recolhe todos os rebinds js1/js2 com prioridade p/ actionmaps de voo principais
+    # Chave: (role, kind, token) -> (priority, action_name, activation_mode)
+    js_bindings: dict[tuple[str, str, str], tuple[int, str, str]] = {}
+    re_btn = re.compile(r"^js(\d+)_button(\d+)$", re.IGNORECASE)
+    re_hat = re.compile(r"^js(\d+)_hat\d+_(up|down|left|right)$", re.IGNORECASE)
+
+    for am in all_actionmaps:
+        am_name = (am.attrib.get("name") or "").strip().lower()
+        prio = 2 if am_name in _PRIMARY_SC_ACTIONMAPS else 1
+        for act in am.findall("action"):
+            aname = (act.attrib.get("name") or "").strip()
+            if not aname:
+                continue
+            for reb in act.findall("rebind"):
+                inp = (reb.attrib.get("input") or "").strip()
+                if not inp or inp.endswith("_"):
+                    continue
+                act_mode = (reb.attrib.get("activationMode") or "").strip().lower()
+
+                mb = re_btn.match(inp)
+                if mb:
+                    inst = int(mb.group(1))
+                    btn_num = mb.group(2)
+                    role = js_roles.get(inst, "stick" if inst == 1 else "throttle")
+                    bkey = (role, "button", btn_num)
+                    prev = js_bindings.get(bkey)
+                    if prev is None or prio > prev[0]:
+                        js_bindings[bkey] = (prio, aname, act_mode)
+                    continue
+
+                mh = re_hat.match(inp)
+                if mh:
+                    inst = int(mh.group(1))
+                    hdir = mh.group(2).upper()
+                    role = js_roles.get(inst, "stick" if inst == 1 else "throttle")
+                    bkey = (role, "hat", hdir)
+                    prev = js_bindings.get(bkey)
+                    if prev is None or prio > prev[0]:
+                        js_bindings[bkey] = (prio, aname, act_mode)
+
+    # 4. Converte para os action_ids do Commander (popula o kit ativo e o kit nativo do XML!)
+    active_kit = str(cfg.get("selected_hotas_kit") or "warthog")
+    target_kits = {active_kit}
+    if xml_kit:
+        target_kits.add(xml_kit)
+
+    imported_mappings: dict[str, dict] = {}
+    existing_active = copy.deepcopy(cfg.get("mappings") or DEFAULT_SC_MAPPINGS)
+
+    for (role, kind, token), (_, aname, act_mode) in js_bindings.items():
+        if aname in xml_kb_by_action:
+            k_val, m_val = xml_kb_by_action[aname]
+            _, _, def_desc, def_hold = SC_ACTION_DEFAULT_KEYS.get(aname, ("", [], _pretty_sc_action_name(aname), 60))
+            desc_val = def_desc
+            hold_val = 350 if act_mode == "hold" else def_hold
+        elif aname in SC_ACTION_DEFAULT_KEYS:
+            k_val, m_val, desc_val, def_hold = SC_ACTION_DEFAULT_KEYS[aname]
+            hold_val = 350 if act_mode == "hold" else def_hold
+        else:
+            k_val, m_val, desc_val, hold_val = "", [], f"{_pretty_sc_action_name(aname)} ({aname})", 60
+
+        target_action_ids: list[str] = []
+        if kind == "hat":
+            target_action_ids.append(f"TRIM_HAT_{token}" if role == "stick" else f"COOLIE_{token}")
+        else:
+            bnum = int(token)
+            if "warthog" in target_kits or xml_kit != "saitek_x56":
+                if role == "stick" and 1 <= bnum <= 19:
+                    target_action_ids.append(f"STICK_BTN_{bnum}")
+                elif role == "throttle" and bnum in _WARTHOG_THR_BTN_TO_ACTION:
+                    target_action_ids.append(_WARTHOG_THR_BTN_TO_ACTION[bnum])
+            if "saitek_x56" in target_kits:
+                if role == "stick" and 1 <= bnum <= 17:
+                    target_action_ids.append(f"X56_STK_{bnum}")
+                elif role == "throttle" and 1 <= bnum <= 36:
+                    target_action_ids.append(f"X56_THR_{bnum}")
+
+        for aid in dict.fromkeys(target_action_ids):
+            prev_m = existing_active.get(aid) or {}
+            imported_mappings[aid] = {
+                "key": k_val,
+                "modifiers": normalize_modifiers(m_val),
+                "desc": desc_val,
+                "hold_ms": max(20, int(hold_val)),
+                "press_mode": "hold" if act_mode == "hold" else prev_m.get("press_mode", "auto"),
+                "mode_action": prev_m.get("mode_action", ""),
+                "rgb_color": prev_m.get("rgb_color", ""),
+                "rgb_effect": prev_m.get("rgb_effect", "solid"),
+                "rgb_mode": prev_m.get("rgb_mode", "timed"),
+                "rgb_duration_ms": prev_m.get("rgb_duration_ms", 1200),
+                "macro_id": prev_m.get("macro_id", ""),
+                "long_key": prev_m.get("long_key", ""),
+                "long_modifiers": prev_m.get("long_modifiers", []),
+                "long_hold_ms": prev_m.get("long_hold_ms", 120),
+                "long_macro_id": prev_m.get("long_macro_id", ""),
+                "long_threshold_ms": prev_m.get("long_threshold_ms", 450),
+            }
+
+    # Aplica ao perfil ativo (e a todos os perfis se Modo Único estiver ativo)
+    active_pid = str(cfg.get("active_profile") or "combat")
+    custom_all = cfg.setdefault("custom_profile_mappings", {})
+    target_pids = (
+        list({"combat", "mining", "cargo", "ground", active_pid, *cfg.get("custom_modes", {}).keys()})
+        if cfg.get("single_mode_enabled", True)
+        else [active_pid]
+    )
+    for pid in target_pids:
+        p_dict = custom_all.setdefault(pid, {})
+        for aid, entry in imported_mappings.items():
+            p_dict[aid] = copy.deepcopy(entry)
+
+    cfg.setdefault("mappings", {}).update(imported_mappings)
+
+    meta = {
+        "kind": "star_citizen_actionmaps",
+        "profile_name": profile_name,
+        "xml_kit": xml_kit or active_kit,
+        "bindings_imported": len(js_bindings),
+        "actions_updated": len(imported_mappings),
+        "axes_imported": axes_imported,
+    }
+    return cfg, meta
+
+
+def import_config_from_xml(xml_str: str, base_config: Optional[dict] = None) -> dict:
+    """Lê um ficheiro XML de backup do Commander OU um XML nativo do Star Citizen (<ActionMaps>/<ActionProfiles>)."""
     root = ET.fromstring(xml_str)
-    if root.tag != "SC_HOTAS_Commander_Backup":
-        raise ValueError(f"Elemento raiz XML inválido: <{root.tag}> (esperado <SC_HOTAS_Commander_Backup>).")
+    root_tag = root.tag.split("}", 1)[-1]
+    if root_tag.lower() in ("actionmaps", "actionprofiles"):
+        merged, _ = import_star_citizen_actionmaps_xml(root, base_config=base_config)
+        return merged
+    if root_tag != "SC_HOTAS_Commander_Backup":
+        raise ValueError(
+            f"Elemento raiz XML inválido: <{root_tag}> "
+            f"(suportados: <SC_HOTAS_Commander_Backup>, <ActionMaps> ou <ActionProfiles> do Star Citizen)."
+        )
 
     parsed: dict = {}
 
@@ -708,16 +1097,33 @@ def export_config_to_json(cfg: dict, app_version: str = "6.0.0") -> str:
     return json.dumps(payload, indent=4, ensure_ascii=False)
 
 
-def import_config_auto(raw_text: str) -> dict:
-    """Deteta automaticamente XML ou JSON de backup e devolve a configuração normalizada."""
+def import_config_auto_with_meta(raw_text: str, base_config: Optional[dict] = None) -> tuple[dict, dict]:
+    """
+    Deteta automaticamente:
+      - XML nativo do Star Citizen (<ActionMaps> ou <ActionProfiles>)
+      - XML de backup do Commander (<SC_HOTAS_Commander_Backup>)
+      - JSON de backup do Commander
+    Devolve (config_normalizada, metadados_importacao).
+    """
     txt = str(raw_text or "").lstrip("\ufeff \t\r\n")
     if not txt:
-        raise ValueError("Ficheiro de backup vazio.")
+        raise ValueError("Ficheiro vazio.")
     if txt.startswith("<"):
-        return import_config_from_xml(txt)
+        root = ET.fromstring(txt)
+        root_tag = root.tag.split("}", 1)[-1]
+        if root_tag.lower() in ("actionmaps", "actionprofiles"):
+            return import_star_citizen_actionmaps_xml(root, base_config=base_config)
+        cfg = import_config_from_xml(txt, base_config=base_config)
+        return cfg, {"kind": "commander_xml"}
     data = json.loads(txt)
     if not isinstance(data, dict):
         raise ValueError("JSON de backup inválido (esperado objeto raiz).")
     if "config" in data and isinstance(data["config"], dict):
         data = data["config"]
-    return _merge_defaults(data)
+    return _merge_defaults(data), {"kind": "commander_json"}
+
+
+def import_config_auto(raw_text: str, base_config: Optional[dict] = None) -> dict:
+    """Deteta automaticamente XML (Commander ou Star Citizen) ou JSON de backup e devolve a configuração normalizada."""
+    cfg, _ = import_config_auto_with_meta(raw_text, base_config=base_config)
+    return cfg
