@@ -24,7 +24,7 @@ from typing import Optional, Tuple
 
 from config import get_app_dir
 
-APP_VERSION = "6.1.3"
+APP_VERSION = "6.2.0"
 APP_DIR = get_app_dir()
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 STATE_FILE = os.path.join(APP_DIR, "update_state.json")
@@ -192,7 +192,14 @@ def _check_frozen_exe_github_commit(repo_slug: str, now_str: str) -> Optional[di
 
     parsed_remote_ver = _extract_version_from_text(commit_msg)
     latest_label = f"v{parsed_remote_ver} ({commit_sha})" if parsed_remote_ver else f"build {commit_sha}"
-    update_available = bool(remote_blob_sha and local_blob_sha and (remote_blob_sha != local_blob_sha))
+    # Se a versão remota for mais antiga do que a versão local já compilada, nunca pede downgrade!
+    is_remote_older = bool(parsed_remote_ver and _parse_version(parsed_remote_ver) < _parse_version(APP_VERSION))
+    update_available = bool(
+        remote_blob_sha
+        and local_blob_sha
+        and (remote_blob_sha != local_blob_sha)
+        and (not is_remote_older)
+    )
 
     _log_update(
         f"Check commit: local={local_blob_sha[:10]} remote={remote_blob_sha[:10]} "
@@ -441,13 +448,16 @@ def _build_update_ps1_content(
     staged_exe: str,
     old_exe: str,
     log_file: str,
+    download_url: str = "",
+    expected_sha: str = "",
 ) -> str:
     """
     Gera um script PowerShell (.ps1) isolado e 100% independente de PID/PC/WMI que:
       1. Limpa variáveis internas do PyInstaller (_PYI_*, _MEIPASS*).
-      2. Procura e encerra TODAS as instâncias pelo NOME do programa (Get-Process -Name / Stop-Process -Force),
-         nunca dependendo de PIDs específicos do PC nem de tasklist/WMI.
-      3. Substitui o executável com rename-then-move seguro (.exe -> .exe.old -> .exe.new).
+      2. Aguarda/encerra TODAS as instâncias do programa antigo pelo NOME (Get-Process -Name / Stop-Process)
+         ANTES de iniciar qualquer download ou substituição!
+      3. SÓ DEPOIS de o programa antigo estar 100% fechado: descarrega o novo .exe (se download_url
+         fornecido), valida o cabeçalho PE ('MZ'), tamanho (>5MB) e substitui atomicamente.
       4. Relança o novo .exe via Start-Process (com fallback cmd start e explorer.exe)
          e VERIFICA pelo nome do programa se o novo processo arrancou com sucesso.
     """
@@ -455,22 +465,32 @@ def _build_update_ps1_content(
     proc_name = os.path.splitext(exe_basename)[0]
 
     return f"""$ErrorActionPreference = 'SilentlyContinue'
-$AppDir   = {_ps_single_quote(app_dir)}
-$Target   = {_ps_single_quote(current_exe)}
-$Staged   = {_ps_single_quote(staged_exe)}
-$OldExe   = {_ps_single_quote(old_exe)}
-$ExeName  = {_ps_single_quote(exe_basename)}
-$ProcName = {_ps_single_quote(proc_name)}
-$LogFile  = {_ps_single_quote(log_file)}
+try {{
+    $Host.UI.RawUI.WindowTitle = 'SC HOTAS Commander - Atualizador'
+}} catch {{}}
+
+$AppDir      = {_ps_single_quote(app_dir)}
+$Target      = {_ps_single_quote(current_exe)}
+$Staged      = {_ps_single_quote(staged_exe)}
+$OldExe      = {_ps_single_quote(old_exe)}
+$ExeName     = {_ps_single_quote(exe_basename)}
+$ProcName    = {_ps_single_quote(proc_name)}
+$LogFile     = {_ps_single_quote(log_file)}
+$DownloadUrl = {_ps_single_quote(download_url)}
+$ExpectedSha = {_ps_single_quote(expected_sha)}
 
 function Write-UpdLog([string]$msg) {{
     try {{
+        Write-Host $msg
         $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
         Add-Content -LiteralPath $LogFile -Value "[$ts] [UPDATER] $msg" -Encoding UTF8
     }} catch {{}}
 }}
 
-Write-UpdLog "Script PowerShell iniciado para programa '$ProcName' ($ExeName)"
+Write-Host '============================================================'
+Write-Host '   SC HOTAS COMMANDER - ATUALIZACAO AUTOMATICA'
+Write-Host '============================================================'
+Write-UpdLog "[1/4] A aguardar encerramento do programa antigo '$ProcName' ($ExeName)..."
 
 # 1. Limpa variaveis PyInstaller herdadas do processo antigo (evita crash silencioso no relancamento --onefile!)
 Get-ChildItem Env: | Where-Object {{
@@ -479,17 +499,17 @@ Get-ChildItem Env: | Where-Object {{
     Remove-Item -Path ("Env:" + $_.Name) -ErrorAction SilentlyContinue
 }}
 
-# 2. Aguarda 1.8s para o browser receber a confirmacao WebSocket e o processo fechar de forma limpa
-Start-Sleep -Milliseconds 1800
+# Aguarda 1.5s para o programa antigo concluir o fecho limpo apos o clique em Atualizar
+Start-Sleep -Milliseconds 1500
 
-# 3. Procura e encerra TODAS as instancias pelo NOME do programa (independente de PID ou PC!)
-for ($attempt = 1; $attempt -le 20; $attempt++) {{
+# 2. GATE OBRIGATORIO: O update SO PODE INICIAR depois de ZERO instancias do programa antigo estarem abertas!
+for ($attempt = 1; $attempt -le 25; $attempt++) {{
     $procs = @(Get-Process -Name $ProcName -ErrorAction SilentlyContinue)
     if ($procs.Count -eq 0) {{
         break
     }}
     if ($attempt -ge 2) {{
-        Write-UpdLog "A encerrar $($procs.Count) instancia(s) por nome '$ProcName' (tentativa $attempt)..."
+        Write-UpdLog "A encerrar $($procs.Count) instancia(s) antiga(s) por nome '$ProcName' (tentativa $attempt)..."
         foreach ($p in $procs) {{
             try {{ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }} catch {{}}
         }}
@@ -502,8 +522,70 @@ for ($attempt = 1; $attempt -le 20; $attempt++) {{
 }}
 
 $remaining = @(Get-Process -Name $ProcName -ErrorAction SilentlyContinue)
-Write-UpdLog "Processos '$ProcName' apos encerramento: $($remaining.Count). A substituir executavel..."
-Start-Sleep -Milliseconds 500
+if ($remaining.Count -gt 0) {{
+    Write-UpdLog "[UPDATE ERROR] O programa antigo '$ProcName' ainda esta em execucao. Fecha-o manualmente e tenta novamente."
+    Start-Sleep -Seconds 5
+    exit 1
+}}
+
+Write-UpdLog "[2/4] Programa antigo 100% fechado! A iniciar atualizacao..."
+Start-Sleep -Milliseconds 400
+
+# 3. Se o download foi adiado para depois do fecho do programa antigo, descarrega e valida AGORA
+if ($DownloadUrl -and (-not (Test-Path -LiteralPath $Staged))) {{
+    try {{
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+    }} catch {{
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    }}
+
+    $dlOk = $false
+    for ($d = 1; $d -le 2; $d++) {{
+        try {{
+            $urlTry = $DownloadUrl
+            if ($d -gt 1) {{
+                $sep = if ($urlTry.Contains('?')) {{ '&' }} else {{ '?' }}
+                $urlTry = "$urlTry$($sep)_nocache=$([int][double]::Parse((Get-Date -UFormat %s)))"
+            }}
+            Write-UpdLog "A descarregar nova versao do GitHub (tentativa $d)..."
+            $wc = New-Object System.Net.WebClient
+            $wc.Headers.Add('User-Agent', 'WarthogSCCommander-Updater/6.2')
+            $wc.Headers.Add('Cache-Control', 'no-cache')
+            $wc.DownloadFile($urlTry, $Staged)
+            $wc.Dispose()
+
+            if (Test-Path -LiteralPath $Staged) {{
+                $fi = Get-Item -LiteralPath $Staged
+                $fs = [System.IO.File]::OpenRead($Staged)
+                $hdr = New-Object byte[] 2
+                $null = $fs.Read($hdr, 0, 2)
+                $fs.Close()
+                if ($fi.Length -ge 5242880 -and $hdr[0] -eq 77 -and $hdr[1] -eq 90) {{
+                    Write-UpdLog "Download validado OK ($([math]::Round($fi.Length / 1MB, 1)) MB, PE/MZ valido)."
+                    $dlOk = $true
+                    break
+                }} else {{
+                    Write-UpdLog "Download invalido ou incompleto ($($fi.Length) bytes). A remover ficheiro temporario..."
+                    Remove-Item -LiteralPath $Staged -Force -ErrorAction SilentlyContinue
+                }}
+            }}
+        }} catch {{
+            Write-UpdLog "Erro no download (tentativa $d): $($_.Exception.Message)"
+            Remove-Item -LiteralPath $Staged -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+        }}
+    }}
+
+    if (-not $dlOk) {{
+        Write-UpdLog "[UPDATE ERROR] Falha ao descarregar nova versao. A reabrir a versao atual..."
+        Start-Process -FilePath $Target -WorkingDirectory $AppDir -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 4
+        Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+        exit 1
+    }}
+}}
+
+Write-UpdLog "[3/4] A substituir executavel '$ExeName'..."
 
 # 4. Substitui o executavel de forma atomica com retentativas (contorna lock temporario do Defender)
 if (Test-Path -LiteralPath $OldExe) {{
@@ -526,7 +608,6 @@ for ($r = 1; $r -le 30; $r++) {{
             $replaced = $true
             break
         }} catch {{}}
-        # Se alguma instancia ainda estiver a segurar o ficheiro, volta a terminar pelo nome
         Get-Process -Name $ProcName -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 1000
     }}
@@ -537,10 +618,11 @@ if (-not $replaced) {{
         Move-Item -LiteralPath $OldExe -Destination $Target -Force -ErrorAction SilentlyContinue
     }}
     Write-UpdLog "[UPDATE ERROR] Nao foi possivel substituir '$Target' apos 30 tentativas."
+    Start-Sleep -Seconds 5
     exit 1
 }}
 
-Write-UpdLog "Executavel substituido com sucesso. A relancar '$Target'..."
+Write-UpdLog "[4/4] Executavel atualizado! A iniciar a nova versao '$ExeName'..."
 
 # 5. Relanca o novo executavel e confirma pelo NOME do programa se esta realmente em execucao
 $launched = $false
@@ -600,28 +682,29 @@ def _get_powershell_exe() -> str:
 def apply_exe_self_update(
     download_url: str,
     expected_blob_sha: str = "",
-    auto_exit_delay: float = 1.0,
+    auto_exit_delay: float = 0.7,
     on_before_exit=None,
 ) -> dict:
     """
-    Descarrega o novo SC_Warthog_Commander.exe do GitHub, valida o binário PE (MZ) e SHA-1,
-    usa troca atómica segura (.exe -> .exe.old, .exe.new -> .exe) via script .bat UTF-8
-    e relança automaticamente a nova versão preservando config.json e profiles/.
+    Fluxo seguro em 2 fases exigido pelo utilizador:
+      1. Só corre quando o utilizador clica explicitamente em 'Atualizar Agora'.
+      2. Cria backup ZIP de segurança, lança o atualizador externo PowerShell (janela de progresso)
+         e FECHA IMEDIATAMENTE o programa antigo!
+      3. O atualizador externo AGUARDA que ZERO instâncias do programa antigo estejam em execução
+         (pelo nome do programa) e SÓ DEPOIS descarrega, substitui e inicia a nova versão!
     """
     if not getattr(sys, "frozen", False):
         return {"ok": False, "message": "Auto-atualização de .exe só está ativa no executável compilado."}
+
+    if not download_url or not download_url.startswith(("http://", "https://")):
+        return {"ok": False, "message": "URL de atualização inválido."}
 
     current_exe = os.path.abspath(sys.executable)
     app_dir = os.path.dirname(current_exe)
     staged_exe = current_exe + ".new"
     old_exe = current_exe + ".old"
 
-    try:
-        local_blob_sha = compute_git_blob_sha(current_exe)
-    except Exception:
-        local_blob_sha = ""
-
-    _log_update(f"START self-update: url={download_url} expected_sha={expected_blob_sha[:10]}")
+    _log_update(f"USER CONFIRMED self-update: url={download_url} expected_sha={expected_blob_sha[:10]}")
 
     try:
         backup_path = create_zip_backup()
@@ -630,43 +713,19 @@ def apply_exe_self_update(
         backup_path = ""
 
     try:
-        file_size = _download_exe_file(download_url, staged_exe)
-        _log_update(f"Downloaded {file_size} bytes -> {staged_exe}")
-
-        # Valida integridade mínima do executável Windows PE ('MZ' + tamanho > 5MB)
-        with open(staged_exe, "rb") as f:
-            header = f.read(2)
-        if header != b"MZ" or file_size < 5 * 1024 * 1024:
-            os.remove(staged_exe)
-            _log_update(f"ERROR PE inválido: header={header!r} size={file_size}")
-            return {"ok": False, "message": "Download da atualização inválido ou incompleto. Abortado com segurança."}
-
-        dl_blob = compute_git_blob_sha(staged_exe)
-        # Proteção contra cache stale do CDN: se descarregou o mesmo binário já instalado, tenta 1x com cache-bust!
-        if local_blob_sha and dl_blob == local_blob_sha:
-            sep = "&" if "?" in download_url else "?"
-            bust_url = f"{download_url}{sep}_nocache={int(time.time())}"
-            _log_update(f"CDN devolveu SHA antigo ({dl_blob[:10]}), a tentar cache-bust: {bust_url}")
-            file_size = _download_exe_file(bust_url, staged_exe)
-            dl_blob = compute_git_blob_sha(staged_exe)
-            if dl_blob == local_blob_sha:
+        # Remove qualquer .new antigo órfão para garantir download limpo APÓS fechar o programa antigo
+        if os.path.exists(staged_exe):
+            try:
                 os.remove(staged_exe)
-                _log_update("ABORT: binário remoto continua igual ao local.")
-                return {"ok": False, "message": "A versão descarregada já é idêntica à versão em execução (tenta novamente em 1 minuto)."}
-
-        _log_update(f"Download validado OK: dl_sha={dl_blob[:10]} (expected={expected_blob_sha[:10]})")
+            except OSError:
+                pass
 
         _save_update_state({
             "last_update_ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "blob_sha": dl_blob,
+            "blob_sha": expected_blob_sha,
             "source_url": download_url,
         })
 
-        # Script PowerShell (.ps1) isolado em %TEMP%:
-        # - Procura e encerra TODAS as instâncias pelo NOME do programa (Get-Process -Name / Stop-Process -Force)
-        # - Nunca depende de PIDs específicos nem de tasklist/WMI
-        # - Limpa variáveis _PYI_* / _MEIPASS* (essencial para PyInstaller --onefile arrancar!)
-        # - Usa rename-then-move (.exe -> .exe.old, .exe.new -> .exe) e verifica pelo nome se o novo processo arrancou
         ps1_path = os.path.join(tempfile.gettempdir(), f"sc_warthog_update_{int(time.time())}.ps1")
         ps1_content = _build_update_ps1_content(
             app_dir=app_dir,
@@ -674,14 +733,16 @@ def apply_exe_self_update(
             staged_exe=staged_exe,
             old_exe=old_exe,
             log_file=LOG_FILE,
+            download_url=download_url,
+            expected_sha=expected_blob_sha,
         )
         with open(ps1_path, "w", encoding="utf-8-sig", newline="\r\n") as pf:
             pf.write(ps1_content)
 
-        _log_update(f"Launching PowerShell updater (by process name '{os.path.basename(current_exe)}'): {ps1_path}")
+        _log_update(f"Launching external PowerShell updater (waits for '{os.path.basename(current_exe)}' to close first): {ps1_path}")
 
         clean_env = _build_clean_subprocess_env()
-        CREATE_NO_WINDOW = 0x08000000
+        CREATE_NEW_CONSOLE = 0x00000010
         CREATE_NEW_PROCESS_GROUP = 0x00000200
         CREATE_BREAKAWAY_FROM_JOB = 0x01000000
         ps_exe = _get_powershell_exe()
@@ -690,7 +751,6 @@ def apply_exe_self_update(
             "-NoProfile",
             "-NonInteractive",
             "-ExecutionPolicy", "Bypass",
-            "-WindowStyle", "Hidden",
             "-File", ps1_path,
         ]
         try:
@@ -698,7 +758,7 @@ def apply_exe_self_update(
                 ps_cmd,
                 cwd=tempfile.gettempdir(),
                 env=clean_env,
-                creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB,
+                creationflags=CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB,
                 close_fds=True,
             )
         except OSError:
@@ -706,13 +766,13 @@ def apply_exe_self_update(
                 ps_cmd,
                 cwd=tempfile.gettempdir(),
                 env=clean_env,
-                creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                creationflags=CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP,
                 close_fds=True,
             )
 
-        # Encerra o processo atual após breve pausa para a UI receber a confirmação
+        # Fecha o programa antigo imediatamente após breve pausa para a UI receber a resposta
         def _delayed_exit():
-            time.sleep(max(0.5, auto_exit_delay))
+            time.sleep(max(0.4, auto_exit_delay))
             if callable(on_before_exit):
                 try:
                     on_before_exit()
@@ -725,17 +785,13 @@ def apply_exe_self_update(
         return {
             "ok": True,
             "restarting": True,
+            "closing_for_update": True,
             "backup": backup_path,
-            "message": "Nova versão descarregada e validada! A reiniciar automaticamente com a atualização...",
+            "message": "A fechar o programa antigo... A atualização vai iniciar assim que encerrar!",
         }
     except Exception as e:
         _log_update(f"ERROR self-update exception: {e}")
-        if os.path.exists(staged_exe):
-            try:
-                os.remove(staged_exe)
-            except OSError:
-                pass
-        return {"ok": False, "backup": backup_path, "message": f"Erro ao auto-atualizar .exe: {e}"}
+        return {"ok": False, "backup": backup_path, "message": f"Erro ao iniciar atualizador: {e}"}
 
 
 def apply_update(download_url: str, expected_blob_sha: str = "", on_before_exit=None) -> dict:

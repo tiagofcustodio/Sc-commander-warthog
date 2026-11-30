@@ -55,14 +55,17 @@ from sc_process_monitor import StarCitizenProcessMonitor
 from tray_service import WarthogTrayIcon
 from actionmaps_fixer import (
     find_sc_live_dir,
+    normalize_sc_live_dir,
     get_actionmaps_path,
     get_mappings_dir,
+    read_sc_device_products,
+    pick_sc_folder_native,
     diagnose_actionmaps,
     fix_actionmaps,
     create_backup,
     apply_axis_calibration_to_xml
 )
-from profile_generator import write_profile_to_sc
+from profile_generator import write_profile_to_sc, generate_sc_xml_from_config
 from hotas_devices import HOTAS_KITS_META
 from updater import APP_VERSION, check_for_updates, apply_update, create_zip_backup
 
@@ -207,6 +210,34 @@ def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
             f"(Macros, RGB X56, Voz e Modos preservados.)"
         )
     return True, f"Backup restaurado com sucesso ({len(config.get('macros', {}))} macros, {len(profile_mgr.profile_order)} modos)."
+
+
+@app.get("/api/sc/profile-xml")
+async def download_sc_profile_xml(mode: str = "full"):
+    """Gera e descarrega diretamente o XML Star Citizen 4.x com todas as configurações atuais do programa."""
+    snap = _sync_live_config_snapshot()
+    sc_live = find_sc_live_dir(config.get("star_citizen_live_path"))
+    active_kit = (
+        watcher.detected_kit
+        if (watcher.stick_slot is not None or watcher.throttle_slot is not None)
+        else config.get("selected_hotas_kit", "warthog")
+    )
+    sc_prods = read_sc_device_products(get_actionmaps_path(sc_live)) if sc_live else {}
+    xml_str, stats = generate_sc_xml_from_config(
+        kit_id=active_kit,
+        mappings=snap.get("mappings") or engine.mappings,
+        axis_calibration=snap.get("axis_calibration"),
+        sc_products=sc_prods,
+        bind_mode=mode,
+    )
+    return Response(
+        content=xml_str,
+        media_type="application/xml; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{stats["filename"]}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.post("/api/backup/import")
@@ -617,10 +648,12 @@ async def websocket_endpoint(websocket: WebSocket):
     await hub.connect(websocket)
 
     sc_live = find_sc_live_dir(config.get("star_citizen_live_path"))
-    diag = {}
+    diag = {"exists": False, "path": "", "sc_live_dir": sc_live or "", "summary": "Pasta Star Citizen LIVE não encontrada. Seleciona-a manualmente abaixo.", "anomalies": []}
     if sc_live:
         xml_p = get_actionmaps_path(sc_live)
         diag = diagnose_actionmaps(xml_p)
+        diag["sc_live_dir"] = sc_live
+        diag["mappings_dir"] = get_mappings_dir(sc_live)
 
     # Envia estados iniciais completos
     await websocket.send_text(json.dumps({
@@ -1230,13 +1263,13 @@ async def websocket_endpoint(websocket: WebSocket):
                 exp_sha = str(data.get("remote_blob_sha") or latest_update_info.get("remote_blob_sha", "")).strip()
                 await hub.broadcast({
                     "type": "update_applying",
-                    "message": "⏳ A descarregar atualização do GitHub e validar integridade..."
+                    "message": "🔴 A criar backup ZIP e a fechar o programa antigo antes de iniciar a atualização..."
                 })
                 await hub.broadcast({
                     "type": "log",
                     "timestamp": time.strftime("%H:%M:%S"),
-                    "text": "A descarregar nova versão do GitHub...",
-                    "key_hit": "⬇️ DOWNLOAD"
+                    "text": "Atualização confirmada pelo utilizador — a fechar o programa antigo antes de descarregar...",
+                    "key_hit": "🔴 A FECHAR ANTIGO"
                 })
                 def _cleanup_before_restart():
                     try:
@@ -1250,6 +1283,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         pass
                     try:
                         if tray_icon_ref is not None:
+                            tray_icon_ref.close_dashboard_windows()
                             tray_icon_ref.cleanup()
                     except Exception:
                         pass
@@ -1263,7 +1297,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     "type": "log",
                     "timestamp": time.strftime("%H:%M:%S"),
                     "text": f"Updater: {res.get('message', '')}",
-                    "key_hit": "✅ A REINICIAR..." if res.get("ok") else "⚠️ AVISO"
+                    "key_hit": "🔴 A FECHAR & ATUALIZAR..." if res.get("ok") else "⚠️ AVISO"
                 })
 
             elif msg_type == "create_app_backup":
@@ -1282,47 +1316,151 @@ async def websocket_endpoint(websocket: WebSocket):
                     "message": f"Backup completo guardado em backups/{os.path.basename(bpath)}"
                 })
 
+            elif msg_type == "set_sc_live_path":
+                raw_path = str(data.get("path", "") or "").strip()
+                norm = normalize_sc_live_dir(raw_path) if raw_path else find_sc_live_dir(None)
+                if norm:
+                    sc_live = norm
+                    config["star_citizen_live_path"] = norm
+                    save_config(config)
+                    xml_p = get_actionmaps_path(sc_live)
+                    new_diag = diagnose_actionmaps(xml_p)
+                    new_diag["sc_live_dir"] = sc_live
+                    new_diag["mappings_dir"] = get_mappings_dir(sc_live)
+                    await hub.broadcast({"type": "diagnosis", **new_diag})
+                    await hub.broadcast({
+                        "type": "profile_install_result",
+                        "ok": True,
+                        "sc_live_dir": sc_live,
+                        "message": f"Pasta do Star Citizen definida: {sc_live}"
+                    })
+                else:
+                    await hub.broadcast({
+                        "type": "profile_install_result",
+                        "ok": False,
+                        "sc_live_dir": sc_live or "",
+                        "message": f"Pasta Star Citizen inválida ou não encontrada: '{raw_path}'. Seleciona a pasta LIVE (ex: ...\\StarCitizen\\LIVE)."
+                    })
+
+            elif msg_type == "browse_sc_live_path":
+                chosen = await asyncio.to_thread(pick_sc_folder_native, sc_live or "")
+                if chosen:
+                    norm = normalize_sc_live_dir(chosen) or chosen
+                    sc_live = norm
+                    config["star_citizen_live_path"] = norm
+                    save_config(config)
+                    xml_p = get_actionmaps_path(sc_live)
+                    new_diag = diagnose_actionmaps(xml_p)
+                    new_diag["sc_live_dir"] = sc_live
+                    new_diag["mappings_dir"] = get_mappings_dir(sc_live)
+                    await hub.broadcast({"type": "diagnosis", **new_diag})
+                    await hub.broadcast({
+                        "type": "profile_install_result",
+                        "ok": True,
+                        "sc_live_dir": sc_live,
+                        "message": f"Pasta do Star Citizen selecionada: {sc_live}"
+                    })
+
             elif msg_type == "fix_actionmaps":
+                sc_live = find_sc_live_dir(config.get("star_citizen_live_path")) or sc_live
                 if sc_live:
                     xml_p = get_actionmaps_path(sc_live)
-                    success, msg = fix_actionmaps(xml_p, fix_roll_pitch=True)
+                    success, msg = await asyncio.to_thread(fix_actionmaps, xml_p, True, True)
                     new_diag = diagnose_actionmaps(xml_p)
+                    new_diag["sc_live_dir"] = sc_live
+                    new_diag["mappings_dir"] = get_mappings_dir(sc_live)
                     await hub.broadcast({"type": "diagnosis", **new_diag})
+                    await hub.broadcast({
+                        "type": "profile_install_result",
+                        "ok": success,
+                        "sc_live_dir": sc_live,
+                        "message": msg
+                    })
                     await hub.broadcast({
                         "type": "log",
                         "timestamp": time.strftime("%H:%M:%S"),
                         "text": f"Auto-Doctor: {msg}",
                         "key_hit": "CORREÇÃO CONCLUÍDA" if success else "AVISO PERMISSÃO"
                     })
+                else:
+                    msg = "Pasta StarCitizen\\LIVE não encontrada! Clica em '📂 Escolher Pasta' e aponta para a pasta LIVE do Star Citizen."
+                    await hub.broadcast({"type": "profile_install_result", "ok": False, "sc_live_dir": "", "message": msg})
 
             elif msg_type == "install_profile":
-                if sc_live:
-                    m_dir = get_mappings_dir(sc_live)
-                    active_kit = watcher.detected_kit if (watcher.stick_slot is not None or watcher.throttle_slot is not None) else config.get("selected_hotas_kit", "warthog")
-                    success, msg = write_profile_to_sc(m_dir, kit_id=active_kit)
-                    await hub.broadcast({
-                        "type": "log",
-                        "timestamp": time.strftime("%H:%M:%S"),
-                        "text": f"Instalação de Perfil: {msg}",
-                        "key_hit": "PERFIL COMPLETO" if success else "CÓPIA LOCAL SALVA"
-                    })
+                custom_p = str(data.get("sc_path", "") or "").strip()
+                if custom_p:
+                    norm = normalize_sc_live_dir(custom_p)
+                    if norm:
+                        sc_live = norm
+                        config["star_citizen_live_path"] = norm
+                        save_config(config)
+                sc_live = find_sc_live_dir(config.get("star_citizen_live_path")) or sc_live
+                bind_mode = str(data.get("bind_mode", "full") or "full").strip().lower()
+                active_kit = (
+                    watcher.detected_kit
+                    if (watcher.stick_slot is not None or watcher.throttle_slot is not None)
+                    else config.get("selected_hotas_kit", "warthog")
+                )
+                snap = _sync_live_config_snapshot()
+                m_dir = get_mappings_dir(sc_live) if sc_live else ""
+                am_path = get_actionmaps_path(sc_live) if sc_live else None
+                success, msg, stats = await asyncio.to_thread(
+                    write_profile_to_sc,
+                    m_dir,
+                    active_kit,
+                    snap.get("mappings") or engine.mappings,
+                    snap.get("axis_calibration"),
+                    am_path,
+                    bind_mode,
+                    True,
+                )
+                await hub.broadcast({
+                    "type": "profile_install_result",
+                    "ok": success,
+                    "sc_live_dir": sc_live or "",
+                    "message": msg,
+                    "stats": stats,
+                })
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Instalação XML Star Citizen: {msg.splitlines()[0]}",
+                    "key_hit": "✅ XML INSTALADO" if success else "⚠️ AVISO XML"
+                })
 
             elif msg_type == "create_backup":
+                sc_live = find_sc_live_dir(config.get("star_citizen_live_path")) or sc_live
                 if sc_live:
                     xml_p = get_actionmaps_path(sc_live)
                     b_file = create_backup(xml_p)
+                    msg = f"Backup Criado: {os.path.basename(b_file)}" if b_file else "Não foi possível criar backup (actionmaps.xml ausente ou sem permissão)."
+                    await hub.broadcast({"type": "profile_install_result", "ok": bool(b_file), "sc_live_dir": sc_live, "message": msg})
                     await hub.broadcast({
                         "type": "log",
                         "timestamp": time.strftime("%H:%M:%S"),
-                        "text": f"Backup Criado: {os.path.basename(b_file) if b_file else 'Requer Admin'}",
-                        "key_hit": "BACKUP SALVO"
+                        "text": msg,
+                        "key_hit": "BACKUP SALVO" if b_file else "⚠️ AVISO"
                     })
+                else:
+                    await hub.broadcast({"type": "profile_install_result", "ok": False, "sc_live_dir": "", "message": "Pasta StarCitizen\\LIVE não encontrada."})
 
             elif msg_type == "request_diagnosis":
+                sc_live = find_sc_live_dir(config.get("star_citizen_live_path")) or sc_live
                 if sc_live:
                     xml_p = get_actionmaps_path(sc_live)
                     new_diag = diagnose_actionmaps(xml_p)
+                    new_diag["sc_live_dir"] = sc_live
+                    new_diag["mappings_dir"] = get_mappings_dir(sc_live)
                     await hub.broadcast({"type": "diagnosis", **new_diag})
+                else:
+                    await hub.broadcast({
+                        "type": "diagnosis",
+                        "exists": False,
+                        "healthy": False,
+                        "sc_live_dir": "",
+                        "summary": "Pasta StarCitizen\\LIVE não encontrada automaticamente. Usa '📂 Escolher Pasta'.",
+                        "anomalies": ["Pasta Star Citizen LIVE não detetada nos discos locais."],
+                    })
 
             elif msg_type == "rescan_hardware":
                 watcher.rescan_now()
@@ -1482,12 +1620,20 @@ def run_glassmorphism_app():
         else:
             x56_rgb.apply_to_hardware()
     if sc_live:
-        write_profile_to_sc(get_mappings_dir(sc_live), kit_id=startup_kit)
-        # Tenta aplicar reparação automática se tiver permissões de escrita
         xml_p = get_actionmaps_path(sc_live)
+        write_profile_to_sc(
+            get_mappings_dir(sc_live),
+            kit_id=startup_kit,
+            mappings=engine.mappings,
+            axis_calibration=config.get("axis_calibration"),
+            actionmaps_xml_path=xml_p,
+            bind_mode="full",
+            allow_uac=False,
+        )
+        # Tenta aplicar reparação automática apenas se já tiver permissões de escrita (sem popup UAC no arranque)
         diag = diagnose_actionmaps(xml_p)
         if not diag.get("healthy", False):
-            fix_actionmaps(xml_p, fix_roll_pitch=True)
+            fix_actionmaps(xml_p, fix_roll_pitch=True, allow_uac=False)
 
     watcher.start()
     sc_monitor.start()

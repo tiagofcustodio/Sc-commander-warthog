@@ -115,6 +115,15 @@ class WarthogTrayIcon:
         self._monitor_thread = threading.Thread(target=self._monitor_minimize_loop, daemon=True)
         self._monitor_thread.start()
 
+    def close_dashboard_windows(self):
+        """Fecha de forma limpa a janela aberta do Dashboard (Edge --app) antes de encerrar para atualização."""
+        for d_hwnd in list(_find_dashboard_hwnds()) + list(self._hidden_dash_hwnds):
+            try:
+                if win32gui.IsWindow(d_hwnd):
+                    win32gui.PostMessage(d_hwnd, win32con.WM_CLOSE, 0, 0)
+            except Exception:
+                pass
+
     def cleanup(self):
         """Remove o ícone do System Tray de forma limpa antes de reiniciar/sair."""
         self.running = False

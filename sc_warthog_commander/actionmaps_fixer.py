@@ -9,7 +9,9 @@ Deteta, diagnostica e repara automaticamente:
 """
 
 import os
+import re
 import shutil
+import subprocess
 import time
 import xml.etree.ElementTree as ET
 from typing import Optional, Tuple
@@ -18,26 +20,204 @@ from warthog_constants import (
     WARTHOG_THROTTLE_GUID_SUBSTR
 )
 
-STANDARD_SC_PATHS = [
-    r"C:\Program Files\Roberts Space Industries\StarCitizen\LIVE",
-    r"D:\Roberts Space Industries\StarCitizen\LIVE",
-    r"E:\Roberts Space Industries\StarCitizen\LIVE",
-    r"C:\Roberts Space Industries\StarCitizen\LIVE"
+STANDARD_SC_REL_PATHS = [
+    r"Program Files\Roberts Space Industries\StarCitizen\LIVE",
+    r"Roberts Space Industries\StarCitizen\LIVE",
+    r"Games\Roberts Space Industries\StarCitizen\LIVE",
+    r"Games\StarCitizen\LIVE",
+    r"StarCitizen\LIVE",
+    r"Program Files\Roberts Space Industries\StarCitizen\HOTFIX",
+    r"Roberts Space Industries\StarCitizen\HOTFIX",
+    r"Program Files\Roberts Space Industries\StarCitizen\PTU",
+    r"Roberts Space Industries\StarCitizen\PTU",
 ]
 
 
+def normalize_sc_live_dir(raw_path: Optional[str]) -> Optional[str]:
+    """
+    Aceita qualquer subcaminho ou pasta pai do Star Citizen (LIVE, PTU, HOTFIX,
+    StarCitizen, user/client/0/controls/mappings, ou actionmaps.xml) e devolve
+    a pasta raiz do canal (ex: ...\\StarCitizen\\LIVE).
+    """
+    if not raw_path:
+        return None
+    p = os.path.abspath(str(raw_path).strip().strip('"').strip("'"))
+    if not os.path.exists(p):
+        return None
+    if os.path.isfile(p):
+        p = os.path.dirname(p)
+
+    # Se o utilizador apontou para dentro de ...\LIVE\user\client\0\...
+    parts = p.replace("/", "\\").split("\\")
+    low = [seg.lower() for seg in parts]
+    if "user" in low:
+        idx = low.index("user")
+        if idx > 0:
+            candidate = "\\".join(parts[:idx])
+            if os.path.isdir(candidate):
+                p = candidate
+
+    # Se o utilizador escolheu a pasta pai 'StarCitizen' ou 'Roberts Space Industries'
+    for sub in ("LIVE", "HOTFIX", "PTU", "EPTU", r"StarCitizen\LIVE", r"StarCitizen\HOTFIX", r"StarCitizen\PTU"):
+        cand = os.path.join(p, sub)
+        if os.path.isdir(cand) and (
+            os.path.exists(os.path.join(cand, "user"))
+            or os.path.exists(os.path.join(cand, "Bin64"))
+            or os.path.exists(os.path.join(cand, "Data.p4k"))
+            or os.path.exists(os.path.join(cand, "StarCitizen.exe"))
+        ):
+            return cand
+
+    if os.path.isdir(p) and (
+        os.path.exists(os.path.join(p, "user"))
+        or os.path.exists(os.path.join(p, "Bin64"))
+        or os.path.exists(os.path.join(p, "Data.p4k"))
+        or os.path.exists(os.path.join(p, "StarCitizen.exe"))
+    ):
+        return p
+    return None
+
+
+def _discover_sc_from_rsi_launcher() -> list[str]:
+    """Lê os logs do RSI Launcher (%APPDATA%\\rsilauncher) para encontrar pastas personalizadas."""
+    found = []
+    appdata = os.environ.get("APPDATA") or ""
+    if not appdata:
+        return found
+    for rel in (r"rsilauncher\logs\log.log", r"rsilauncher\log.log"):
+        log_p = os.path.join(appdata, rel)
+        if not os.path.isfile(log_p):
+            continue
+        try:
+            with open(log_p, "r", encoding="utf-8", errors="ignore") as f:
+                tail = f.read()[-200000:]
+            for m in re.findall(r'([A-Za-z]:[/\\][^"\r\n<>|]+?StarCitizen[/\\](?:LIVE|HOTFIX|PTU|EPTU))', tail, flags=re.IGNORECASE):
+                norm = m.replace("\\\\", "\\").replace("/", "\\")
+                if norm not in found:
+                    found.append(norm)
+        except Exception:
+            pass
+    return found
+
+
 def find_sc_live_dir(custom_path: Optional[str] = None) -> Optional[str]:
-    """Localiza o diretório LIVE do Star Citizen."""
-    candidates = []
+    """Localiza o diretório LIVE (ou PTU/HOTFIX) do Star Citizen em qualquer disco (C:..Z:)."""
     if custom_path:
-        candidates.append(custom_path)
-    candidates.extend(STANDARD_SC_PATHS)
+        norm = normalize_sc_live_dir(custom_path)
+        if norm:
+            return norm
+
+    # 1. Verifica discos C:..Z:
+    candidates = []
+    for drive_letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+        root = f"{drive_letter}:\\"
+        if not os.path.exists(root):
+            continue
+        for rel in STANDARD_SC_REL_PATHS:
+            candidates.append(os.path.join(root, rel))
+
+    # 2. Fallback via logs do RSI Launcher
+    candidates.extend(_discover_sc_from_rsi_launcher())
 
     for p in candidates:
-        if os.path.exists(p) and os.path.isdir(p):
-            if os.path.exists(os.path.join(p, "user")) or os.path.exists(os.path.join(p, "StarCitizen.exe")):
-                return p
+        norm = normalize_sc_live_dir(p)
+        if norm:
+            return norm
     return None
+
+
+def read_sc_device_products(xml_path: str) -> dict[str, str]:
+    """Extrai os nomes exatos de Product (GUID DirectInput) de js1 (stick) e js2 (throttle) do actionmaps.xml."""
+    out: dict[str, str] = {}
+    if not xml_path or not os.path.exists(xml_path):
+        return out
+    try:
+        tree = ET.parse(xml_path)
+        root = tree.getroot()
+        for opt in root.findall(".//options[@type='joystick']"):
+            prod = (opt.get("Product") or "").strip()
+            if not prod:
+                continue
+            is_stick, is_thr, _ = _classify_sc_joystick_product(prod)
+            if is_stick and "stick" not in out:
+                out["stick"] = prod
+            elif is_thr and "throttle" not in out:
+                out["throttle"] = prod
+    except Exception:
+        pass
+    return out
+
+
+def copy_file_with_uac(src_file: str, dst_file: str) -> tuple[bool, str]:
+    """
+    Copia um ficheiro para uma pasta protegida (ex: C:\\Program Files\\...) pedindo
+    elevação UAC ao Windows de forma limpa via PowerShell (-Verb RunAs).
+    """
+    try:
+        src_abs = os.path.abspath(src_file)
+        dst_abs = os.path.abspath(dst_file)
+        dst_dir = os.path.dirname(dst_abs)
+
+        def _psq(s: str) -> str:
+            return "'" + s.replace("'", "''") + "'"
+
+        inner_cmd = (
+            f"New-Item -ItemType Directory -Force -Path {_psq(dst_dir)} | Out-Null; "
+            f"Copy-Item -LiteralPath {_psq(src_abs)} -Destination {_psq(dst_abs)} -Force"
+        )
+        ps_exe = os.path.join(
+            os.environ.get("SystemRoot") or r"C:\Windows",
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe",
+        )
+        if not os.path.exists(ps_exe):
+            ps_exe = "powershell.exe"
+
+        outer = (
+            f"$p = Start-Process -FilePath {_psq(ps_exe)} "
+            f"-ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-Command',{_psq(inner_cmd)}) "
+            f"-Verb RunAs -PassThru -Wait; exit $p.ExitCode"
+        )
+        res = subprocess.run(
+            [ps_exe, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", outer],
+            timeout=60,
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and os.path.exists(dst_abs):
+            return True, f"Instalado com elevação UAC em: {dst_abs}"
+        return False, "Elevação UAC cancelada ou recusada pelo utilizador."
+    except Exception as e:
+        return False, f"Erro ao solicitar permissão de Administrador (UAC): {e}"
+
+
+def pick_sc_folder_native(initial_dir: str = "") -> Optional[str]:
+    """Abre um seletor nativo de pasta do Windows (FolderBrowserDialog) para escolher a pasta StarCitizen\\LIVE."""
+    try:
+        ps_exe = os.path.join(
+            os.environ.get("SystemRoot") or r"C:\Windows",
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe",
+        )
+        if not os.path.exists(ps_exe):
+            ps_exe = "powershell.exe"
+        init_esc = (initial_dir or "").replace("'", "''")
+        script = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$dlg.Description = 'Seleciona a pasta LIVE do Star Citizen (ex: C:\\Program Files\\Roberts Space Industries\\StarCitizen\\LIVE)'; "
+            "$dlg.ShowNewFolderButton = $false; "
+            + (f"if (Test-Path -LiteralPath '{init_esc}') {{ $dlg.SelectedPath = '{init_esc}' }}; " if init_esc else "")
+            + "if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.SelectedPath) }"
+        )
+        res = subprocess.run(
+            [ps_exe, "-STA", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+            timeout=120,
+            capture_output=True,
+            text=True,
+        )
+        chosen = (res.stdout or "").strip()
+        return chosen if chosen else None
+    except Exception:
+        return None
 
 
 def get_actionmaps_path(sc_live_dir: str) -> str:
@@ -262,7 +442,7 @@ def _get_or_create_actionmap(profile_elem: ET.Element, map_name: str) -> ET.Elem
     return am
 
 
-def fix_actionmaps(xml_path: str, fix_roll_pitch: bool = True) -> Tuple[bool, str]:
+def fix_actionmaps(xml_path: str, fix_roll_pitch: bool = True, allow_uac: bool = True) -> Tuple[bool, str]:
     """
     Repara completamente o actionmaps.xml do Star Citizen:
     1. Garante js1 = Manche (0402) e js2 = Manete (0404).
@@ -497,10 +677,20 @@ def fix_actionmaps(xml_path: str, fix_roll_pitch: bool = True) -> Tuple[bool, st
         )
 
     except PermissionError:
+        if allow_uac:
+            uac_ok, uac_msg = copy_file_with_uac(local_repaired, xml_path)
+            if uac_ok:
+                return True, (
+                    f"✅ Reparado com sucesso (via permissão Admin UAC)! Backup salvo em {os.path.basename(backup_file)}.\n"
+                    "• Conflito de Thrusters eliminado e controlos aplicados diretamente ao actionmaps.xml!"
+                )
+            return False, (
+                f"Permissão de Administrador necessária para gravar em 'C:\\Program Files\\...' ({uac_msg}).\n"
+                f"✅ Uma cópia 100% reparada do teu actionmaps.xml foi guardada em:\n{local_repaired}"
+            )
         return False, (
-            "Permissão de Administrador necessária para gravar diretamente em 'C:\\Program Files\\...'.\n"
-            f"✅ Uma cópia 100% reparada do teu actionmaps.xml foi guardada em:\n{local_repaired}\n"
-            "Executa o 'run.bat' (que solicita automaticamente privilégios de Administrador) para aplicar diretamente no Star Citizen!"
+            f"Permissão de Administrador necessária para gravar em '{xml_path}'.\n"
+            f"Cópia local guardada em: {local_repaired}"
         )
     except Exception as e:
         return False, f"Erro ao aplicar correções: {e}"
@@ -603,12 +793,20 @@ def apply_axis_calibration_to_xml(xml_path: str, axis_cal: dict) -> tuple[bool, 
                     opt_el = ET.SubElement(dev_opt, "option", {"input": hw_input})
                 opt_el.set("deadzone", f"{dz_val:.3f}")
 
-        tree.write(xml_path, encoding="utf-8", xml_declaration=False)
+        from config import get_app_dir
+        local_profiles_dir = os.path.join(get_app_dir(), "profiles")
+        os.makedirs(local_profiles_dir, exist_ok=True)
+        local_cal = os.path.join(local_profiles_dir, "actionmaps_CALIBRADO.xml")
+        tree.write(local_cal, encoding="utf-8", xml_declaration=False)
+        try:
+            tree.write(xml_path, encoding="utf-8", xml_declaration=False)
+        except PermissionError:
+            uac_ok, uac_msg = copy_file_with_uac(local_cal, xml_path)
+            if not uac_ok:
+                return False, f"Sem permissão de escrita em actionmaps.xml ({uac_msg}). Cópia guardada em: {local_cal}"
         return True, (
             f"Curvas e Anti-Drift aplicados ao Star Citizen XML "
             f"(X:{axis_cal.get('x',{}).get('deadzone',3)}% | Y:{axis_cal.get('y',{}).get('deadzone',3)}% | Z:{axis_cal.get('z',{}).get('deadzone',4)}%)."
         )
-    except PermissionError:
-        return False, "Sem permissão de escrita em actionmaps.xml (executa o run.bat como Administrador)."
     except Exception as e:
         return False, f"Erro ao aplicar curvas ao XML: {e}"

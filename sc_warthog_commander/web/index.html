@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AEGIS // HOTAS SC Commander v6.1.3 — UEE MIL-GLASS</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.1.3">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.1.3">
+  <title>AEGIS // HOTAS SC Commander v6.2.0 — UEE MIL-GLASS</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.2.0">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.2.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.1.3">
+  <link rel="stylesheet" href="style.css?v=6.2.0">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>HOTAS MFD</h1>
-          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.1.3</span>
+          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.2.0</span>
         </div>
       </div>
 
@@ -394,7 +394,7 @@
                   </div>
 
                   <button type="button" id="btn-toggle-strip" class="btn-secondary" onclick="toggleDashboardStrip()" style="padding: 4px 9px; font-size: 10.5px; height: 28px;" title="Mostrar ou esconder barra de Telemetria & RGB">📊 Painel ▲</button>
-                  <button class="btn-secondary" onclick="window.print()" style="padding: 4px 9px; font-size: 10.5px; height: 28px;">🖨️ PDF</button>
+                  <button type="button" class="btn-secondary" onclick="exportCompleteMappingsPDF()" style="padding: 4px 9px; font-size: 10.5px; height: 28px;" title="Gerar PDF completo com TODAS as teclas mapeadas, macros e curvas de eixos">🖨️ PDF</button>
                 </div>
               </div>
 
@@ -488,6 +488,7 @@
                 </p>
               </div>
               <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <button class="btn-secondary" style="padding: 6px 11px; font-size: 11.5px;" onclick="exportCompleteMappingsPDF()" title="Gerar PDF completo com todas as teclas mapeadas">🖨️ PDF Completo</button>
                 <button class="btn-secondary" style="padding: 6px 11px; font-size: 11.5px;" onclick="exportBackup('xml')">📤 Exportar XML</button>
                 <button class="btn-secondary" style="padding: 6px 11px; font-size: 11.5px;" onclick="triggerImportBackup()">📥 Importar Backup</button>
                 <button class="btn-glow" style="padding: 6px 14px; font-size: 12px;" onclick="saveAllCurrentMappings()">💾 Guardar Todas</button>
@@ -662,16 +663,38 @@
               </div>
             </div>
 
-            <div style="display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap;">
-              <div style="font-family: var(--font-mono); font-size: 11px; color: var(--neon-cyan); background: rgba(0,210,255,0.08); padding: 8px 12px; border-radius: 4px; border: 1px solid rgba(0,210,255,0.25);">
-                Consola do Star Citizen (tecla ~): <strong>pp_rebindkeys layout_warthog_sc_fixed</strong>
+            <!-- PASTA DO STAR CITIZEN & INSTALADOR XML DAS CONFIGURAÇÕES DO PROGRAMA -->
+            <div class="glass-panel hud-brackets" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-left: 3px solid var(--sc-cyan);">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <div class="deck-section-title" style="margin: 0;">📁 Pasta do Star Citizen (LIVE / PTU) & Instalação do XML das Minhas Configurações</div>
+                <select id="sc-xml-bind-mode" class="form-input" style="padding: 4px 9px; font-size: 11px; width: auto;" title="Escolhe como exportar as teclas configuradas para o XML do Star Citizen">
+                  <option value="full">🎮 Perfil Completo c/ Minhas Teclas (Nativo SC)</option>
+                  <option value="companion">⚡ Modo Companion Anti-Conflito (p/ usar c/ Commander ativo)</option>
+                </select>
               </div>
-              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                <button class="btn-secondary" style="border-color: rgba(72, 220, 255, 0.55); color: var(--sc-cyan);" onclick="triggerImportBackup()" title="Importa um ficheiro XML do Star Citizen (layout_*.xml / actionmaps.xml) diretamente para o Commander">📂 Importar XML do Star Citizen</button>
-                <button class="btn-secondary" onclick="installProfile()">📥 Instalar Perfil XML no SC</button>
-                <button class="btn-secondary" onclick="createBackup()">💾 Backup SC ActionMaps</button>
-                <button class="btn-secondary" onclick="requestDiagnosis()">🔄 Re-analisar</button>
+
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <input type="text" id="sc-live-path-input" class="form-input" style="flex: 1; min-width: 280px; font-family: var(--font-mono); font-size: 11.5px;" placeholder="Ex: C:\Program Files\Roberts Space Industries\StarCitizen\LIVE">
+                <button type="button" class="btn-secondary" onclick="browseScLivePath()" title="Abrir seletor de pastas do Windows">📂 Escolher Pasta</button>
+                <button type="button" class="btn-secondary" onclick="saveScLivePath()" title="Validar e guardar este caminho">💾 Guardar</button>
+                <button type="button" class="btn-secondary" onclick="autoDetectScLivePath()" title="Procurar automaticamente em todos os discos (C:..Z:) e RSI Launcher">🔍 Auto-Detetar</button>
               </div>
+
+              <div style="display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--neon-cyan); background: rgba(0,210,255,0.08); padding: 7px 11px; border-radius: 4px; border: 1px solid rgba(0,210,255,0.25);">
+                  <span>Consola SC (tecla ~): <strong id="sc-console-cmd">pp_rebindkeys layout_x56_sc_commander</strong></span>
+                  <button type="button" class="btn-secondary" style="padding: 2px 7px; font-size: 10px;" onclick="copyScConsoleCmd()" title="Copiar comando para a área de transferência">📋 Copiar</button>
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button type="button" class="btn-glow" style="padding: 7px 14px; font-size: 11.5px;" onclick="installProfile()" title="Gera o XML com TODAS as tuas teclas e curvas configuradas e grava diretamente em controls/mappings (com UAC se necessário)">📥 Instalar XML das Minhas Configs no SC</button>
+                  <button type="button" class="btn-secondary" onclick="downloadScProfileXml()" title="Descarrega o ficheiro .xml pronto para copiar manualmente para controls/mappings">⬇️ Descarregar XML SC</button>
+                  <button type="button" class="btn-secondary" style="border-color: rgba(72, 220, 255, 0.55); color: var(--sc-cyan);" onclick="triggerImportBackup()" title="Importa um ficheiro XML do Star Citizen (layout_*.xml / actionmaps.xml) diretamente para o Commander">📂 Importar XML do SC</button>
+                  <button type="button" class="btn-secondary" onclick="createBackup()">💾 Backup ActionMaps</button>
+                  <button type="button" class="btn-secondary" onclick="requestDiagnosis()">🔄 Re-analisar</button>
+                </div>
+              </div>
+
+              <div id="sc-install-status-box" class="hidden" style="font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; padding: 9px 12px; border-radius: 4px; background: rgba(5, 11, 18, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); white-space: pre-wrap;"></div>
             </div>
 
           </div>
@@ -1107,7 +1130,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.1.3</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.2.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -1120,16 +1143,19 @@
       </div>
 
       <div id="upd-modal-status" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); padding: 6px 10px; background: rgba(0, 210, 255, 0.06); border: 1px solid rgba(0, 210, 255, 0.2);">
-        💾 As tuas teclas, macros, modos e RGB (config.json) são preservados com backup automático antes de atualizar.
+        💾 Ao clicar em Atualizar Agora, o programa antigo será encerrado primeiro e só depois a nova versão será descarregada e aberta (as tuas configs são preservadas com backup automático).
       </div>
 
       <div style="display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);">
         <button type="button" class="btn-secondary" id="btn-dismiss-update" onclick="dismissUpdatePrompt()">Mais Tarde</button>
-        <button type="button" class="btn-glow" id="btn-confirm-update-now" style="padding: 8px 18px; border-color: var(--mil-amber);" onclick="confirmApplyUpdateNow()">⬇️ Atualizar Agora</button>
+        <button type="button" class="btn-glow" id="btn-confirm-update-now" style="padding: 8px 18px; border-color: var(--mil-amber);" onclick="confirmApplyUpdateNow()">⬇️ Fechar Antigo & Atualizar Agora</button>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=6.1.3"></script>
+  <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
+  <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
+
+  <script src="app.js?v=6.2.0"></script>
 </body>
 </html>

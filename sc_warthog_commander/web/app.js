@@ -582,6 +582,10 @@ function handleServerMessage(data) {
       renderDiagnosis(data);
       break;
 
+    case 'profile_install_result':
+      onProfileInstallResult(data);
+      break;
+
     case 'config':
       populateConfig(data.config);
       if (data.config && data.config.app_version) {
@@ -2343,6 +2347,104 @@ function renderDiagnosis(data) {
   } else {
     anomaliesBox.innerHTML = '✅ Nenhuma anomalia detetada! Todos os eixos e botões estão prontos.';
   }
+
+  const pathInp = document.getElementById('sc-live-path-input');
+  if (pathInp && data.sc_live_dir) {
+    pathInp.value = data.sc_live_dir;
+  }
+  syncScConsoleCmdHint();
+}
+
+function syncScConsoleCmdHint(customCmd = '') {
+  const cmdEl = document.getElementById('sc-console-cmd');
+  if (!cmdEl) return;
+  if (customCmd) {
+    cmdEl.textContent = customCmd;
+    return;
+  }
+  const stemMap = {
+    saitek_x56: 'layout_x56_sc_commander',
+    warthog: 'layout_warthog_sc_commander',
+    tm_t16000m: 'layout_t16000m_sc_commander',
+    tm_t16000m_hosas: 'layout_hosas_sc_commander',
+    tm_tca: 'layout_tca_sc_commander',
+    tm_tflight: 'layout_tflight_sc_commander'
+  };
+  const stem = stemMap[activeHotasKit] || 'layout_warthog_sc_commander';
+  cmdEl.textContent = `pp_rebindkeys ${stem}`;
+}
+
+function showScInstallStatus(ok, message) {
+  const box = document.getElementById('sc-install-status-box');
+  if (!box) return;
+  box.classList.remove('hidden');
+  box.style.borderColor = ok ? 'rgba(56, 226, 157, 0.7)' : 'rgba(255, 59, 92, 0.7)';
+  box.style.color = ok ? 'var(--mil-green)' : '#ff9aa8';
+  box.textContent = message || (ok ? '✅ Operação concluída.' : '⚠️ Ocorreu um erro.');
+}
+
+function onProfileInstallResult(data) {
+  if (!data) return;
+  playCockpitSound(data.ok ? 'chirp' : 'alert');
+  if (data.sc_live_dir) {
+    const pathInp = document.getElementById('sc-live-path-input');
+    if (pathInp) pathInp.value = data.sc_live_dir;
+  }
+  if (data.stats && data.stats.console_cmd) {
+    syncScConsoleCmdHint(data.stats.console_cmd);
+  }
+  showScInstallStatus(!!data.ok, data.message || '');
+}
+
+function browseScLivePath() {
+  initAudio();
+  playCockpitSound('click');
+  showScInstallStatus(true, '📂 A abrir seletor de pastas do Windows...');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'browse_sc_live_path' }));
+  }
+}
+
+function saveScLivePath() {
+  initAudio();
+  playCockpitSound('chirp');
+  const val = (document.getElementById('sc-live-path-input')?.value || '').trim();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'set_sc_live_path', path: val }));
+  }
+}
+
+function autoDetectScLivePath() {
+  initAudio();
+  playCockpitSound('chirp');
+  showScInstallStatus(true, '🔍 A procurar pasta StarCitizen\\LIVE em todos os discos (C:..Z:)...');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'set_sc_live_path', path: '' }));
+  }
+}
+
+function downloadScProfileXml() {
+  initAudio();
+  playCockpitSound('chirp');
+  const mode = document.getElementById('sc-xml-bind-mode')?.value || 'full';
+  const a = document.createElement('a');
+  a.href = `/api/sc/profile-xml?mode=${encodeURIComponent(mode)}`;
+  a.download = '';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  showScInstallStatus(true, '⬇️ A descarregar XML do Star Citizen com todas as tuas configurações do programa!');
+}
+
+function copyScConsoleCmd() {
+  initAudio();
+  playCockpitSound('click');
+  const txt = (document.getElementById('sc-console-cmd')?.textContent || '').trim();
+  if (txt && navigator.clipboard) {
+    navigator.clipboard.writeText(txt).then(() => {
+      showScInstallStatus(true, `📋 Comando copiado: ${txt}\nNo Star Citizen, abre a consola (~), cola e prime Enter.`);
+    }).catch(() => {});
+  }
 }
 
 // Actions from UI
@@ -2358,6 +2460,7 @@ function manualTrigger(actionId) {
 function fixActionMaps() {
   initAudio();
   playCockpitSound('chirp');
+  showScInstallStatus(true, '⏳ A reparar actionmaps.xml do Star Citizen (aceita o pedido UAC se aparecer)...');
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'fix_actionmaps' }));
   }
@@ -2366,8 +2469,11 @@ function fixActionMaps() {
 function installProfile() {
   initAudio();
   playCockpitSound('chirp');
+  const scPath = (document.getElementById('sc-live-path-input')?.value || '').trim();
+  const bindMode = document.getElementById('sc-xml-bind-mode')?.value || 'full';
+  showScInstallStatus(true, '⏳ A gerar XML com as tuas configurações e a instalar na pasta do Star Citizen (aceita o pedido UAC se aparecer)...');
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'install_profile' }));
+    ws.send(JSON.stringify({ type: 'install_profile', sc_path: scPath, bind_mode: bindMode }));
   }
 }
 
@@ -2403,6 +2509,12 @@ function populateConfig(cfg) {
   if (cfg.x56_rgb && typeof cfg.x56_rgb === 'object') {
     applyX56RgbStatus(cfg.x56_rgb);
   }
+  if (cfg.star_citizen_live_path) {
+    const scInp = document.getElementById('sc-live-path-input');
+    if (scInp && !scInp.value) scInp.value = cfg.star_citizen_live_path;
+  }
+  syncScConsoleCmdHint();
+
   if (cfg.single_mode_enabled !== undefined) {
     singleModeEnabled = !!cfg.single_mode_enabled;
     syncSingleModeUI();
@@ -3916,11 +4028,6 @@ function applyGitHubConfig(cfg) {
   if (repoEl && cfg.github_repo !== undefined) repoEl.value = cfg.github_repo || '';
   if (branchEl && cfg.github_branch) branchEl.value = cfg.github_branch;
   if (autoEl && cfg.auto_check_updates !== undefined) autoEl.checked = !!cfg.auto_check_updates;
-
-  if (!_didAutoUpdateCheck && cfg.auto_check_updates && cfg.github_repo) {
-    _didAutoUpdateCheck = true;
-    setTimeout(() => checkGitHubUpdate(), 1200);
-  }
 }
 
 function saveGitHubConfig() {
@@ -4182,6 +4289,7 @@ function applyHotasInfo(data) {
 
   updateVisualKitGraphics(stickKit, throttleKit, !!data.detected_stick_kit, !!data.detected_throttle_kit, leftRole);
   if (typeof syncLightingPanelForKit === 'function') syncLightingPanelForKit(activeHotasKit);
+  if (typeof syncScConsoleCmdHint === 'function') syncScConsoleCmdHint();
   renderHotasKitsGrid();
   renderDetectedUsbList();
 }
@@ -4200,6 +4308,7 @@ function selectHotasKit(kitId) {
 
   updateVisualKitGraphics(activeHotasKit, activeHotasKit, false, false, leftRole);
   if (typeof syncLightingPanelForKit === 'function') syncLightingPanelForKit(activeHotasKit, true);
+  if (typeof syncScConsoleCmdHint === 'function') syncScConsoleCmdHint();
   renderHotasKitsGrid();
 
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -5613,16 +5722,16 @@ function openUpdatePromptModal(data) {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
 
-  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.1.3').replace(/^v/i, '');
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.2.0').replace(/^v/i, '');
   if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
   if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
   if (stEl) {
-    stEl.textContent = '💾 As tuas teclas, macros, modos e RGB (config.json) são preservados com backup automático antes de atualizar.';
+    stEl.textContent = '💾 Ao clicar em Atualizar Agora, o programa antigo será fechado primeiro e só depois a nova versão será descarregada e aberta (configs preservadas).';
     stEl.style.color = 'var(--text-secondary)';
   }
   if (btnGo) {
     btnGo.disabled = false;
-    btnGo.textContent = '⬇️ Atualizar Agora';
+    btnGo.textContent = '⬇️ Fechar Antigo & Atualizar Agora';
   }
   if (btnDis) btnDis.disabled = false;
 
@@ -5651,10 +5760,10 @@ function confirmApplyUpdateNow() {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
   const stEl = document.getElementById('upd-modal-status');
-  if (btnGo) { btnGo.disabled = true; btnGo.textContent = '⏳ A descarregar...'; }
+  if (btnGo) { btnGo.disabled = true; btnGo.textContent = '🔴 A fechar antigo...'; }
   if (btnDis) btnDis.disabled = true;
   if (stEl) {
-    stEl.textContent = '⏳ A transferir o novo executável do GitHub e a criar backup das tuas configurações...';
+    stEl.textContent = '🔴 A criar backup ZIP e a fechar o programa antigo... O download e instalação começam assim que encerrar!';
     stEl.style.color = 'var(--mil-amber)';
   }
 
@@ -5671,7 +5780,7 @@ function onUpdateApplying(data) {
   isUpdateDownloading = true;
   const stEl = document.getElementById('upd-modal-status');
   if (stEl) {
-    stEl.textContent = data?.message || '⏳ A descarregar atualização do GitHub...';
+    stEl.textContent = data?.message || '🔴 A fechar o programa antigo antes de iniciar a atualização...';
     stEl.style.color = 'var(--mil-amber)';
   }
 }
@@ -5687,11 +5796,15 @@ function onUpdateApplied(data) {
     stEl.style.color = data?.ok ? 'var(--mil-green)' : 'var(--mil-red)';
   }
   if (data?.ok) {
-    if (btnGo) { btnGo.disabled = true; btnGo.textContent = '🔄 A reiniciar...'; }
+    if (btnGo) { btnGo.disabled = true; btnGo.textContent = '🔴 A fechar & atualizar...'; }
     playCockpitSound('chirp');
     if (data?.restarting) {
       window._waitingForUpdateRestart = true;
       window._updateRestartSawDisconnect = false;
+      // Fecha a janela PWA antiga (se aberta como --app); em separador normal, recarrega quando a nova versão abrir
+      if (data?.closing_for_update) {
+        setTimeout(() => { try { window.close(); } catch (_e) {} }, 450);
+      }
       const pollStartedAt = Date.now();
       const pollNewServer = async () => {
         if (!window._waitingForUpdateRestart) return;
@@ -5704,11 +5817,11 @@ function onUpdateApplied(data) {
         } catch (_e) {
           window._updateRestartSawDisconnect = true;
         }
-        if (Date.now() - pollStartedAt < 45000) {
+        if (Date.now() - pollStartedAt < 60000) {
           setTimeout(pollNewServer, 1500);
         }
       };
-      setTimeout(pollNewServer, 2500);
+      setTimeout(pollNewServer, 3000);
     }
   } else {
     if (btnGo) { btnGo.disabled = false; btnGo.textContent = '⬇️ Tentar Novamente'; }
@@ -5724,4 +5837,293 @@ window.addEventListener('DOMContentLoaded', () => {
       if (e.target === uModal) dismissUpdatePrompt();
     });
   }
+  syncScConsoleCmdHint();
 });
+
+
+// ==============================================================================
+// v6.2 COMPLETE MAPPED-KEYS PDF GENERATOR (100% DE TODAS AS TECLAS MAPEADAS!)
+// ==============================================================================
+function _pdfEscapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function _pdfFormatBindingCell(m) {
+  if (!m) return { hasAny: false, mainHtml: '<span class="pdf-code dim">Nativo SC</span>', extraHtml: '—' };
+  const key = String(m.key || '').trim();
+  const mods = Array.isArray(m.modifiers) ? m.modifiers.filter(Boolean) : [];
+  const macroId = String(m.macro_id || '').trim();
+  const modeAction = String(m.mode_action || '').trim();
+  const longKey = String(m.long_key || '').trim();
+  const longMods = Array.isArray(m.long_modifiers) ? m.long_modifiers.filter(Boolean) : [];
+  const longMacroId = String(m.long_macro_id || '').trim();
+  const rgbColor = String(m.rgb_color || '').trim();
+  const rgbEffect = String(m.rgb_effect || 'solid').trim();
+  const rgbMode = String(m.rgb_mode || 'timed').trim();
+  const pressMode = String(m.press_mode || 'auto').trim().toLowerCase();
+  const holdMs = parseInt(m.hold_ms || 60, 10) || 60;
+
+  const mainParts = [];
+  if (modeAction) {
+    const modeLbl = modeAction === 'cycle' ? '🔄 Ciclar Modo' : `🎛️ Modo: ${modeAction}`;
+    mainParts.push(`<span class="pdf-code mode">${_pdfEscapeHtml(modeLbl)}</span>`);
+  }
+  if (macroId) {
+    const mac = cachedMacros?.[macroId];
+    const macName = mac ? `${mac.icon || '⚡'} ${mac.name}` : macroId;
+    const loopTag = mac && mac.loop_mode && mac.loop_mode !== 'once' ? ` [LOOP:${mac.loop_mode}]` : '';
+    mainParts.push(`<span class="pdf-code macro">${_pdfEscapeHtml(macName + loopTag)}</span>`);
+  }
+  if (key) {
+    const combo = mods.length ? `${mods.join(' + ')} + ${key}` : key;
+    const modeTag = pressMode === 'hold'
+      ? ' [HOLD]'
+      : (pressMode === 'pulse' ? ` [PULSO ${holdMs}ms]` : (!longKey && !longMacroId && holdMs <= 100 ? ' [HOLD]' : ` [${holdMs}ms]`));
+    mainParts.push(`<span class="pdf-code">${_pdfEscapeHtml(combo + modeTag)}</span>`);
+  }
+
+  const extraParts = [];
+  if (longMacroId) {
+    const lmac = cachedMacros?.[longMacroId];
+    extraParts.push(`<span class="pdf-code macro">HOLD ${m.long_threshold_ms || 450}ms: ${_pdfEscapeHtml(lmac ? lmac.name : longMacroId)}</span>`);
+  } else if (longKey) {
+    const lcombo = longMods.length ? `${longMods.join(' + ')} + ${longKey}` : longKey;
+    extraParts.push(`<span class="pdf-code amber">HOLD ${m.long_threshold_ms || 450}ms: ${_pdfEscapeHtml(lcombo)}</span>`);
+  }
+  if (rgbColor || (rgbEffect && rgbEffect !== 'solid')) {
+    const sw = rgbColor ? `<span class="pdf-rgb-swatch" style="background:${_pdfEscapeHtml(rgbColor)};"></span>` : '';
+    const rgbLabel = `${rgbColor || ''}${rgbEffect && rgbEffect !== 'solid' ? ' ' + rgbEffect : ''} (${rgbMode})`;
+    extraParts.push(`${sw}<span>${_pdfEscapeHtml(rgbLabel.trim())}</span>`);
+  }
+
+  const hasAny = mainParts.length > 0 || extraParts.length > 0;
+  return {
+    hasAny,
+    mainHtml: mainParts.length ? mainParts.join(' ') : '<span class="pdf-code dim">Nativo SC</span>',
+    extraHtml: extraParts.length ? extraParts.join('<br>') : '—'
+  };
+}
+
+function exportCompleteMappingsPDF() {
+  initAudio();
+  playCockpitSound('chirp');
+
+  const sheet = document.getElementById('pdf-print-sheet');
+  if (!sheet) {
+    window.print();
+    return;
+  }
+
+  const kitSelect = document.getElementById('vmap-kit-selector');
+  const kitName = kitSelect && kitSelect.selectedIndex >= 0
+    ? kitSelect.options[kitSelect.selectedIndex].textContent.trim()
+    : (activeHotasKit || 'HOTAS');
+  const modeLabel = singleModeEnabled
+    ? '🔒 Modo Único (Teclas Iguais para Tudo)'
+    : (cachedModesSummary.find(p => p.id === currentProfile)?.name || currentProfile);
+  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.2.0').trim();
+  const nowStr = new Date().toLocaleString('pt-PT');
+
+  const thrImgSrc = document.getElementById('vmap-img-throttle')?.getAttribute('src') || '/x56_throttle.png';
+  const stkImgSrc = document.getElementById('vmap-img-stick')?.getAttribute('src') || '/x56_stick.png';
+
+  const renderedActionIds = new Set();
+  let totalMappedCount = 0;
+
+  const buildDeviceTable = (deviceRole, sectionTitle, titleClass) => {
+    const groups = (typeof getActiveVisualGroups === 'function') ? (getActiveVisualGroups(deviceRole) || []) : [];
+    let rowsHtml = '';
+    for (const grp of groups) {
+      rowsHtml += `<tr class="pdf-group-row"><td colspan="5">${_pdfEscapeHtml(grp.title)}</td></tr>`;
+      for (const item of (grp.items || [])) {
+        if (item.isAxis) {
+          rowsHtml += `
+            <tr class="pdf-row-mapped">
+              <td><span class="pdf-code amber">${_pdfEscapeHtml(item.num)}</span></td>
+              <td><strong>${_pdfEscapeHtml(item.name)}</strong></td>
+              <td>${_pdfEscapeHtml(item.desc || '')}</td>
+              <td><span class="pdf-code mode">Eixo Analógico</span></td>
+              <td>Curva / Deadzone SC</td>
+            </tr>`;
+          continue;
+        }
+        const aid = item.actionId || '';
+        if (aid) renderedActionIds.add(aid);
+        const m = aid ? cachedMatrixMappings[aid] : null;
+        const fmt = _pdfFormatBindingCell(m);
+        if (fmt.hasAny) totalMappedCount += 1;
+        const liveDesc = (m && m.desc) ? m.desc : (item.desc || '');
+        rowsHtml += `
+          <tr class="${fmt.hasAny ? 'pdf-row-mapped' : 'pdf-row-native'}">
+            <td><strong>${_pdfEscapeHtml(item.num)}</strong><div style="font-size:7.5px;color:#64748b;">${_pdfEscapeHtml(aid)}</div></td>
+            <td><strong>${_pdfEscapeHtml(item.name)}</strong></td>
+            <td>${_pdfEscapeHtml(liveDesc)}</td>
+            <td>${fmt.mainHtml}</td>
+            <td>${fmt.extraHtml}</td>
+          </tr>`;
+      }
+    }
+    return `
+      <div class="pdf-section">
+        <div class="pdf-section-title ${titleClass}">${_pdfEscapeHtml(sectionTitle)}</div>
+        <table class="pdf-table">
+          <thead>
+            <tr>
+              <th style="width:11%;">Botão / ID</th>
+              <th style="width:20%;">Controlo Físico</th>
+              <th style="width:29%;">Função / Descrição</th>
+              <th style="width:22%;">Tecla / Combo / Macro</th>
+              <th style="width:18%;">Pressão Longa &amp; RGB</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>`;
+  };
+
+  // 1. Manete (Esquerda) e Manche (Direita)
+  const throttleSection = buildDeviceTable('throttle', '1. MANETE (THROTTLE — MÃO ESQUERDA)', 'amber');
+  const stickSection = buildDeviceTable('stick', '2. MANCHE (STICK — MÃO DIREITA)', '');
+
+  // 2. TODAS as restantes teclas mapeadas em cachedMatrixMappings (Shift, Matriz, outros botões) — ZERO omissões!
+  let extraRows = '';
+  const extraKeys = Object.keys(cachedMatrixMappings || {}).sort();
+  for (const aid of extraKeys) {
+    if (renderedActionIds.has(aid)) continue;
+    const m = cachedMatrixMappings[aid];
+    const fmt = _pdfFormatBindingCell(m);
+    if (!fmt.hasAny) continue;
+    totalMappedCount += 1;
+    extraRows += `
+      <tr class="pdf-row-mapped">
+        <td><strong>${_pdfEscapeHtml(aid)}</strong></td>
+        <td>${_pdfEscapeHtml((m && m.desc) || aid)}</td>
+        <td>${fmt.mainHtml}</td>
+        <td>${fmt.extraHtml}</td>
+      </tr>`;
+  }
+  const extraSection = extraRows ? `
+    <div class="pdf-section">
+      <div class="pdf-section-title slate">3. OUTRAS TECLAS &amp; AÇÕES MAPEADAS (MATRIZ / SHIFT / EXTRA)</div>
+      <table class="pdf-table">
+        <thead>
+          <tr>
+            <th style="width:22%;">ID da Ação</th>
+            <th style="width:34%;">Descrição</th>
+            <th style="width:24%;">Tecla / Combo / Macro</th>
+            <th style="width:20%;">Pressão Longa &amp; RGB</th>
+          </tr>
+        </thead>
+        <tbody>${extraRows}</tbody>
+      </table>
+    </div>` : '';
+
+  // 3. Macros configuradas (com passos e loops)
+  const macroList = Object.values(cachedMacros || {});
+  let macrosSection = '';
+  if (macroList.length > 0) {
+    const macRows = macroList.map(mac => {
+      const stepsTxt = (mac.steps || []).map((st, idx) => {
+        const mods = (st.modifiers || []).length ? st.modifiers.join('+') + '+' : '';
+        return `${idx + 1}. ${mods}${st.key || 'PAUSA'} (${st.hold_ms || 60}ms${st.delay_after_ms ? ` +${st.delay_after_ms}ms` : ''})`;
+      }).join(' ➔ ');
+      const loopTxt = mac.loop_mode && mac.loop_mode !== 'once'
+        ? `${mac.loop_mode}${mac.loop_mode === 'count' ? ` (${mac.loop_count || 2}x)` : ''} • pausa ${mac.loop_delay_ms || 300}ms`
+        : '1x (sem loop)';
+      return `
+        <tr class="pdf-row-mapped">
+          <td><strong>${_pdfEscapeHtml((mac.icon || '⚡') + ' ' + (mac.name || mac.id))}</strong></td>
+          <td><span class="pdf-code macro">${_pdfEscapeHtml(loopTxt)}</span></td>
+          <td>${_pdfEscapeHtml(stepsTxt || 'Sem passos')}</td>
+        </tr>`;
+    }).join('');
+    macrosSection = `
+      <div class="pdf-section">
+        <div class="pdf-section-title purple">MACROS &amp; SEQUÊNCIAS COM LOOP (${macroList.length})</div>
+        <table class="pdf-table">
+          <thead>
+            <tr>
+              <th style="width:24%;">Nome da Macro</th>
+              <th style="width:20%;">Modo Loop</th>
+              <th style="width:56%;">Sequência de Passos</th>
+            </tr>
+          </thead>
+          <tbody>${macRows}</tbody>
+        </table>
+      </div>`;
+  }
+
+  // 4. Calibração de Eixos X / Y / Z
+  const axLabels = { x: 'Eixo X — Roll (js1_x)', y: 'Eixo Y — Pitch (js1_y)', z: 'Eixo Z — Yaw / Thrust' };
+  const axRows = ['x', 'y', 'z'].map(k => {
+    const c = axisCalibration?.[k] || {};
+    return `
+      <tr class="pdf-row-mapped">
+        <td><strong>${axLabels[k]}</strong></td>
+        <td>${_pdfEscapeHtml(c.curve_type || 'expo')}</td>
+        <td>${Number(c.exponent || 1.8).toFixed(2)}</td>
+        <td>${Math.round(c.deadzone ?? 3)}%</td>
+        <td>${Math.round(c.saturation ?? 100)}%</td>
+        <td>${c.invert ? 'Sim (Invertido)' : 'Normal'}</td>
+      </tr>`;
+  }).join('');
+  const axesSection = `
+    <div class="pdf-section">
+      <div class="pdf-section-title slate">CURVAS &amp; CALIBRAÇÃO ANTI-DRIFT DOS EIXOS (X / Y / Z)</div>
+      <table class="pdf-table">
+        <thead>
+          <tr>
+            <th>Eixo</th><th>Tipo Curva</th><th>Expoente</th><th>Deadzone</th><th>Saturação</th><th>Inversão</th>
+          </tr>
+        </thead>
+        <tbody>${axRows}</tbody>
+      </table>
+    </div>`;
+
+  sheet.innerHTML = `
+    <div class="pdf-header">
+      <div>
+        <h1>MAPA COMPLETO DE TECLAS — STAR CITIZEN HOTAS COMMANDER</h1>
+        <div class="pdf-sub">Kit Ativo: <strong>${_pdfEscapeHtml(kitName)}</strong> &nbsp;|&nbsp; Modo: <strong>${_pdfEscapeHtml(modeLabel)}</strong> &nbsp;|&nbsp; Gerado em ${_pdfEscapeHtml(nowStr)}</div>
+      </div>
+      <div class="pdf-meta-pills">
+        <span class="pdf-meta-pill">${_pdfEscapeHtml(verText)}</span>
+        <span class="pdf-meta-pill">🎯 ${totalMappedCount} Teclas/Ações Mapeadas</span>
+        <span class="pdf-meta-pill">⚡ ${macroList.length} Macros</span>
+      </div>
+    </div>
+
+    <div class="pdf-visual-pair">
+      <div class="pdf-visual-card throttle">
+        <div class="pdf-vis-title">MÃO ESQUERDA — MANETE (THROTTLE)</div>
+        <img src="${_pdfEscapeHtml(thrImgSrc)}" alt="Throttle">
+      </div>
+      <div class="pdf-visual-card">
+        <div class="pdf-vis-title">MÃO DIREITA — MANCHE (STICK)</div>
+        <img src="${_pdfEscapeHtml(stkImgSrc)}" alt="Stick">
+      </div>
+    </div>
+
+    ${throttleSection}
+    <div class="pdf-page-break"></div>
+    ${stickSection}
+    ${extraSection}
+    ${macrosSection}
+    ${axesSection}
+  `;
+
+  // Aguarda que as imagens do PDF carreguem antes de abrir a caixa de impressão/PDF
+  const imgs = Array.from(sheet.querySelectorAll('img'));
+  const waits = imgs.map(img => img.complete ? Promise.resolve() : new Promise(res => {
+    img.onload = res;
+    img.onerror = res;
+    setTimeout(res, 1200);
+  }));
+  Promise.all(waits).then(() => {
+    setTimeout(() => window.print(), 80);
+  });
+}
