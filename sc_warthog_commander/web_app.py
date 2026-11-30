@@ -33,6 +33,7 @@ from warthog_constants import (
 from config import (
     load_config,
     save_config,
+    get_app_dir,
     get_resource_dir,
     get_config_path,
     export_config_to_xml,
@@ -50,6 +51,14 @@ from dinput_reader import WarthogDeviceWatcher
 from switch_engine import SwitchEngine
 from warthog_leds import WarthogLEDController
 from x56_rgb import X56RGBController
+from razer_chroma import RazerChromaController
+from philips_ambilight import PhilipsAmbilightController
+from reactive_lighting import ReactiveLightingEngine
+from sc_grpc_telemetry import (
+    StarCitizenGRPCTelemetryClient,
+    check_sc_grpc_env_enabled,
+    set_sc_grpc_env_enabled,
+)
 from profile_manager import ProfileManager, GLOBAL_MODE_ACTION_IDS, PROFILE_ORDER
 from sc_process_monitor import StarCitizenProcessMonitor
 from tray_service import WarthogTrayIcon
@@ -117,6 +126,14 @@ def _sync_live_config_snapshot() -> dict:
     config["custom_modes"] = profile_mgr.export_custom_modes()
     config["mappings"] = profile_mgr.get_active_profile().get("mappings", DEFAULT_SC_MAPPINGS)
     config["x56_rgb"] = x56_rgb.export_config()
+    config["sc_grpc_telemetry"] = {
+        "enabled": sc_grpc.enabled,
+        "host": sc_grpc.host,
+        "port": sc_grpc.port,
+    }
+    config["razer_chroma"] = razer_chroma.export_config()
+    config["philips_ambilight"] = philips_ambilight.export_config()
+    config["reactive_lighting"] = reactive_lighting.export_config()
     config["input_send_mode"] = get_input_guard_status()["input_send_mode"]
     return config
 
@@ -195,6 +212,44 @@ def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
         push=True,
     )
     led_controller.set_brightness(config.get("throttle_led_brightness", 3))
+
+    grpc_cfg = config.get("sc_grpc_telemetry") or {}
+    sc_grpc.configure(
+        host=grpc_cfg.get("host", "127.0.0.1"),
+        port=grpc_cfg.get("port", 2942),
+        enabled=grpc_cfg.get("enabled", True),
+        sc_live_dir=find_sc_live_dir(config.get("star_citizen_live_path")) or "",
+    )
+    rz_cfg = config.get("razer_chroma") or {}
+    razer_chroma.update_manual_settings(
+        enabled=rz_cfg.get("enabled", True),
+        style=rz_cfg.get("style", "health_bar_fkeys"),
+        color=rz_cfg.get("color", "#00D2FF"),
+        secondary_color=rz_cfg.get("secondary_color", "#0044AA"),
+        brightness=rz_cfg.get("brightness", 85),
+        speed=rz_cfg.get("speed", 5),
+        sync_other_devices=rz_cfg.get("sync_other_devices", True),
+    )
+    am_cfg = config.get("philips_ambilight") or {}
+    philips_ambilight.update_manual_settings(
+        enabled=am_cfg.get("enabled", True),
+        mode=am_cfg.get("mode", "auto"),
+        host=am_cfg.get("host", ""),
+        port=am_cfg.get("port", 1925),
+        api_key=am_cfg.get("api_key", ""),
+        group_id=am_cfg.get("group_id", "1"),
+        style=am_cfg.get("style", "solid"),
+        color=am_cfg.get("color", "#00D2FF"),
+        secondary_color=am_cfg.get("secondary_color", "#003388"),
+        brightness=am_cfg.get("brightness", 90),
+        speed=am_cfg.get("speed", 5),
+    )
+    rl_cfg = config.get("reactive_lighting") or {}
+    reactive_lighting.update_config(
+        reactive_enabled=rl_cfg.get("reactive_enabled", True),
+        rules=rl_cfg.get("rules"),
+    )
+
     config["mappings"] = pdata.get("mappings", DEFAULT_SC_MAPPINGS)
     config["active_profile"] = profile_mgr.active_profile_id
     save_config(config)
@@ -296,7 +351,26 @@ config = load_config()
 set_input_send_mode(config.get("input_send_mode", "sc_only"))
 led_controller = WarthogLEDController(initial_brightness=config.get("throttle_led_brightness", 3))
 x56_rgb = X56RGBController(initial_settings=config.get("x56_rgb"))
+razer_chroma = RazerChromaController(initial_settings=config.get("razer_chroma"))
+philips_ambilight = PhilipsAmbilightController(initial_settings=config.get("philips_ambilight"))
+reactive_lighting = ReactiveLightingEngine(
+    razer_ctrl=razer_chroma,
+    ambilight_ctrl=philips_ambilight,
+    x56_rgb_ctrl=x56_rgb,
+    initial_config=config.get("reactive_lighting"),
+)
+_sc_grpc_cfg = config.get("sc_grpc_telemetry") or {}
+sc_grpc = StarCitizenGRPCTelemetryClient(
+    host=_sc_grpc_cfg.get("host", "127.0.0.1"),
+    port=_sc_grpc_cfg.get("port", 2942),
+    enabled=_sc_grpc_cfg.get("enabled", True),
+    sc_live_dir=find_sc_live_dir(config.get("star_citizen_live_path")) or "",
+    cache_dir=get_app_dir(),
+)
 atexit.register(x56_rgb.close)
+atexit.register(razer_chroma.close)
+atexit.register(philips_ambilight.close)
+atexit.register(sc_grpc.stop)
 profile_mgr = ProfileManager(
     config.get("active_profile", "combat"),
     config.get("custom_profile_mappings", {}),
@@ -402,6 +476,53 @@ def on_x56_rgb_change(status: dict):
     })
 
 
+_sc_telem_bcast_state = {"ts": 0.0, "connected": None, "rule": ""}
+
+
+def on_sc_telemetry_update(snap: dict):
+    matched = reactive_lighting.evaluate_telemetry(snap)
+    now = time.time()
+    rl_status = reactive_lighting.get_status()
+    cur_rule = rl_status.get("active_rule_id", "")
+    cur_conn = bool(snap.get("connected"))
+    urgent = (
+        cur_conn != _sc_telem_bcast_state["connected"]
+        or cur_rule != _sc_telem_bcast_state["rule"]
+        or bool(snap.get("simulated"))
+        or bool(matched and matched.get("id") in ("player_damage_hit", "vehicle_damage_hit"))
+    )
+    if urgent or (now - _sc_telem_bcast_state["ts"] >= 0.2):
+        _sc_telem_bcast_state["ts"] = now
+        _sc_telem_bcast_state["connected"] = cur_conn
+        _sc_telem_bcast_state["rule"] = cur_rule
+        broadcast_threadsafe({
+            "type": "sc_telemetry_update",
+            "telemetry": snap,
+            "reactive": rl_status,
+        })
+
+
+def on_razer_status_change(status: dict):
+    broadcast_threadsafe({
+        "type": "razer_status",
+        **status
+    })
+
+
+def on_ambilight_status_change(status: dict):
+    broadcast_threadsafe({
+        "type": "ambilight_status",
+        **status
+    })
+
+
+def on_reactive_lighting_change(status: dict):
+    broadcast_threadsafe({
+        "type": "reactive_lighting_status",
+        **status
+    })
+
+
 def on_loops_changed(loops: list[dict]):
     broadcast_threadsafe({
         "type": "active_loops_status",
@@ -430,6 +551,14 @@ async def _broadcast_full_state_after_import(msg: str):
     await hub.broadcast({"type": "voice_settings_updated", "voice_settings": config.get("voice_settings", {})})
     await hub.broadcast({"type": "axis_calibration_updated", "axis_calibration": config.get("axis_calibration", {})})
     await hub.broadcast({"type": "x56_rgb_status", **x56_rgb.get_status()})
+    await hub.broadcast({"type": "razer_status", **razer_chroma.get_status()})
+    await hub.broadcast({"type": "ambilight_status", **philips_ambilight.get_status()})
+    await hub.broadcast({"type": "reactive_lighting_status", **reactive_lighting.get_status()})
+    await hub.broadcast({
+        "type": "sc_telemetry_update",
+        "telemetry": sc_grpc.get_snapshot(),
+        "reactive": reactive_lighting.get_status(),
+    })
     await hub.broadcast({"type": "input_mode_status", **get_input_guard_status()})
     await hub.broadcast({"type": "active_loops_status", "loops": engine.get_active_loops()})
     await hub.broadcast({
@@ -587,6 +716,10 @@ engine.on_profile_select_requested = on_profile_select_requested
 engine.on_loops_changed = on_loops_changed
 led_controller.on_state_change = on_led_state_change
 x56_rgb.on_state_change = on_x56_rgb_change
+razer_chroma.on_status_change = on_razer_status_change
+philips_ambilight.on_status_change = on_ambilight_status_change
+reactive_lighting.on_state_change = on_reactive_lighting_change
+sc_grpc.on_telemetry_update = on_sc_telemetry_update
 sc_monitor.on_state_change = on_sc_process_change
 
 
@@ -681,6 +814,27 @@ async def websocket_endpoint(websocket: WebSocket):
     await websocket.send_text(json.dumps({
         "type": "x56_rgb_status",
         **x56_rgb.get_status()
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "razer_status",
+        **razer_chroma.get_status()
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "ambilight_status",
+        **philips_ambilight.get_status()
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "reactive_lighting_status",
+        **reactive_lighting.get_status()
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "sc_telemetry_update",
+        "telemetry": sc_grpc.refresh_env_status(),
+        "reactive": reactive_lighting.get_status()
     }))
 
     await websocket.send_text(json.dumps({
@@ -1282,6 +1436,18 @@ async def websocket_endpoint(websocket: WebSocket):
                     except Exception:
                         pass
                     try:
+                        razer_chroma.close()
+                    except Exception:
+                        pass
+                    try:
+                        philips_ambilight.close()
+                    except Exception:
+                        pass
+                    try:
+                        sc_grpc.stop()
+                    except Exception:
+                        pass
+                    try:
                         if tray_icon_ref is not None:
                             tray_icon_ref.close_dashboard_windows()
                             tray_icon_ref.cleanup()
@@ -1323,6 +1489,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     sc_live = norm
                     config["star_citizen_live_path"] = norm
                     save_config(config)
+                    sc_grpc.configure(sc_live_dir=sc_live)
                     xml_p = get_actionmaps_path(sc_live)
                     new_diag = diagnose_actionmaps(xml_p)
                     new_diag["sc_live_dir"] = sc_live
@@ -1349,6 +1516,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     sc_live = norm
                     config["star_citizen_live_path"] = norm
                     save_config(config)
+                    sc_grpc.configure(sc_live_dir=sc_live)
                     xml_p = get_actionmaps_path(sc_live)
                     new_diag = diagnose_actionmaps(xml_p)
                     new_diag["sc_live_dir"] = sc_live
@@ -1527,6 +1695,184 @@ async def websocket_endpoint(websocket: WebSocket):
                     "key_hit": "✅ ANTI-DRIFT XML" if ok else "💾 GUARDADO LOCAL"
                 })
 
+            elif msg_type == "set_sc_grpc_config":
+                sc_grpc.configure(
+                    host=data.get("host") if "host" in data else None,
+                    port=data.get("port") if "port" in data else None,
+                    enabled=data.get("enabled") if "enabled" in data else None,
+                )
+                config["sc_grpc_telemetry"] = {
+                    "enabled": sc_grpc.enabled,
+                    "host": sc_grpc.host,
+                    "port": sc_grpc.port,
+                }
+                save_config(config)
+                snap = sc_grpc.refresh_env_status()
+                await hub.broadcast({
+                    "type": "sc_telemetry_update",
+                    "telemetry": snap,
+                    "reactive": reactive_lighting.get_status(),
+                })
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Telemetria SC gRPC: {'ATIVA' if sc_grpc.enabled else 'DESATIVADA'} ({sc_grpc.host}:{sc_grpc.port})",
+                    "key_hit": "📡 gRPC SC",
+                })
+
+            elif msg_type == "enable_sc_grpc_env":
+                want_enable = bool(data.get("enable", True))
+                ok, msg = await asyncio.to_thread(set_sc_grpc_env_enabled, want_enable)
+                snap = sc_grpc.refresh_env_status()
+                await hub.broadcast({
+                    "type": "sc_grpc_env_result",
+                    "ok": ok,
+                    "message": msg,
+                    "env_var": snap.get("env_var", {}),
+                })
+                await hub.broadcast({
+                    "type": "sc_telemetry_update",
+                    "telemetry": snap,
+                    "reactive": reactive_lighting.get_status(),
+                })
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": msg,
+                    "key_hit": "✅ ENV ATIVADA" if ok else "⚠️ AVISO ENV",
+                })
+
+            elif msg_type == "simulate_sc_telemetry":
+                scenario = str(data.get("scenario", "normal") or "normal").strip().lower()
+                snap = sc_grpc.simulate_scenario(scenario)
+                await hub.broadcast({
+                    "type": "sc_telemetry_update",
+                    "telemetry": snap,
+                    "reactive": reactive_lighting.get_status(),
+                })
+                await hub.broadcast({"type": "razer_status", **razer_chroma.get_status()})
+                await hub.broadcast({"type": "ambilight_status", **philips_ambilight.get_status()})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Simulador Telemetria SC: cenário [{scenario.upper()}] disparado",
+                    "key_hit": "🧪 SIM TELEMETRIA",
+                })
+
+            elif msg_type == "set_razer_settings":
+                razer_chroma.update_manual_settings(
+                    enabled=data.get("enabled") if "enabled" in data else None,
+                    style=data.get("style") if "style" in data else None,
+                    color=data.get("color") if "color" in data else None,
+                    secondary_color=data.get("secondary_color") if "secondary_color" in data else None,
+                    brightness=data.get("brightness") if "brightness" in data else None,
+                    speed=data.get("speed") if "speed" in data else None,
+                    sync_other_devices=data.get("sync_other_devices") if "sync_other_devices" in data else None,
+                )
+                config["razer_chroma"] = razer_chroma.export_config()
+                save_config(config)
+                st = razer_chroma.get_status()
+                await hub.broadcast({"type": "razer_status", **st})
+                if data.get("log_event"):
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": f"Razer Chroma: {st['style']} ({st['color']} • {st['brightness']}%)",
+                        "key_hit": "⌨️ RAZER RGB",
+                    })
+
+            elif msg_type == "reconnect_razer":
+                razer_chroma.reconnect_now()
+                st = razer_chroma.get_status()
+                await hub.broadcast({"type": "razer_status", **st})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Razer Chroma SDK: a reconectar a localhost:54235...",
+                    "key_hit": "🔄 RAZER",
+                })
+
+            elif msg_type == "set_ambilight_settings":
+                philips_ambilight.update_manual_settings(
+                    enabled=data.get("enabled") if "enabled" in data else None,
+                    mode=data.get("mode") if "mode" in data else None,
+                    host=data.get("host") if "host" in data else None,
+                    port=data.get("port") if "port" in data else None,
+                    api_key=data.get("api_key") if "api_key" in data else None,
+                    group_id=data.get("group_id") if "group_id" in data else None,
+                    style=data.get("style") if "style" in data else None,
+                    color=data.get("color") if "color" in data else None,
+                    secondary_color=data.get("secondary_color") if "secondary_color" in data else None,
+                    brightness=data.get("brightness") if "brightness" in data else None,
+                    speed=data.get("speed") if "speed" in data else None,
+                )
+                config["philips_ambilight"] = philips_ambilight.export_config()
+                save_config(config)
+                st = philips_ambilight.get_status()
+                await hub.broadcast({"type": "ambilight_status", **st})
+                if data.get("log_event"):
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": f"Philips Ambilight [{st['mode']}]: {st['style']} ({st['color']} • {st['brightness']}%)",
+                        "key_hit": "🖥️ AMBILIGHT",
+                    })
+
+            elif msg_type == "rescan_ambilight":
+                philips_ambilight.rescan_now()
+                st = philips_ambilight.get_status()
+                await hub.broadcast({"type": "ambilight_status", **st})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Philips Ambilight: a procurar monitor Ambiglow USB / LAN / OpenRGB...",
+                    "key_hit": "🔄 PHILIPS",
+                })
+
+            elif msg_type == "set_reactive_lighting_config":
+                reactive_lighting.update_config(
+                    reactive_enabled=data.get("reactive_enabled") if "reactive_enabled" in data else None,
+                    rules=data.get("rules") if isinstance(data.get("rules"), list) else None,
+                )
+                config["reactive_lighting"] = reactive_lighting.export_config()
+                save_config(config)
+                st = reactive_lighting.get_status()
+                await hub.broadcast({"type": "reactive_lighting_status", **st})
+                if data.get("log_event"):
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": f"Regras Reativas de Luz guardadas ({'ATIVAS' if st['reactive_enabled'] else 'PAUSADAS'}).",
+                        "key_hit": "💾 REGRAS LUZ",
+                    })
+
+            elif msg_type == "preview_reactive_rule":
+                rid = str(data.get("rule_id", "") or "").strip()
+                rule = reactive_lighting.preview_rule(rid, duration_sec=4.5)
+                if rule:
+                    await hub.broadcast({"type": "razer_status", **razer_chroma.get_status()})
+                    await hub.broadcast({"type": "ambilight_status", **philips_ambilight.get_status()})
+                    await hub.broadcast({"type": "reactive_lighting_status", **reactive_lighting.get_status()})
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": f"Teste de Regra de Luz: {rule.get('icon', '')} {rule.get('name', rid)} ({rule.get('style')} {rule.get('color')})",
+                        "key_hit": "▶ PREVIEW LUZ",
+                    })
+
+            elif msg_type == "reset_reactive_rules":
+                reactive_lighting.reset_rules_to_default()
+                config["reactive_lighting"] = reactive_lighting.export_config()
+                save_config(config)
+                st = reactive_lighting.get_status()
+                await hub.broadcast({"type": "reactive_lighting_status", **st})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": "Regras de iluminação reativa (danos pessoais/veículo/avisos) restauradas para padrão.",
+                    "key_hit": "🔄 REGRAS PADRÃO",
+                })
+
     except WebSocketDisconnect:
         hub.disconnect(websocket)
     except Exception:
@@ -1637,6 +1983,9 @@ def run_glassmorphism_app():
 
     watcher.start()
     sc_monitor.start()
+    if sc_live:
+        sc_grpc.configure(sc_live_dir=sc_live)
+    sc_grpc.start()
     start_axis_streamer()
     start_focus_watcher()
 

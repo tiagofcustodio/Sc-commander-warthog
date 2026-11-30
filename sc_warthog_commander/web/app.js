@@ -94,13 +94,14 @@ function toggleAudio() {
   }
 }
 
-// Tab Switching & Tactical Topbar Sync (v6.0 — Unified 5 Modules)
+// Tab Switching & Tactical Topbar Sync (v6.3 — 6 Tactical Modules)
 const MODULE_META = {
   dashboard: { code: 'MOD // 01', title: 'Dashboard — Mapa Visual, RGB & Telemetria' },
   matrix:    { code: 'MOD // 02', title: 'Matriz de Teclas & Mapeamentos DirectInput' },
   axes:      { code: 'MOD // 03', title: 'Curvas de Resposta, Slew & Calibração' },
   doctor:    { code: 'MOD // 04', title: 'Auto-Doctor XML & Diagnóstico Star Citizen' },
-  macros:    { code: 'MOD // 05', title: 'Macros c/ Loops & Computador de Bordo AI' }
+  macros:    { code: 'MOD // 05', title: 'Macros c/ Loops & Computador de Bordo AI' },
+  lighting:  { code: 'MOD // 06', title: 'Telemetria SC (gRPC) & Luzes Razer / Philips Ambilight' }
 };
 
 function switchTab(tabId) {
@@ -596,6 +597,26 @@ function handleServerMessage(data) {
 
     case 'mapping_updated':
       onMappingUpdated(data);
+      break;
+
+    case 'sc_telemetry_update':
+      applyScTelemetryUpdate(data);
+      break;
+
+    case 'sc_grpc_env_result':
+      onScGrpcEnvResult(data);
+      break;
+
+    case 'razer_status':
+      applyRazerStatus(data);
+      break;
+
+    case 'ambilight_status':
+      applyAmbilightStatus(data);
+      break;
+
+    case 'reactive_lighting_status':
+      applyReactiveLightingStatus(data);
       break;
   }
 }
@@ -2508,6 +2529,23 @@ function populateConfig(cfg) {
   }
   if (cfg.x56_rgb && typeof cfg.x56_rgb === 'object') {
     applyX56RgbStatus(cfg.x56_rgb);
+  }
+  if (cfg.sc_grpc_telemetry && typeof cfg.sc_grpc_telemetry === 'object') {
+    const chkG = document.getElementById('chk-sc-grpc-enabled');
+    const inpH = document.getElementById('inp-sc-grpc-host');
+    const inpP = document.getElementById('inp-sc-grpc-port');
+    if (chkG && cfg.sc_grpc_telemetry.enabled !== undefined) chkG.checked = !!cfg.sc_grpc_telemetry.enabled;
+    if (inpH && cfg.sc_grpc_telemetry.host) inpH.value = cfg.sc_grpc_telemetry.host;
+    if (inpP && cfg.sc_grpc_telemetry.port) inpP.value = cfg.sc_grpc_telemetry.port;
+  }
+  if (cfg.razer_chroma && typeof cfg.razer_chroma === 'object') {
+    applyRazerStatus({ ...razerState, ...cfg.razer_chroma, manual_style: cfg.razer_chroma.style || razerState.manual_style });
+  }
+  if (cfg.philips_ambilight && typeof cfg.philips_ambilight === 'object') {
+    applyAmbilightStatus({ ...ambilightState, ...cfg.philips_ambilight, manual_style: cfg.philips_ambilight.style || ambilightState.manual_style });
+  }
+  if (cfg.reactive_lighting && typeof cfg.reactive_lighting === 'object') {
+    applyReactiveLightingStatus(cfg.reactive_lighting);
   }
   if (cfg.star_citizen_live_path) {
     const scInp = document.getElementById('sc-live-path-input');
@@ -5722,7 +5760,7 @@ function openUpdatePromptModal(data) {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
 
-  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.2.0').replace(/^v/i, '');
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.3.0').replace(/^v/i, '');
   if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
   if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
   if (stEl) {
@@ -5925,7 +5963,7 @@ function exportCompleteMappingsPDF() {
   const modeLabel = singleModeEnabled
     ? '🔒 Modo Único (Teclas Iguais para Tudo)'
     : (cachedModesSummary.find(p => p.id === currentProfile)?.name || currentProfile);
-  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.2.0').trim();
+  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.3.0').trim();
   const nowStr = new Date().toLocaleString('pt-PT');
 
   const thrImgSrc = document.getElementById('vmap-img-throttle')?.getAttribute('src') || '/x56_throttle.png';
@@ -6126,4 +6164,596 @@ function exportCompleteMappingsPDF() {
   Promise.all(waits).then(() => {
     setTimeout(() => window.print(), 80);
   });
+}
+
+
+// ==============================================================================
+// v6.3 STAR CITIZEN gRPC TELEMETRY (127.0.0.1:2942) + RAZER CHROMA + PHILIPS AMBILIGHT
+// ==============================================================================
+const LIGHT_STYLE_OPTIONS = [
+  { id: 'solid', label: '🎨 Cor Fixa' },
+  { id: 'breathing', label: '🫁 Respirar' },
+  { id: 'wave', label: '🌊 Onda' },
+  { id: 'damage_vignette', label: '💥 Impacto / Dano' },
+  { id: 'quantum_stars', label: '🌌 Quantum Estrelado' },
+  { id: 'radar_sweep', label: '📡 Varredura Radar' },
+  { id: 'reactor_flame', label: '🔥 Chama Reator' },
+  { id: 'health_bar_fkeys', label: '❤️ Barra Vida (F1–F12)' },
+  { id: 'strobe', label: '⚡ Strobe Crítico' },
+  { id: 'police_emergency', label: '🚨 Emergência 2 Cores' },
+  { id: 'rainbow_nebula', label: '🌈 Nebulosa RGB' }
+];
+
+let scTelemetryState = null;
+let razerState = {
+  enabled: true, connected: false, status: 'offline', style: 'health_bar_fkeys',
+  manual_style: 'health_bar_fkeys', color: '#00D2FF', secondary_color: '#0044AA',
+  brightness: 85, speed: 5, sync_other_devices: true, active_rule: 'Manual'
+};
+let ambilightState = {
+  enabled: true, connected: false, status: 'offline', mode: 'auto', backend: 'auto',
+  host: '', port: 1925, group_id: '1', style: 'solid', manual_style: 'solid',
+  color: '#00D2FF', secondary_color: '#003388', brightness: 90, speed: 5, active_rule: 'Manual'
+};
+let reactiveLightingState = {
+  reactive_enabled: true,
+  active_rule_id: '',
+  active_rule_name: 'Modo Manual',
+  rules: []
+};
+
+let _razerSendTimer = null;
+let _ambiSendTimer = null;
+let _reactiveSendTimer = null;
+let _lastRulesStructureSig = '';
+
+function _setBar(barId, valId, pct, defaultClass) {
+  const num = Math.max(0, Math.min(100, Number(pct ?? 0)));
+  const bar = document.getElementById(barId);
+  const val = document.getElementById(valId);
+  if (val) val.textContent = `${Math.round(num)}%`;
+  if (bar) {
+    bar.style.width = `${num}%`;
+    bar.className = 'sc-bar-fill ' + (num <= 25 ? 'danger' : (num <= 50 && defaultClass === 'green' ? 'amber' : defaultClass));
+  }
+}
+
+function applyScTelemetryUpdate(payload) {
+  if (!payload) return;
+  const t = payload.telemetry || payload;
+  scTelemetryState = t;
+
+  if (payload.reactive) {
+    applyReactiveLightingStatus(payload.reactive);
+  }
+
+  const isConn = !!t.connected;
+  const isSim = !!t.simulated;
+
+  // Sidebar pod & nav indicator dot
+  const pod = document.getElementById('pod-sc-grpc');
+  const podTxt = document.getElementById('sc-grpc-pod-text');
+  const navDot = document.getElementById('nav-sc-telem-dot');
+  if (pod && podTxt) {
+    pod.className = isConn ? 'pod-badge online' : (isSim ? 'pod-badge online' : 'pod-badge offline');
+    podTxt.textContent = isConn ? 'gRPC 2942: LIVE' : (isSim ? 'gRPC: SIMULAÇÃO' : 'gRPC 2942: OFFLINE');
+  }
+  if (navDot) {
+    navDot.className = 'nav-live-dot' + (isConn ? ' online' : (isSim ? ' sim' : ''));
+  }
+
+  // Header status badges
+  const pill = document.getElementById('sc-grpc-pill');
+  const msgEl = document.getElementById('sc-grpc-status-msg');
+  const schemaEl = document.getElementById('sc-grpc-schema-badge');
+  const pktsEl = document.getElementById('sc-grpc-packets-badge');
+  if (pill) {
+    if (isConn) {
+      pill.className = 'sc-status-pill online';
+      pill.textContent = '● CONECTADO (LIVE)';
+    } else if (isSim) {
+      pill.className = 'sc-status-pill warn';
+      pill.textContent = '● SIMULAÇÃO ATIVA';
+    } else if (t.status === 'disabled') {
+      pill.className = 'sc-status-pill';
+      pill.textContent = '● DESATIVADO';
+    } else {
+      pill.className = 'sc-status-pill';
+      pill.textContent = '● A AGUARDAR SC';
+    }
+  }
+  if (msgEl && t.message) msgEl.textContent = t.message;
+  if (schemaEl) schemaEl.textContent = t.schema_source || t.endpoint || '127.0.0.1:2942';
+  if (pktsEl) pktsEl.textContent = `${t.packets_received || 0} pkts`;
+
+  // Environment variable GRPC_CLIENT_SERVER_ENABLED status
+  const envPill = document.getElementById('sc-grpc-env-pill');
+  if (envPill && t.env_var) {
+    if (t.env_var.enabled) {
+      envPill.className = 'sc-status-pill online';
+      envPill.textContent = '✅ ENV: GRPC_CLIENT_SERVER_ENABLED=true';
+    } else {
+      envPill.className = 'sc-status-pill warn';
+      envPill.textContent = '⚠️ ENV: DESATIVADA';
+    }
+  }
+
+  // Flight & Environment
+  const fl = t.flight || {};
+  const env = t.environment || {};
+  const spdNum = Number(fl.speed_ms || 0);
+  const spdTxt = spdNum >= 100000 ? `${(spdNum / 1000000).toFixed(1)} Mm/s` : `${Math.round(spdNum)} m/s`;
+  const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  setText('telem-speed', spdTxt);
+  setText('telem-alt', `${Math.round(Number(fl.altitude_m || 0)).toLocaleString('pt-PT')} m`);
+  setText('telem-hdg', `${String(Math.round(Number(fl.heading_deg || 0))).padStart(3, '0')}°`);
+  setText('telem-gforce', `${Number(fl.g_force || 0).toFixed(1)} G`);
+  setText('telem-temp', `${Number(env.external_temp_c ?? 21).toFixed(1)} °C`);
+  setText('telem-rad', `${Number(env.radiation_level || 0).toFixed(1)} REM`);
+  setText('telem-flight-mode', `MODO: ${fl.flight_mode || 'STANDBY'}`);
+
+  const qChip = document.getElementById('telem-quantum-chip');
+  if (qChip) {
+    qChip.textContent = fl.quantum_active ? '🌌 QUANTUM: ATIVO' : 'QUANTUM: OFF';
+    qChip.className = 'sc-mini-chip' + (fl.quantum_active ? ' alert' : '');
+  }
+
+  // Ship Systems
+  const sh = t.ship || {};
+  setText('telem-vehicle-name', sh.in_vehicle ? (sh.vehicle_name || 'Nave / Veículo Ativo') : 'A Pé / Fora da Nave');
+  _setBar('bar-telem-hull', 'val-telem-hull', sh.hull_hp_pct ?? 100, 'green');
+  _setBar('bar-telem-shield', 'val-telem-shield', sh.shield_pct ?? 100, 'cyan');
+  _setBar('bar-telem-fuel', 'val-telem-fuel', sh.fuel_pct ?? 100, 'amber');
+  _setBar('bar-telem-qfuel', 'val-telem-qfuel', sh.quantum_fuel_pct ?? 100, 'purple');
+
+  const setFlag = (id, on, txt) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = 'sc-flag-chip' + (on ? ' on' : '');
+    if (txt) el.textContent = txt;
+  };
+  setFlag('flag-power', !!sh.power_on);
+  setFlag('flag-gear', !!sh.landing_gear_down);
+  setFlag('flag-lights', !!sh.lights_on);
+  setFlag('flag-doors', !!sh.doors_open);
+  setFlag('flag-vtol', !!sh.vtol_on);
+  setFlag('flag-cm', (sh.countermeasures_decoy > 0 || sh.countermeasures_noise > 0), `🛡️ CM ${sh.countermeasures_decoy || 0}/${sh.countermeasures_noise || 0}`);
+
+  const warnRow = document.getElementById('telem-warnings-row');
+  if (warnRow) {
+    const warns = Array.isArray(sh.warnings) ? sh.warnings : [];
+    const badges = [];
+    if (sh.taking_vehicle_damage) badges.push('<span class="sc-mini-chip alert">💥 DANO NO VEÍCULO!</span>');
+    const warnLabels = {
+      missile_lock: '🚀 MÍSSIL TRAVADO',
+      hull_damage: '🛠️ DANO CASCO',
+      shield_down: '🛡️ ESCUDOS EM BAIXO',
+      low_fuel: '⛽ COMBUSTÍVEL BAIXO',
+      master_warning: '⚠️ MASTER WARNING'
+    };
+    warns.forEach(w => {
+      const lbl = warnLabels[String(w).toLowerCase()] || `⚠️ ${String(w).toUpperCase()}`;
+      badges.push(`<span class="sc-mini-chip alert">${_pdfEscapeHtml(lbl)}</span>`);
+    });
+    warnRow.innerHTML = badges.length ? badges.join('') : '<span class="sc-mini-chip ok">✅ Sem alertas ativos</span>';
+  }
+
+  // Player Vitals
+  const pl = t.player || {};
+  _setBar('bar-telem-health', 'val-telem-health', pl.health_pct ?? 100, 'green');
+  _setBar('bar-telem-oxygen', 'val-telem-oxygen', pl.oxygen_pct ?? 100, 'cyan');
+  _setBar('bar-telem-hunger', 'val-telem-hunger', pl.hunger_pct ?? 100, 'amber');
+  _setBar('bar-telem-thirst', 'val-telem-thirst', pl.thirst_pct ?? 100, 'cyan');
+  setText('telem-balance', `${Number(pl.balance_auec || 0).toLocaleString('pt-PT')} aUEC`);
+
+  const pState = document.getElementById('telem-player-state');
+  if (pState) {
+    if (pl.taking_player_damage || pl.bleeding) {
+      pState.textContent = '🩸 DANO PESSOAL!';
+      pState.style.color = '#ff3b5c';
+    } else if (Number(pl.health_pct ?? 100) <= 40) {
+      pState.textContent = '⚠️ CRÍTICO';
+      pState.style.color = 'var(--mil-amber)';
+    } else {
+      pState.textContent = 'NOMINAL';
+      pState.style.color = 'var(--mil-green)';
+    }
+  }
+}
+
+function saveScGrpcConfig() {
+  const enabled = !!document.getElementById('chk-sc-grpc-enabled')?.checked;
+  const host = (document.getElementById('inp-sc-grpc-host')?.value || '127.0.0.1').trim() || '127.0.0.1';
+  const port = parseInt(document.getElementById('inp-sc-grpc-port')?.value || '2942', 10) || 2942;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'set_sc_grpc_config', enabled, host, port }));
+  }
+}
+
+function toggleScGrpcEnvVar(enable) {
+  initAudio();
+  playCockpitSound('chirp');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'enable_sc_grpc_env', enable: !!enable }));
+  }
+}
+
+function onScGrpcEnvResult(data) {
+  if (!data) return;
+  playCockpitSound(data.ok ? 'chirp' : 'alert');
+  alert((data.ok ? '✅ ' : '⚠️ ') + (data.message || 'Variável atualizada.'));
+}
+
+function simulateScTelemetry(scenario) {
+  initAudio();
+  playCockpitSound(scenario === 'normal' || scenario === 'on_foot' ? 'chirp' : 'alert');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'simulate_sc_telemetry', scenario }));
+  }
+}
+
+// ---------------- RAZER CHROMA UI ----------------
+function applyRazerStatus(data) {
+  if (!data) return;
+  razerState = { ...razerState, ...data };
+
+  const pill = document.getElementById('razer-status-pill');
+  const msg = document.getElementById('razer-status-msg');
+  if (pill) {
+    if (razerState.status === 'ready') {
+      pill.className = 'sc-status-pill online';
+      pill.textContent = '● CHROMA SDK ATIVO';
+    } else if (razerState.status === 'disabled') {
+      pill.className = 'sc-status-pill';
+      pill.textContent = '● DESATIVADO';
+    } else {
+      pill.className = 'sc-status-pill warn';
+      pill.textContent = '● SYNAPSE OFFLINE';
+    }
+  }
+  if (msg && razerState.message) msg.textContent = razerState.message;
+
+  const chkEn = document.getElementById('chk-razer-enabled');
+  const chkSync = document.getElementById('chk-razer-sync-all');
+  const selSty = document.getElementById('sel-razer-style');
+  const inpCol = document.getElementById('inp-razer-color');
+  const inpSec = document.getElementById('inp-razer-sec');
+  const lblHex = document.getElementById('lbl-razer-hex');
+  const slBr = document.getElementById('sl-razer-br');
+  const lblBr = document.getElementById('lbl-razer-br');
+  const slSpd = document.getElementById('sl-razer-spd');
+  const lblSpd = document.getElementById('lbl-razer-spd');
+  const ruleLbl = document.getElementById('razer-active-rule-lbl');
+  const strip = document.getElementById('razer-preview-strip');
+
+  if (chkEn) chkEn.checked = !!razerState.enabled;
+  if (chkSync) chkSync.checked = !!razerState.sync_other_devices;
+  if (selSty && razerState.manual_style) selSty.value = razerState.manual_style;
+  if (inpCol && razerState.color && document.activeElement !== inpCol) inpCol.value = razerState.color;
+  if (inpSec && razerState.secondary_color && document.activeElement !== inpSec) inpSec.value = razerState.secondary_color;
+  if (lblHex) lblHex.textContent = (razerState.color || '#00D2FF').toUpperCase();
+  if (slBr && document.activeElement !== slBr) slBr.value = razerState.brightness ?? 85;
+  if (lblBr) lblBr.textContent = `${razerState.brightness ?? 85}%`;
+  if (slSpd && document.activeElement !== slSpd) slSpd.value = razerState.speed ?? 5;
+  if (lblSpd) lblSpd.textContent = String(razerState.speed ?? 5);
+  if (ruleLbl) ruleLbl.textContent = `Ativo: ${razerState.active_rule || 'Manual'} (${razerState.style || 'solid'})`;
+  if (strip) {
+    const c1 = razerState.color || '#00D2FF';
+    const c2 = razerState.secondary_color || '#0044AA';
+    strip.style.background = `linear-gradient(90deg, ${c1}cc, ${c2}cc)`;
+    strip.style.boxShadow = `0 0 18px ${c1}55`;
+  }
+}
+
+function sendRazerSettings(immediate = false, logEvent = false) {
+  const payload = {
+    type: 'set_razer_settings',
+    enabled: !!document.getElementById('chk-razer-enabled')?.checked,
+    sync_other_devices: !!document.getElementById('chk-razer-sync-all')?.checked,
+    style: document.getElementById('sel-razer-style')?.value || 'health_bar_fkeys',
+    color: (document.getElementById('inp-razer-color')?.value || '#00D2FF').toUpperCase(),
+    secondary_color: (document.getElementById('inp-razer-sec')?.value || '#0044AA').toUpperCase(),
+    brightness: parseInt(document.getElementById('sl-razer-br')?.value || '85', 10),
+    speed: parseInt(document.getElementById('sl-razer-spd')?.value || '5', 10),
+    log_event: !!logEvent
+  };
+  document.getElementById('lbl-razer-hex') && (document.getElementById('lbl-razer-hex').textContent = payload.color);
+  document.getElementById('lbl-razer-br') && (document.getElementById('lbl-razer-br').textContent = `${payload.brightness}%`);
+  document.getElementById('lbl-razer-spd') && (document.getElementById('lbl-razer-spd').textContent = String(payload.speed));
+  const strip = document.getElementById('razer-preview-strip');
+  if (strip) {
+    strip.style.background = `linear-gradient(90deg, ${payload.color}cc, ${payload.secondary_color}cc)`;
+    strip.style.boxShadow = `0 0 18px ${payload.color}55`;
+  }
+
+  const dispatch = () => {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+  };
+  if (_razerSendTimer) { clearTimeout(_razerSendTimer); _razerSendTimer = null; }
+  if (immediate) dispatch(); else _razerSendTimer = setTimeout(dispatch, 80);
+}
+
+function reconnectRazer() {
+  initAudio();
+  playCockpitSound('chirp');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'reconnect_razer' }));
+  }
+}
+
+// ---------------- PHILIPS AMBILIGHT / AMBIGLOW UI ----------------
+function onAmbilightModeUiChange() {
+  const mode = document.getElementById('sel-ambi-mode')?.value || 'auto';
+  const lanRow = document.getElementById('ambi-lan-row');
+  if (lanRow) {
+    lanRow.style.display = (mode === 'hid_lamparray' || mode === 'openrgb') ? 'none' : 'flex';
+  }
+}
+
+function applyAmbilightStatus(data) {
+  if (!data) return;
+  ambilightState = { ...ambilightState, ...data };
+
+  const pill = document.getElementById('ambilight-status-pill');
+  const msg = document.getElementById('ambilight-status-msg');
+  if (pill) {
+    if (ambilightState.status === 'ready') {
+      pill.className = 'sc-status-pill online';
+      pill.textContent = `● ${(ambilightState.backend || 'PHILIPS').toUpperCase()} ATIVO`;
+    } else if (ambilightState.status === 'disabled') {
+      pill.className = 'sc-status-pill';
+      pill.textContent = '● DESATIVADO';
+    } else {
+      pill.className = 'sc-status-pill warn';
+      pill.textContent = '● A PROCURAR MONITOR';
+    }
+  }
+  if (msg && ambilightState.message) msg.textContent = ambilightState.message;
+
+  const chkEn = document.getElementById('chk-ambi-enabled');
+  const selMode = document.getElementById('sel-ambi-mode');
+  const inpHost = document.getElementById('inp-ambi-host');
+  const inpPort = document.getElementById('inp-ambi-port');
+  const inpGrp = document.getElementById('inp-ambi-group');
+  const selSty = document.getElementById('sel-ambi-style');
+  const inpCol = document.getElementById('inp-ambi-color');
+  const inpSec = document.getElementById('inp-ambi-sec');
+  const lblHex = document.getElementById('lbl-ambi-hex');
+  const slBr = document.getElementById('sl-ambi-br');
+  const lblBr = document.getElementById('lbl-ambi-br');
+  const slSpd = document.getElementById('sl-ambi-spd');
+  const lblSpd = document.getElementById('lbl-ambi-spd');
+  const ruleLbl = document.getElementById('ambilight-active-rule-lbl');
+  const bkLbl = document.getElementById('ambilight-backend-lbl');
+  const bezel = document.getElementById('ambilight-preview-bezel');
+
+  if (chkEn) chkEn.checked = !!ambilightState.enabled;
+  if (selMode && ambilightState.mode) selMode.value = ambilightState.mode;
+  if (inpHost && document.activeElement !== inpHost) inpHost.value = ambilightState.host || '';
+  if (inpPort && document.activeElement !== inpPort) inpPort.value = ambilightState.port || 1925;
+  if (inpGrp && document.activeElement !== inpGrp) inpGrp.value = ambilightState.group_id || '1';
+  if (selSty && ambilightState.manual_style) selSty.value = ambilightState.manual_style;
+  if (inpCol && ambilightState.color && document.activeElement !== inpCol) inpCol.value = ambilightState.color;
+  if (inpSec && ambilightState.secondary_color && document.activeElement !== inpSec) inpSec.value = ambilightState.secondary_color;
+  if (lblHex) lblHex.textContent = (ambilightState.color || '#00D2FF').toUpperCase();
+  if (slBr && document.activeElement !== slBr) slBr.value = ambilightState.brightness ?? 90;
+  if (lblBr) lblBr.textContent = `${ambilightState.brightness ?? 90}%`;
+  if (slSpd && document.activeElement !== slSpd) slSpd.value = ambilightState.speed ?? 5;
+  if (lblSpd) lblSpd.textContent = String(ambilightState.speed ?? 5);
+  if (ruleLbl) ruleLbl.textContent = `Ativo: ${ambilightState.active_rule || 'Manual'} (${ambilightState.style || 'solid'})`;
+  if (bkLbl) bkLbl.textContent = `Protocolo: ${ambilightState.backend || ambilightState.mode || 'auto'}`;
+  if (bezel) {
+    const c1 = ambilightState.color || '#00D2FF';
+    const c2 = ambilightState.secondary_color || '#003388';
+    bezel.style.background = `linear-gradient(135deg, ${c1}, ${c2})`;
+    bezel.style.boxShadow = `0 0 24px ${c1}88`;
+  }
+  onAmbilightModeUiChange();
+}
+
+function sendAmbilightSettings(immediate = false, logEvent = false) {
+  const apiKeyVal = (document.getElementById('inp-ambi-apikey')?.value || '').trim();
+  const payload = {
+    type: 'set_ambilight_settings',
+    enabled: !!document.getElementById('chk-ambi-enabled')?.checked,
+    mode: document.getElementById('sel-ambi-mode')?.value || 'auto',
+    host: (document.getElementById('inp-ambi-host')?.value || '').trim(),
+    port: parseInt(document.getElementById('inp-ambi-port')?.value || '1925', 10) || 1925,
+    group_id: (document.getElementById('inp-ambi-group')?.value || '1').trim() || '1',
+    style: document.getElementById('sel-ambi-style')?.value || 'solid',
+    color: (document.getElementById('inp-ambi-color')?.value || '#00D2FF').toUpperCase(),
+    secondary_color: (document.getElementById('inp-ambi-sec')?.value || '#003388').toUpperCase(),
+    brightness: parseInt(document.getElementById('sl-ambi-br')?.value || '90', 10),
+    speed: parseInt(document.getElementById('sl-ambi-spd')?.value || '5', 10),
+    log_event: !!logEvent
+  };
+  if (apiKeyVal) payload.api_key = apiKeyVal;
+
+  document.getElementById('lbl-ambi-hex') && (document.getElementById('lbl-ambi-hex').textContent = payload.color);
+  document.getElementById('lbl-ambi-br') && (document.getElementById('lbl-ambi-br').textContent = `${payload.brightness}%`);
+  document.getElementById('lbl-ambi-spd') && (document.getElementById('lbl-ambi-spd').textContent = String(payload.speed));
+  const bezel = document.getElementById('ambilight-preview-bezel');
+  if (bezel) {
+    bezel.style.background = `linear-gradient(135deg, ${payload.color}, ${payload.secondary_color})`;
+    bezel.style.boxShadow = `0 0 24px ${payload.color}88`;
+  }
+
+  const dispatch = () => {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+  };
+  if (_ambiSendTimer) { clearTimeout(_ambiSendTimer); _ambiSendTimer = null; }
+  if (immediate) dispatch(); else _ambiSendTimer = setTimeout(dispatch, 80);
+}
+
+function rescanAmbilight() {
+  initAudio();
+  playCockpitSound('chirp');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'rescan_ambilight' }));
+  }
+}
+
+// ---------------- REACTIVE RULES EDITOR (PERSONAL DAMAGE / VEHICLE DAMAGE / ETC.) ----------------
+function applyReactiveLightingStatus(data) {
+  if (!data) return;
+  reactiveLightingState = {
+    ...reactiveLightingState,
+    ...data,
+    rules: Array.isArray(data.rules) ? data.rules : reactiveLightingState.rules
+  };
+
+  const chk = document.getElementById('chk-reactive-master');
+  if (chk) chk.checked = !!reactiveLightingState.reactive_enabled;
+
+  const badge = document.getElementById('reactive-active-rule-badge');
+  if (badge) {
+    badge.textContent = `Ativa: ${reactiveLightingState.active_rule_name || 'Modo Manual'}`;
+  }
+
+  // Evita recriar DOM se o utilizador estiver a arrastar um seletor de cor; apenas destaca a linha ativa!
+  const sig = JSON.stringify(reactiveLightingState.rules.map(r => [
+    r.id, r.enabled, r.threshold, r.color, r.secondary_color, r.style, r.speed, r.brightness, r.targets
+  ]));
+  const activeTag = document.activeElement?.tagName;
+  const editingInside = document.getElementById('reactive-rules-list')?.contains(document.activeElement);
+  if (sig !== _lastRulesStructureSig && !(editingInside && (activeTag === 'INPUT' || activeTag === 'SELECT'))) {
+    _lastRulesStructureSig = sig;
+    renderReactiveRulesList();
+  } else {
+    document.querySelectorAll('.reactive-rule-row').forEach(row => {
+      row.classList.toggle('active-now', row.dataset.ruleId === reactiveLightingState.active_rule_id);
+    });
+  }
+}
+
+function renderReactiveRulesList() {
+  const cont = document.getElementById('reactive-rules-list');
+  if (!cont) return;
+  const rules = reactiveLightingState.rules || [];
+  if (!rules.length) {
+    cont.innerHTML = '<div style="font-size:11.5px; color:var(--text-dim); padding:10px;">A carregar regras de iluminação reativa...</div>';
+    return;
+  }
+
+  cont.innerHTML = rules.map((r, idx) => {
+    const isAct = r.id === reactiveLightingState.active_rule_id;
+    const styleOpts = LIGHT_STYLE_OPTIONS.map(opt =>
+      `<option value="${opt.id}" ${opt.id === r.style ? 'selected' : ''}>${opt.label}</option>`
+    ).join('');
+    const thrHtml = r.has_threshold
+      ? `<div style="display:flex; align-items:center; gap:3px;" title="Limiar para disparar esta regra">
+           <input type="number" class="form-input" style="width:52px; padding:3px 5px; font-size:11px; text-align:right;" value="${r.threshold}" min="1" max="100" onchange="onReactiveRuleFieldChanged('${r.id}', 'threshold', Number(this.value))">
+           <span style="font-family:var(--font-mono); font-size:10px; color:var(--text-dim);">${_pdfEscapeHtml(r.threshold_unit || '%')}</span>
+         </div>`
+      : `<span style="font-family:var(--font-mono); font-size:10px; color:var(--text-dim); text-align:center;">AUTO</span>`;
+    const tgt = r.targets || {};
+
+    return `
+      <div class="reactive-rule-row ${isAct ? 'active-now' : ''} ${r.enabled ? '' : 'disabled'}" data-rule-id="${r.id}" style="border-left-color: ${r.color};">
+        <div style="display:flex; flex-direction:column; align-items:center; gap:2px;">
+          <input type="checkbox" ${r.enabled ? 'checked' : ''} onchange="onReactiveRuleFieldChanged('${r.id}', 'enabled', this.checked)" title="Ativar/Desativar regra" style="accent-color:var(--sc-cyan); cursor:pointer;">
+          <span style="font-family:var(--font-mono); font-size:9px; color:var(--text-dim);">#${idx + 1}</span>
+        </div>
+
+        <div class="reactive-rule-meta">
+          <div class="reactive-rule-name"><span>${_pdfEscapeHtml(r.icon || '⚡')}</span><span>${_pdfEscapeHtml(r.name)}</span></div>
+          <div class="reactive-rule-desc">${_pdfEscapeHtml(r.description || '')}</div>
+        </div>
+
+        ${thrHtml}
+
+        <div style="display:flex; align-items:center; gap:4px;" title="Cor Primária e Cor Secundária">
+          <input type="color" class="x56-color-input" value="${r.color}" onchange="onReactiveRuleFieldChanged('${r.id}', 'color', this.value.toUpperCase())" title="Cor Primária">
+          <input type="color" class="x56-color-input" value="${r.secondary_color || '#001133'}" onchange="onReactiveRuleFieldChanged('${r.id}', 'secondary_color', this.value.toUpperCase())" title="Cor Secundária">
+        </div>
+
+        <select class="form-input" style="padding:3px 6px; font-size:11px;" onchange="onReactiveRuleFieldChanged('${r.id}', 'style', this.value)">
+          ${styleOpts}
+        </select>
+
+        <div style="display:flex; flex-direction:column; gap:2px; font-family:var(--font-mono); font-size:9.5px; color:var(--text-secondary);">
+          <label style="display:flex; align-items:center; justify-content:space-between; gap:4px;">
+            <span>☀️ ${r.brightness}%</span>
+            <input type="range" min="10" max="100" value="${r.brightness}" style="width:62px;" onchange="onReactiveRuleFieldChanged('${r.id}', 'brightness', Number(this.value))">
+          </label>
+          <label style="display:flex; align-items:center; justify-content:space-between; gap:4px;">
+            <span>⚡ V${r.speed}</span>
+            <input type="range" min="1" max="10" value="${r.speed}" style="width:62px;" onchange="onReactiveRuleFieldChanged('${r.id}', 'speed', Number(this.value))">
+          </label>
+        </div>
+
+        <div class="reactive-targets-wrap">
+          <label class="reactive-target-chk" title="Aplicar ao Teclado Razer Chroma">
+            <input type="checkbox" ${tgt.razer ? 'checked' : ''} onchange="onReactiveRuleTargetChanged('${r.id}', 'razer', this.checked)">⌨️ RZ
+          </label>
+          <label class="reactive-target-chk" title="Aplicar ao Monitor Philips Ambilight">
+            <input type="checkbox" ${tgt.ambilight ? 'checked' : ''} onchange="onReactiveRuleTargetChanged('${r.id}', 'ambilight', this.checked)">🖥️ PH
+          </label>
+          <label class="reactive-target-chk" title="Aplicar ao HOTAS Logitech X56 RGB">
+            <input type="checkbox" ${tgt.x56 ? 'checked' : ''} onchange="onReactiveRuleTargetChanged('${r.id}', 'x56', this.checked)">🕹️ X56
+          </label>
+        </div>
+
+        <button type="button" class="btn-secondary" style="padding:4px 8px; font-size:10.5px;" onclick="previewReactiveRule('${r.id}')" title="Testar esta regra agora no teclado Razer, monitor Philips e X56">▶ Testar</button>
+      </div>`;
+  }).join('');
+}
+
+function _persistReactiveLightingConfig(immediate = false, logEvent = false) {
+  const dispatch = () => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
+        type: 'set_reactive_lighting_config',
+        reactive_enabled: !!reactiveLightingState.reactive_enabled,
+        rules: reactiveLightingState.rules,
+        log_event: !!logEvent
+      }));
+    }
+  };
+  if (_reactiveSendTimer) { clearTimeout(_reactiveSendTimer); _reactiveSendTimer = null; }
+  if (immediate) dispatch(); else _reactiveSendTimer = setTimeout(dispatch, 120);
+}
+
+function onReactiveMasterToggle(enabled) {
+  initAudio();
+  playCockpitSound('chirp');
+  reactiveLightingState.reactive_enabled = !!enabled;
+  _persistReactiveLightingConfig(true, true);
+}
+
+function onReactiveRuleFieldChanged(ruleId, field, value) {
+  const rule = (reactiveLightingState.rules || []).find(r => r.id === ruleId);
+  if (!rule) return;
+  rule[field] = value;
+  if (field === 'color' || field === 'enabled' || field === 'brightness' || field === 'speed') {
+    _lastRulesStructureSig = '';
+    renderReactiveRulesList();
+  }
+  _persistReactiveLightingConfig(false, false);
+}
+
+function onReactiveRuleTargetChanged(ruleId, targetKey, checked) {
+  const rule = (reactiveLightingState.rules || []).find(r => r.id === ruleId);
+  if (!rule) return;
+  if (!rule.targets) rule.targets = { razer: true, ambilight: true, x56: false };
+  rule.targets[targetKey] = !!checked;
+  _persistReactiveLightingConfig(true, false);
+}
+
+function previewReactiveRule(ruleId) {
+  initAudio();
+  playCockpitSound('chirp');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'preview_reactive_rule', rule_id: ruleId }));
+  }
+}
+
+function resetReactiveRules() {
+  if (!confirm('Restaurar todas as regras de luz reativas (danos pessoais, danos de veículos, mísseis, quantum, etc.) para as predefinições?')) return;
+  initAudio();
+  playCockpitSound('chirp');
+  _lastRulesStructureSig = '';
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'reset_reactive_rules' }));
+  }
 }

@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 from typing import Optional
 from warthog_constants import DEFAULT_SC_MAPPINGS
 from input_sender import normalize_modifiers
+from reactive_lighting import DEFAULT_REACTIVE_RULES, merge_reactive_rules
 
 
 def get_resource_dir() -> str:
@@ -145,6 +146,41 @@ DEFAULT_X56_RGB = {
     },
 }
 
+DEFAULT_SC_GRPC_TELEMETRY = {
+    "enabled": True,
+    "host": "127.0.0.1",
+    "port": 2942,
+}
+
+DEFAULT_RAZER_CHROMA = {
+    "enabled": True,
+    "sync_other_devices": True,
+    "style": "health_bar_fkeys",
+    "color": "#00D2FF",
+    "secondary_color": "#0044AA",
+    "brightness": 85,
+    "speed": 5,
+}
+
+DEFAULT_PHILIPS_AMBILIGHT = {
+    "enabled": True,
+    "mode": "auto",
+    "host": "",
+    "port": 1925,
+    "api_key": "",
+    "group_id": "1",
+    "style": "solid",
+    "color": "#00D2FF",
+    "secondary_color": "#003388",
+    "brightness": 90,
+    "speed": 5,
+}
+
+DEFAULT_REACTIVE_LIGHTING = {
+    "reactive_enabled": True,
+    "rules": copy.deepcopy(DEFAULT_REACTIVE_RULES),
+}
+
 DEFAULT_CONFIG = {
     "star_citizen_live_path": DEFAULT_SC_PATH,
     "pulse_hold_ms": 60,
@@ -159,6 +195,10 @@ DEFAULT_CONFIG = {
     "afterburner_auto_boost": False,
     "throttle_led_brightness": 3,
     "x56_rgb": DEFAULT_X56_RGB,
+    "sc_grpc_telemetry": DEFAULT_SC_GRPC_TELEMETRY,
+    "razer_chroma": DEFAULT_RAZER_CHROMA,
+    "philips_ambilight": DEFAULT_PHILIPS_AMBILIGHT,
+    "reactive_lighting": DEFAULT_REACTIVE_LIGHTING,
     "curve_type": "expo",
     "curve_exponent": 1.8,
     "split_throttle_mode": "speed_limiter",
@@ -200,7 +240,15 @@ def _merge_defaults(data: dict) -> dict:
     if not isinstance(data, dict):
         return merged
     for k, v in data.items():
-        if k in ("x56_rgb", "voice_settings", "axis_calibration") and isinstance(v, dict):
+        if k in (
+            "x56_rgb",
+            "voice_settings",
+            "axis_calibration",
+            "sc_grpc_telemetry",
+            "razer_chroma",
+            "philips_ambilight",
+            "reactive_lighting",
+        ) and isinstance(v, dict):
             base = copy.deepcopy(merged.get(k, {}))
             if k == "x56_rgb":
                 pcols = dict(base.get("profile_colors", {}))
@@ -214,6 +262,9 @@ def _merge_defaults(data: dict) -> dict:
                         ax_base = dict(base.get(axis_k, DEFAULT_AXIS_CALIBRATION["x"]))
                         ax_base.update(axis_v)
                         base[axis_k] = ax_base
+            elif k == "reactive_lighting":
+                base["reactive_enabled"] = bool(v.get("reactive_enabled", base.get("reactive_enabled", True)))
+                base["rules"] = merge_reactive_rules(v.get("rules"))
             else:
                 base.update(v)
             merged[k] = base
@@ -527,6 +578,18 @@ def export_config_to_xml(cfg: dict, app_version: str = "6.0.0") -> str:
                     "note": str(st.get("note", "") or ""),
                 },
             )
+
+    # 9. Telemetria SC gRPC + Razer Chroma + Philips Ambilight + Regras Reativas
+    tl_el = ET.SubElement(root, "TelemetryLightingConfig")
+    tl_el.text = json.dumps(
+        {
+            "sc_grpc_telemetry": cfg.get("sc_grpc_telemetry") or DEFAULT_SC_GRPC_TELEMETRY,
+            "razer_chroma": cfg.get("razer_chroma") or DEFAULT_RAZER_CHROMA,
+            "philips_ambilight": cfg.get("philips_ambilight") or DEFAULT_PHILIPS_AMBILIGHT,
+            "reactive_lighting": cfg.get("reactive_lighting") or DEFAULT_REACTIVE_LIGHTING,
+        },
+        ensure_ascii=False,
+    )
 
     if hasattr(ET, "indent"):
         ET.indent(root, space="  ")
@@ -1083,6 +1146,18 @@ def import_config_from_xml(xml_str: str, base_config: Optional[dict] = None) -> 
                 "steps": steps,
             }
         parsed["macros"] = macros_dict
+
+    # 9. Telemetria SC gRPC + Razer Chroma + Philips Ambilight + Regras Reativas
+    tl_el = root.find("TelemetryLightingConfig")
+    if tl_el is not None and (tl_el.text or "").strip():
+        try:
+            tl_data = json.loads(tl_el.text)
+            if isinstance(tl_data, dict):
+                for tk in ("sc_grpc_telemetry", "razer_chroma", "philips_ambilight", "reactive_lighting"):
+                    if isinstance(tl_data.get(tk), dict):
+                        parsed[tk] = tl_data[tk]
+        except Exception:
+            pass
 
     return _merge_defaults(parsed)
 

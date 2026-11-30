@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AEGIS // HOTAS SC Commander v6.2.0 — UEE MIL-GLASS</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.2.0">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.2.0">
+  <title>AEGIS // HOTAS SC Commander v6.3.0 — UEE MIL-GLASS</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.3.0">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.3.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.2.0">
+  <link rel="stylesheet" href="style.css?v=6.3.0">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>HOTAS MFD</h1>
-          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.2.0</span>
+          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.3.0</span>
         </div>
       </div>
 
@@ -52,6 +52,11 @@
           <button class="tab-btn" onclick="switchTab('macros')">
             <span class="nav-idx">05</span>
             <span>Macros & Voz AI</span>
+          </button>
+          <button class="tab-btn" onclick="switchTab('lighting')">
+            <span class="nav-idx">06</span>
+            <span>Telemetria SC & Luzes</span>
+            <span id="nav-sc-telem-dot" class="nav-live-dot" title="Estado gRPC Star Citizen"></span>
           </button>
         </nav>
       </div>
@@ -88,6 +93,10 @@
         <div id="pod-sc-proc" class="pod-badge offline">
           <div class="orb"></div>
           <span id="sc-proc-text">SC.EXE: FECHADO</span>
+        </div>
+        <div id="pod-sc-grpc" class="pod-badge offline" onclick="switchTab('lighting')" title="API Local gRPC Star Citizen (127.0.0.1:2942) — Clica para abrir">
+          <div class="orb"></div>
+          <span id="sc-grpc-pod-text">gRPC 2942: OFFLINE</span>
         </div>
         <div id="pod-stick" class="pod-badge offline" onclick="rescanHardware()" title="Clique para re-escanear hardware">
           <div class="orb"></div>
@@ -864,6 +873,350 @@
           </div>
         </div>
 
+        <!-- ================================================================ -->
+        <!-- TAB 06: STAR CITIZEN gRPC TELEMETRY + RAZER CHROMA & PHILIPS AMBILIGHT -->
+        <!-- ================================================================ -->
+        <div id="tab-lighting" class="tab-content">
+          <div class="sc-lighting-shell">
+
+            <!-- SECÇÃO 1: API LOCAL gRPC STAR CITIZEN (127.0.0.1:2942) + HUD AO VIVO -->
+            <div class="glass-panel hud-brackets sc-telem-panel">
+              <div class="sc-panel-top-row">
+                <div>
+                  <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">📡 API Local gRPC Star Citizen (127.0.0.1:2942) — Telemetria em Tempo Real</div>
+                  <div id="sc-grpc-status-msg" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); margin-top: 3px;">
+                    A aguardar servidor local gRPC do Star Citizen (read-only, zero leitura de memória, 100% compatível com EAC)...
+                  </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span id="sc-grpc-pill" class="sc-status-pill offline">● OFFLINE</span>
+                  <span id="sc-grpc-schema-badge" class="mil-stamp" style="font-size: 10px;">gRPC 127.0.0.1:2942</span>
+                  <span id="sc-grpc-packets-badge" class="mil-stamp" style="font-size: 10px;">0 pkts</span>
+                </div>
+              </div>
+
+              <!-- BARRA DE ATIVAÇÃO GRPC_CLIENT_SERVER_ENABLED + ENDPOINT -->
+              <div class="sc-grpc-setup-bar">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <label class="sc-inline-toggle">
+                    <input type="checkbox" id="chk-sc-grpc-enabled" checked onchange="saveScGrpcConfig()">
+                    <span>Escutar gRPC</span>
+                  </label>
+                  <input type="text" id="inp-sc-grpc-host" class="form-input" value="127.0.0.1" style="width: 112px; padding: 4px 8px; font-size: 11px;" onchange="saveScGrpcConfig()" title="Endereço local gRPC">
+                  <input type="number" id="inp-sc-grpc-port" class="form-input" value="2942" min="1" max="65535" style="width: 72px; padding: 4px 8px; font-size: 11px;" onchange="saveScGrpcConfig()" title="Porta local gRPC (padrão 2942)">
+                  <span id="sc-grpc-env-pill" class="sc-status-pill warn">ENV: A VERIFICAR...</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <button type="button" id="btn-enable-sc-grpc-env" class="btn-glow" style="padding: 5px 12px; font-size: 11px;" onclick="toggleScGrpcEnvVar(true)" title="Executa setx GRPC_CLIENT_SERVER_ENABLED true no Windows">⚡ Ativar GRPC_CLIENT_SERVER_ENABLED=true</button>
+                  <button type="button" id="btn-disable-sc-grpc-env" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="toggleScGrpcEnvVar(false)" title="Desativar variável de ambiente">Desativar ENV</button>
+                </div>
+              </div>
+
+              <div class="sc-grpc-info-note">
+                <span><strong>4.10.3 (LIVE):</strong> Modo <em>read-only</em> (sem ler memória nem interferir com EAC). Ativa acima (<code>setx GRPC_CLIENT_SERVER_ENABLED true</code>) e reinicia o <strong>RSI Launcher</strong> e o jogo. Alguns campos (ex.: Quantum fuel / parte dos escudos) ainda podem surgir incompletos na 4.10.3.</span>
+                <span><strong>5.0 (PTU):</strong> A versão bidirecional (<code>server.game.telemetry.enabled 1</code>) foi recentemente desativada num patch do PTU; o Commander lê automaticamente o stream gRPC assim que o jogo o abre.</span>
+              </div>
+
+              <!-- 3 COLUNAS DE TELEMETRIA AO VIVO (VOO & AMBIENTE | SISTEMAS DA NAVE | VITAIS DO PILOTO) -->
+              <div class="sc-telem-grid">
+                <!-- VOO & AMBIENTE -->
+                <div class="sc-telem-card">
+                  <div class="sc-telem-card-title">🛫 VOO &amp; AMBIENTE</div>
+                  <div class="sc-kv-grid">
+                    <div class="sc-kv"><span>Velocidade</span><strong id="telem-speed">0 m/s</strong></div>
+                    <div class="sc-kv"><span>Altitude</span><strong id="telem-alt">0 m</strong></div>
+                    <div class="sc-kv"><span>Rumo (HDG)</span><strong id="telem-hdg">000°</strong></div>
+                    <div class="sc-kv"><span>Força G</span><strong id="telem-gforce">0.0 G</strong></div>
+                    <div class="sc-kv"><span>Temp. Externa</span><strong id="telem-temp">21.0 °C</strong></div>
+                    <div class="sc-kv"><span>Radiação</span><strong id="telem-rad">0.0 REM</strong></div>
+                  </div>
+                  <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                    <span id="telem-flight-mode" class="sc-mini-chip">MODO: STANDBY</span>
+                    <span id="telem-quantum-chip" class="sc-mini-chip">QUANTUM: OFF</span>
+                  </div>
+                </div>
+
+                <!-- SISTEMAS DA NAVE / VEÍCULO -->
+                <div class="sc-telem-card amber">
+                  <div class="sc-telem-card-title">
+                    <span>🛸 SISTEMAS DA NAVE / VEÍCULO</span>
+                    <span id="telem-vehicle-name" style="color: var(--mil-amber); font-size: 10px;">A Pé / Standby</span>
+                  </div>
+                  <div class="sc-bar-row">
+                    <span>Casco (Hull)</span>
+                    <div class="sc-bar-track"><div id="bar-telem-hull" class="sc-bar-fill green" style="width: 100%;"></div></div>
+                    <strong id="val-telem-hull">100%</strong>
+                  </div>
+                  <div class="sc-bar-row">
+                    <span>Escudos</span>
+                    <div class="sc-bar-track"><div id="bar-telem-shield" class="sc-bar-fill cyan" style="width: 100%;"></div></div>
+                    <strong id="val-telem-shield">100%</strong>
+                  </div>
+                  <div class="sc-bar-row">
+                    <span>Combustível H₂</span>
+                    <div class="sc-bar-track"><div id="bar-telem-fuel" class="sc-bar-fill amber" style="width: 100%;"></div></div>
+                    <strong id="val-telem-fuel">100%</strong>
+                  </div>
+                  <div class="sc-bar-row">
+                    <span>Quantum / Armas</span>
+                    <div class="sc-bar-track"><div id="bar-telem-qfuel" class="sc-bar-fill purple" style="width: 100%;"></div></div>
+                    <strong id="val-telem-qfuel">100%</strong>
+                  </div>
+                  <div class="sc-ship-flags-row" id="telem-ship-flags">
+                    <span id="flag-power" class="sc-flag-chip on">⚡ PWR</span>
+                    <span id="flag-gear" class="sc-flag-chip">🛞 TREM</span>
+                    <span id="flag-lights" class="sc-flag-chip">💡 LUZES</span>
+                    <span id="flag-doors" class="sc-flag-chip">🚪 PORTAS</span>
+                    <span id="flag-vtol" class="sc-flag-chip">🚁 VTOL</span>
+                    <span id="flag-cm" class="sc-flag-chip">🛡️ CM 0/0</span>
+                  </div>
+                  <div id="telem-warnings-row" class="sc-warnings-row">
+                    <span class="sc-mini-chip ok">✅ Sem alertas ativos</span>
+                  </div>
+                </div>
+
+                <!-- VITAIS DO PILOTO -->
+                <div class="sc-telem-card green">
+                  <div class="sc-telem-card-title">
+                    <span>❤️ VITAIS DO PILOTO</span>
+                    <span id="telem-player-state" style="color: var(--mil-green); font-size: 10px;">NOMINAL</span>
+                  </div>
+                  <div class="sc-bar-row">
+                    <span>Saúde (HP)</span>
+                    <div class="sc-bar-track"><div id="bar-telem-health" class="sc-bar-fill green" style="width: 100%;"></div></div>
+                    <strong id="val-telem-health">100%</strong>
+                  </div>
+                  <div class="sc-bar-row">
+                    <span>Oxigénio (O₂)</span>
+                    <div class="sc-bar-track"><div id="bar-telem-oxygen" class="sc-bar-fill cyan" style="width: 100%;"></div></div>
+                    <strong id="val-telem-oxygen">100%</strong>
+                  </div>
+                  <div class="sc-bar-row">
+                    <span>Fome</span>
+                    <div class="sc-bar-track"><div id="bar-telem-hunger" class="sc-bar-fill amber" style="width: 100%;"></div></div>
+                    <strong id="val-telem-hunger">100%</strong>
+                  </div>
+                  <div class="sc-bar-row">
+                    <span>Sede</span>
+                    <div class="sc-bar-track"><div id="bar-telem-thirst" class="sc-bar-fill cyan" style="width: 100%;"></div></div>
+                    <strong id="val-telem-thirst">100%</strong>
+                  </div>
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-family: var(--font-mono); font-size: 11px; padding: 5px 8px; background: rgba(4,9,15,0.65); border: 1px solid rgba(72,220,255,0.16);">
+                    <span style="color: var(--text-secondary);">Saldo Carteira:</span>
+                    <strong id="telem-balance" style="color: var(--mil-amber);">0 aUEC</strong>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SIMULADOR DE CENÁRIOS PARA TESTAR RAZER + PHILIPS AMBILIGHT SEM ENTRAR NO SC -->
+              <div class="sc-sim-bar">
+                <span style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">🧪 SIMULAR TELEMETRIA (TESTAR LUZES AGORA):</span>
+                <button type="button" class="x56-preset-chip" style="border-color: rgba(255,0,34,0.6); color: #ff6b81;" onclick="simulateScTelemetry('player_damage')">🩸 Dano Pessoal</button>
+                <button type="button" class="x56-preset-chip" style="border-color: rgba(255,59,0,0.6); color: #ff9466;" onclick="simulateScTelemetry('vehicle_damage')">💥 Dano Nave</button>
+                <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('missile_warning')">🚀 Alerta Míssil</button>
+                <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('low_shields')">🛡️ Escudos Baixos</button>
+                <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('low_oxygen')">🫁 O₂ Baixo</button>
+                <button type="button" class="x56-preset-chip" style="border-color: rgba(57,255,20,0.5); color: #86efac;" onclick="simulateScTelemetry('radiation')">☢️ Radiação</button>
+                <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('low_fuel')">⛽ Combustível</button>
+                <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('quantum')">🌌 Quantum</button>
+                <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('on_foot')">🚶 A Pé</button>
+                <button type="button" class="x56-preset-chip" style="border-color: rgba(56,226,157,0.55); color: var(--mil-green);" onclick="simulateScTelemetry('normal')">✅ Normal</button>
+              </div>
+            </div>
+
+            <!-- SECÇÃO 2: HARDWARE RGB — RAZER CHROMA + MONITOR PHILIPS AMBILIGHT -->
+            <div class="sc-hw-lighting-grid">
+
+              <!-- CARD A: TECLADO RAZER CHROMA (SDK REST 54235) -->
+              <div id="card-razer-chroma" class="glass-panel hud-brackets sc-hw-card">
+                <div class="sc-panel-top-row">
+                  <div>
+                    <div class="deck-section-title" style="margin: 0; font-size: 13px;">⌨️ Teclado Razer Chroma (6×22 Per-Key SDK)</div>
+                    <div id="razer-status-msg" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">A procurar Razer Synapse Chroma SDK (porta 54235)...</div>
+                  </div>
+                  <span id="razer-status-pill" class="sc-status-pill offline">● OFFLINE</span>
+                </div>
+
+                <!-- Visual mini-preview do teclado Razer -->
+                <div class="razer-preview-strip" id="razer-preview-strip">
+                  <span id="razer-active-rule-lbl" style="font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: #fff; text-shadow: 0 1px 4px #000;">Modo: Manual</span>
+                  <span style="font-family: var(--font-mono); font-size: 9.5px; color: rgba(255,255,255,0.85);">F1–F12: Vida/Casco • 1–0: Escudos/O₂</span>
+                </div>
+
+                <div class="sc-hw-controls-grid">
+                  <label class="sc-inline-toggle">
+                    <input type="checkbox" id="chk-razer-enabled" checked onchange="sendRazerSettings(true)">
+                    <span>Ativar Razer Chroma</span>
+                  </label>
+                  <label class="sc-inline-toggle">
+                    <input type="checkbox" id="chk-razer-sync-all" checked onchange="sendRazerSettings(true)">
+                    <span>Sincronizar Rato/Headset/Tapete</span>
+                  </label>
+                </div>
+
+                <div class="sc-hw-controls-grid">
+                  <div class="form-group">
+                    <label>Estilo / Modo de Luz Manual:</label>
+                    <select id="sel-razer-style" class="form-input" onchange="sendRazerSettings(true)">
+                      <option value="health_bar_fkeys">❤️ Barra Vida/Escudos (F1–F12 + 1–0)</option>
+                      <option value="solid">🎨 Cor Fixa (Sólida)</option>
+                      <option value="breathing">🫁 Respirar (Breathing)</option>
+                      <option value="wave">🌊 Onda Espacial</option>
+                      <option value="damage_vignette">💥 Alerta de Impacto / Dano</option>
+                      <option value="quantum_stars">🌌 Quantum Estrelado</option>
+                      <option value="radar_sweep">📡 Varredura de Radar</option>
+                      <option value="reactor_flame">🔥 Chama do Reator</option>
+                      <option value="strobe">⚡ Strobe Crítico</option>
+                      <option value="police_emergency">🚨 Emergência (2 Cores)</option>
+                      <option value="rainbow_nebula">🌈 Nebulosa RGB</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Cores (Primária / Secundária):</label>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                      <input type="color" id="inp-razer-color" class="x56-color-input" value="#00D2FF" oninput="sendRazerSettings(false)">
+                      <input type="color" id="inp-razer-sec" class="x56-color-input" value="#0044AA" oninput="sendRazerSettings(false)">
+                      <span id="lbl-razer-hex" style="font-family: var(--font-mono); font-size: 11px; color: var(--sc-cyan);">#00D2FF</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sc-hw-controls-grid">
+                  <div class="form-group">
+                    <label>Brilho: <strong id="lbl-razer-br" style="color: #fff;">85%</strong></label>
+                    <input type="range" id="sl-razer-br" min="0" max="100" value="85" oninput="sendRazerSettings(false)">
+                  </div>
+                  <div class="form-group">
+                    <label>Velocidade: <strong id="lbl-razer-spd" style="color: #fff;">5</strong></label>
+                    <input type="range" id="sl-razer-spd" min="1" max="10" value="5" oninput="sendRazerSettings(false)">
+                  </div>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span style="font-size: 10.5px; color: var(--text-dim);">Requer Razer Synapse 3/4 com módulo Chroma Connect ativo.</span>
+                  <div style="display: flex; gap: 6px;">
+                    <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="reconnectRazer()">🔄 Reconectar</button>
+                    <button type="button" class="btn-glow" style="padding: 4px 12px; font-size: 11px;" onclick="sendRazerSettings(true, true)">▶ Aplicar</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- CARD B: MONITOR PHILIPS AMBILIGHT / AMBIGLOW -->
+              <div id="card-philips-ambilight" class="glass-panel hud-brackets sc-hw-card">
+                <div class="sc-panel-top-row">
+                  <div>
+                    <div class="deck-section-title" style="margin: 0; font-size: 13px;">🖥️ Monitor Philips Ambilight / Ambiglow</div>
+                    <div id="ambilight-status-msg" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">A procurar Monitor Philips USB HID LampArray / JointSpace / Hue / OpenRGB...</div>
+                  </div>
+                  <span id="ambilight-status-pill" class="sc-status-pill offline">● OFFLINE</span>
+                </div>
+
+                <!-- Pré-visualização de halo Ambilight 4 zonas -->
+                <div id="ambilight-preview-bezel" class="ambilight-preview-bezel">
+                  <div class="ambilight-preview-screen">
+                    <span id="ambilight-active-rule-lbl" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">Philips Ambiglow • Manual</span>
+                    <span id="ambilight-backend-lbl" style="font-family: var(--font-mono); font-size: 9.5px; color: var(--text-dim);">Modo: Automático</span>
+                  </div>
+                </div>
+
+                <div class="sc-hw-controls-grid">
+                  <label class="sc-inline-toggle">
+                    <input type="checkbox" id="chk-ambi-enabled" checked onchange="sendAmbilightSettings(true)">
+                    <span>Ativar Philips Ambilight</span>
+                  </label>
+                  <div class="form-group" style="margin: 0;">
+                    <select id="sel-ambi-mode" class="form-input" style="font-size: 11px; padding: 4px 8px;" onchange="onAmbilightModeUiChange(); sendAmbilightSettings(true)">
+                      <option value="auto">🔄 Automático (USB HID ➔ LAN ➔ OpenRGB)</option>
+                      <option value="hid_lamparray">🔌 Philips Evnia / Ambiglow USB (HID LampArray)</option>
+                      <option value="jointspace">🌐 Philips Ambilight LAN (JointSpace IP:1925)</option>
+                      <option value="hue_bridge">💡 Philips Hue Bridge (IP + API Key)</option>
+                      <option value="openrgb">🌈 OpenRGB SDK Local (127.0.0.1:6742)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- Campos opcionais LAN / Hue (visíveis quando JointSpace, Hue ou Auto) -->
+                <div id="ambi-lan-row" class="sc-ambi-lan-row">
+                  <input type="text" id="inp-ambi-host" class="form-input" placeholder="IP Monitor/TV/Bridge (opcional, ex: 192.168.1.50)" style="flex: 1.4; min-width: 165px; font-size: 11px; padding: 4px 8px;" onchange="sendAmbilightSettings(true)">
+                  <input type="number" id="inp-ambi-port" class="form-input" value="1925" placeholder="Porta" style="width: 68px; font-size: 11px; padding: 4px 6px;" onchange="sendAmbilightSettings(true)" title="Porta JointSpace (1925)">
+                  <input type="text" id="inp-ambi-apikey" class="form-input" placeholder="Hue API Key (só p/ Hue)" style="flex: 1; min-width: 120px; font-size: 11px; padding: 4px 8px;" onchange="sendAmbilightSettings(true)">
+                  <input type="text" id="inp-ambi-group" class="form-input" value="1" placeholder="Grp" style="width: 46px; font-size: 11px; padding: 4px 6px;" onchange="sendAmbilightSettings(true)" title="ID do Grupo Hue (ex: 1)">
+                </div>
+
+                <div class="sc-hw-controls-grid">
+                  <div class="form-group">
+                    <label>Estilo / Modo de Luz Manual:</label>
+                    <select id="sel-ambi-style" class="form-input" onchange="sendAmbilightSettings(true)">
+                      <option value="solid">🎨 Halo Fixo (Cor Sólida)</option>
+                      <option value="breathing">🫁 Respirar Suave</option>
+                      <option value="damage_vignette">💥 Vinheta de Dano / Impacto</option>
+                      <option value="quantum_stars">🌌 Brilho Quantum Estrelado</option>
+                      <option value="wave">🌊 Onda Perimetral (4 Zonas)</option>
+                      <option value="radar_sweep">📡 Rotação Radar (4 Zonas)</option>
+                      <option value="reactor_flame">🔥 Chama Reator</option>
+                      <option value="health_bar_fkeys">❤️ Cor Dinâmica de Saúde/Casco</option>
+                      <option value="strobe">⚡ Alerta Strobe</option>
+                      <option value="police_emergency">🚨 Emergência Esquerda/Direita</option>
+                      <option value="rainbow_nebula">🌈 Nebulosa Perimetral RGB</option>
+                    </select>
+                  </div>
+                  <div class="form-group">
+                    <label>Cores Ambilight (Primária / Secundária):</label>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                      <input type="color" id="inp-ambi-color" class="x56-color-input" value="#00D2FF" oninput="sendAmbilightSettings(false)">
+                      <input type="color" id="inp-ambi-sec" class="x56-color-input" value="#003388" oninput="sendAmbilightSettings(false)">
+                      <span id="lbl-ambi-hex" style="font-family: var(--font-mono); font-size: 11px; color: var(--sc-cyan);">#00D2FF</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="sc-hw-controls-grid">
+                  <div class="form-group">
+                    <label>Brilho: <strong id="lbl-ambi-br" style="color: #fff;">90%</strong></label>
+                    <input type="range" id="sl-ambi-br" min="0" max="100" value="90" oninput="sendAmbilightSettings(false)">
+                  </div>
+                  <div class="form-group">
+                    <label>Velocidade: <strong id="lbl-ambi-spd" style="color: #fff;">5</strong></label>
+                    <input type="range" id="sl-ambi-spd" min="1" max="10" value="5" oninput="sendAmbilightSettings(false)">
+                  </div>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <span style="font-size: 10.5px; color: var(--text-dim);">Evnia USB: liga cabo USB Upstream (desativa Windows Dynamic Lighting se conflituar).</span>
+                  <div style="display: flex; gap: 6px;">
+                    <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="rescanAmbilight()">🔄 Escanear</button>
+                    <button type="button" class="btn-glow" style="padding: 4px 12px; font-size: 11px;" onclick="sendAmbilightSettings(true, true)">▶ Aplicar</button>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+
+            <!-- SECÇÃO 3: REGRAS DE ILUMINAÇÃO REATIVA PERSONALIZÁVEIS (DANOS PESSOAIS, VEÍCULOS, AVISOS, ETC.) -->
+            <div class="glass-panel hud-brackets sc-rules-panel">
+              <div class="sc-panel-top-row" style="margin-bottom: 10px;">
+                <div>
+                  <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">🎨 Personalização de Luzes por Estado &amp; Danos (Pessoais / Veículos / Avisos)</div>
+                  <div style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
+                    Personaliza a cor, o estilo de luz, a velocidade, o brilho, o limiar (%) e em quais dispositivos cada evento dispara (ordenado por prioridade de cima para baixo).
+                  </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                  <label class="sc-inline-toggle master">
+                    <input type="checkbox" id="chk-reactive-master" checked onchange="onReactiveMasterToggle(this.checked)">
+                    <span>⚡ Luzes Reativas Ativas</span>
+                  </label>
+                  <span id="reactive-active-rule-badge" class="mil-stamp" style="color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">Ativa: Modo Manual</span>
+                  <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);" onclick="resetReactiveRules()">🔄 Restaurar Padrões</button>
+                </div>
+              </div>
+
+              <div id="reactive-rules-list" class="reactive-rules-list"></div>
+            </div>
+
+          </div>
+        </div>
+
       </main>
     </div>
   </div>
@@ -1130,7 +1483,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.2.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.3.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -1156,6 +1509,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.2.0"></script>
+  <script src="app.js?v=6.3.0"></script>
 </body>
 </html>
