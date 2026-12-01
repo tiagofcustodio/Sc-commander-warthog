@@ -94,14 +94,16 @@ function toggleAudio() {
   }
 }
 
-// Tab Switching & Tactical Topbar Sync (v6.3 — 6 Tactical Modules)
+// Tab Switching & Tactical Topbar Sync (v6.4 — 8 Tactical Modules)
 const MODULE_META = {
   dashboard: { code: 'MOD // 01', title: 'Dashboard — Mapa Visual, RGB & Telemetria' },
   matrix:    { code: 'MOD // 02', title: 'Matriz de Teclas & Mapeamentos DirectInput' },
   axes:      { code: 'MOD // 03', title: 'Curvas de Resposta, Slew & Calibração' },
   doctor:    { code: 'MOD // 04', title: 'Auto-Doctor XML & Diagnóstico Star Citizen' },
   macros:    { code: 'MOD // 05', title: 'Macros c/ Loops & Computador de Bordo AI' },
-  lighting:  { code: 'MOD // 06', title: 'Telemetria SC (gRPC) & Luzes Razer / Philips Ambilight' }
+  telemetry: { code: 'MOD // 06', title: 'Telemetria SC (gRPC) — mobiGlas Health & Environment' },
+  lighting:  { code: 'MOD // 07', title: 'Luzes RGB Razer Chroma & Monitor Philips Ambilight' },
+  inventory: { code: 'MOD // 08', title: 'Inventário — Módulo Star Inventory (mobiGlas)' }
 };
 
 function switchTab(tabId) {
@@ -127,6 +129,8 @@ function switchTab(tabId) {
 
   if (tabId === 'axes') {
     drawCurveCanvas();
+  } else if (tabId === 'inventory') {
+    renderStarInventory();
   }
 }
 
@@ -6386,16 +6390,161 @@ function applyScTelemetryUpdate(payload) {
   }
 
   const pState = document.getElementById('telem-player-state');
+  const hpVal = Math.max(0, Math.min(100, Number(pl.health_pct ?? 100)));
+  const o2Val = Math.max(0, Math.min(100, Number(pl.oxygen_pct ?? 100)));
+  const bodyTemp = Number(pl.body_temp_c ?? 36.5);
+  const hrBpm = Math.max(30, Math.min(200, Number(pl.heart_rate_bpm ?? 60)));
+  const intoxVal = Math.max(0, Math.min(100, Number(pl.intoxication_level ?? 0)));
+  const isDmg = !!(pl.taking_player_damage || pl.bleeding);
+  const isHeal = !!pl.healing;
+
   if (pState) {
-    if (pl.taking_player_damage || pl.bleeding) {
+    if (isDmg) {
       pState.textContent = '🩸 DANO PESSOAL!';
-      pState.style.color = '#ff3b5c';
-    } else if (Number(pl.health_pct ?? 100) <= 40) {
+      pState.style.color = '#ff5b77';
+    } else if (isHeal) {
+      pState.textContent = '💚 A CURAR';
+      pState.style.color = 'var(--mil-green)';
+    } else if (hpVal <= 40) {
       pState.textContent = '⚠️ CRÍTICO';
       pState.style.color = 'var(--mil-amber)';
     } else {
       pState.textContent = 'NOMINAL';
-      pState.style.color = 'var(--mil-green)';
+      pState.style.color = '#6ef3ff';
+    }
+  }
+
+  // --- MOBIGLAS HEALTH PANEL (IMAGEM 1) ---
+  setText('mg-hp-corner', String(Math.round(hpVal)));
+  setText('mg-val-health', `${Math.round(hpVal)}%`);
+  setText('mg-val-bodytemp', `${Math.round(bodyTemp)}°C`);
+  setText('mg-val-hr', `${Math.round(hrBpm)} bpm`);
+  setText('mg-val-o2', `${Math.round(o2Val)}%`);
+  setText('mg-val-intox', `${Math.round(intoxVal)}%`);
+  setText('mg-actor-role-tag', pl.crew_role || pl.locomotion || 'ON_FOOT');
+
+  const ringHp = document.getElementById('mg-ring-health');
+  if (ringHp) {
+    const circ = 144.51;
+    ringHp.style.strokeDashoffset = String((circ * (1 - hpVal / 100)).toFixed(2));
+    ringHp.style.stroke = isDmg ? '#ff2a55' : (hpVal <= 35 ? '#ff5b77' : (hpVal <= 60 ? '#ffaa22' : '#f56ca8'));
+  }
+  const tileHp = document.getElementById('mg-tile-health');
+  if (tileHp) tileHp.classList.toggle('alert', isDmg || hpVal <= 35);
+
+  const tempPtr = document.getElementById('mg-temp-pointer');
+  if (tempPtr) {
+    // Mapeia 33°C..41°C para Y=44 (frio/azul) até Y=12 (febre/rosa)
+    const normT = Math.max(0, Math.min(1, (bodyTemp - 33) / 8));
+    const yPos = (44 - normT * 32).toFixed(1);
+    tempPtr.setAttribute('y1', yPos);
+    tempPtr.setAttribute('y2', yPos);
+  }
+
+  const ecgPath = document.getElementById('mg-ecg-path');
+  if (ecgPath) {
+    const beatSec = Math.max(0.45, Math.min(1.9, 60 / hrBpm));
+    ecgPath.style.animationDuration = `${beatSec.toFixed(2)}s`;
+  }
+
+  const ringO2 = document.getElementById('mg-ring-o2');
+  if (ringO2) {
+    ringO2.style.strokeDashoffset = String((116 * (1 - o2Val / 100)).toFixed(2));
+  }
+  const tileO2 = document.getElementById('mg-tile-o2');
+  if (tileO2) tileO2.classList.toggle('alert', o2Val <= 30);
+
+  const ringIntox = document.getElementById('mg-ring-intox');
+  if (ringIntox) {
+    ringIntox.style.strokeDashoffset = String((116 * (1 - intoxVal / 100)).toFixed(2));
+  }
+
+  const holoStage = document.getElementById('mg-holo-stage');
+  const holoStatus = document.getElementById('mg-holo-status-lbl');
+  if (holoStage) {
+    holoStage.classList.remove('state-damage', 'state-healing', 'state-low');
+    if (isDmg) {
+      holoStage.classList.add('state-damage');
+      if (holoStatus) holoStatus.textContent = 'STATUS: TRAUMA / DANO';
+    } else if (isHeal) {
+      holoStage.classList.add('state-healing');
+      if (holoStatus) holoStatus.textContent = 'STATUS: REGENERAÇÃO';
+    } else if (hpVal <= 40) {
+      holoStage.classList.add('state-low');
+      if (holoStatus) holoStatus.textContent = 'STATUS: SAÚDE BAIXA';
+    } else {
+      if (holoStatus) holoStatus.textContent = 'STATUS: NOMINAL';
+    }
+  }
+
+  // --- MOBIGLAS ENVIRONMENT PANEL (IMAGEM 2) ---
+  const gravNum = Number(env.gravity_g ?? 1.0);
+  const okAtmEnv = env.breathable_atmosphere !== false;
+  const pressAtm = Math.max(0, Number(env.pressure_atm ?? 1.0));
+  const pressHpa = Math.round(pressAtm * 1013.25);
+  const extTemp = Number(env.external_temp_c ?? 20.0);
+  const radVal = Math.max(0, Number(env.radiation_level ?? 0.0));
+
+  setText('mg-env-gravity', `${gravNum.toFixed(2)} G`);
+  const atmEl = document.getElementById('mg-env-atm');
+  const lungsSvg = document.getElementById('mg-env-lungs-svg');
+  if (atmEl) {
+    atmEl.textContent = okAtmEnv ? 'SAFE' : 'UNSAFE';
+    atmEl.className = 'mg-env-val ' + (okAtmEnv ? 'safe' : 'danger');
+  }
+  if (lungsSvg) {
+    lungsSvg.setAttribute('fill', okAtmEnv ? '#ffffff' : '#ff5b77');
+  }
+
+  setText('mg-env-pressure', `${pressHpa} HPA`);
+  const arcPress = document.getElementById('mg-arc-pressure');
+  if (arcPress) {
+    const pFrac = Math.max(0.04, Math.min(1, pressAtm / 1.5));
+    arcPress.style.strokeDashoffset = String((60 * (1 - pFrac)).toFixed(1));
+  }
+
+  const envTempEl = document.getElementById('mg-env-temp');
+  if (envTempEl) {
+    envTempEl.textContent = `${Math.round(extTemp)}°C`;
+    envTempEl.className = 'mg-env-val' + (extTemp >= 85 || extTemp <= -85 ? ' danger' : (extTemp >= 55 || extTemp <= -30 ? ' warn' : ''));
+  }
+  const arcTemp = document.getElementById('mg-arc-temp');
+  if (arcTemp) {
+    const tFrac = Math.max(0.05, Math.min(1, (extTemp + 100) / 200));
+    arcTemp.style.strokeDashoffset = String((60 * (1 - tFrac)).toFixed(1));
+    const tick = document.getElementById('mg-temp-tick');
+    if (tick) {
+      const yTick = (50 - tFrac * 36).toFixed(1);
+      tick.setAttribute('y1', yTick);
+      tick.setAttribute('y2', yTick);
+    }
+  }
+
+  const envRadEl = document.getElementById('mg-env-rad');
+  if (envRadEl) {
+    envRadEl.textContent = `${radVal === 0 ? '0' : radVal.toFixed(1)} R/s`;
+    envRadEl.className = 'mg-env-val' + (radVal >= 0.5 ? ' danger' : (radVal > 0 ? ' warn' : ''));
+  }
+  const arcRad = document.getElementById('mg-arc-rad');
+  if (arcRad) {
+    const rFrac = Math.max(0.06, Math.min(1, radVal / 5.0));
+    arcRad.style.strokeDashoffset = String((60 * (1 - rFrac)).toFixed(1));
+  }
+
+  const envSum = document.getElementById('mg-env-summary');
+  if (envSum) {
+    if (radVal >= 0.5) {
+      envSum.textContent = '☢️ ALERTA RADIAÇÃO';
+      envSum.style.color = '#ff5b77';
+    } else if (!okAtmEnv) {
+      envSum.textContent = '⚠️ SEM ATMOSFERA RESPIRÁVEL';
+      envSum.style.color = '#ff5b77';
+    } else if (extTemp >= 85 || extTemp <= -85) {
+      envSum.textContent = '🌡️ TEMPERATURA EXTREMA';
+      envSum.style.color = 'var(--mil-amber)';
+    } else {
+      envSum.textContent = 'ATMOSFERA ESTÁVEL';
+      envSum.style.color = 'rgba(165, 226, 250, 0.85)';
     }
   }
 }
@@ -6911,3 +7060,250 @@ function resetReactiveRules() {
     ws.send(JSON.stringify({ type: 'reset_reactive_rules' }));
   }
 }
+
+// ==============================================================================
+// TAB 08: STAR INVENTORY MODULE (PRONTO PARA INTEGRAÇÃO DO PROJETO STAR INVENTORY)
+// ==============================================================================
+const SI_STORAGE_KEY = 'sc_commander_star_inventory_v1';
+const SI_CAT_META = {
+  armor:     { icon: '🛡️', label: 'Armadura' },
+  weapon:    { icon: '🔫', label: 'Arma FPS' },
+  ammo:      { icon: '🎯', label: 'Munição' },
+  medical:   { icon: '💉', label: 'Médico' },
+  ship_part: { icon: '⚙️', label: 'Comp. Nave' },
+  cargo:     { icon: '📦', label: 'Carga / Loot' }
+};
+const SI_LOC_LABELS = {
+  equipped: '🧍 Equipado / Mochila',
+  local:    '🏙️ Armazém Local',
+  ship:     '🛸 Carga da Nave'
+};
+
+let starInventoryState = {
+  items: [],
+  loadout: {},
+  category: 'all',
+  source: 'local'
+};
+
+function _loadStarInventory() {
+  try {
+    const raw = localStorage.getItem(SI_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.items)) {
+        starInventoryState.items = parsed.items;
+        starInventoryState.loadout = parsed.loadout || {};
+      }
+    }
+  } catch (e) {}
+}
+
+function _saveStarInventory() {
+  try {
+    localStorage.setItem(SI_STORAGE_KEY, JSON.stringify({
+      items: starInventoryState.items,
+      loadout: starInventoryState.loadout
+    }));
+  } catch (e) {}
+}
+
+function toggleStarInventoryAddForm() {
+  const f = document.getElementById('si-add-form');
+  if (!f) return;
+  const nowHidden = f.classList.toggle('hidden');
+  f.style.display = nowHidden ? 'none' : 'grid';
+  if (!nowHidden) {
+    const inp = document.getElementById('si-new-name');
+    if (inp) inp.focus();
+  }
+}
+
+function setStarInventoryCategory(cat, btnEl) {
+  starInventoryState.category = cat || 'all';
+  document.querySelectorAll('#si-cat-pills .si-cat-pill').forEach(b => b.classList.remove('active'));
+  if (btnEl) btnEl.classList.add('active');
+  renderStarInventory();
+}
+
+function addStarInventoryItem() {
+  const nameEl = document.getElementById('si-new-name');
+  const name = (nameEl?.value || '').trim();
+  if (!name) return;
+  const cat = document.getElementById('si-new-cat')?.value || 'cargo';
+  const loc = document.getElementById('si-new-loc')?.value || 'local';
+  const qty = Math.max(1, parseInt(document.getElementById('si-new-qty')?.value || '1', 10) || 1);
+  const val = Math.max(0, parseInt(document.getElementById('si-new-val')?.value || '0', 10) || 0);
+  starInventoryState.items.unshift({
+    id: 'si_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    name,
+    category: cat,
+    location: loc,
+    quantity: qty,
+    value_auec: val,
+    updated_at: new Date().toISOString()
+  });
+  _saveStarInventory();
+  if (nameEl) nameEl.value = '';
+  playCockpitSound('chirp');
+  renderStarInventory();
+}
+
+function removeStarInventoryItem(itemId) {
+  starInventoryState.items = starInventoryState.items.filter(it => it.id !== itemId);
+  _saveStarInventory();
+  playCockpitSound('click');
+  renderStarInventory();
+}
+
+function exportStarInventoryJson() {
+  const payload = JSON.stringify({
+    version: '1.0',
+    exported_at: new Date().toISOString(),
+    loadout: starInventoryState.loadout,
+    items: starInventoryState.items
+  }, null, 2);
+  const blob = new Blob([payload], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'star_inventory_export.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
+function importStarInventoryJson(inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(String(reader.result || '{}'));
+      const list = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
+      if (list.length) {
+        starInventoryState.items = list.map((it, idx) => ({
+          id: it.id || `imp_${Date.now()}_${idx}`,
+          name: String(it.name || it.item_name || 'Item'),
+          category: SI_CAT_META[it.category] ? it.category : 'cargo',
+          location: SI_LOC_LABELS[it.location] ? it.location : 'local',
+          quantity: Math.max(1, parseInt(it.quantity || it.qty || 1, 10) || 1),
+          value_auec: Math.max(0, parseInt(it.value_auec || it.price || 0, 10) || 0)
+        }));
+      }
+      if (data.loadout && typeof data.loadout === 'object') {
+        starInventoryState.loadout = { ...data.loadout };
+      }
+      starInventoryState.source = 'star_inventory_json';
+      _saveStarInventory();
+      renderStarInventory();
+      playCockpitSound('chirp');
+    } catch (e) {
+      alert('⚠️ Ficheiro JSON inválido para Star Inventory.');
+    }
+    inputEl.value = '';
+  };
+  reader.readAsText(file);
+}
+
+function renderStarInventory() {
+  const grid = document.getElementById('si-items-grid');
+  if (!grid) return;
+
+  const q = (document.getElementById('si-search-input')?.value || '').trim().toLowerCase();
+  const locFilter = document.getElementById('si-location-filter')?.value || 'all';
+  const catFilter = starInventoryState.category || 'all';
+
+  // Atualiza slots de equipamento do piloto
+  document.querySelectorAll('#si-loadout-slots [data-slot]').forEach(el => {
+    const slotKey = el.getAttribute('data-slot');
+    const val = starInventoryState.loadout?.[slotKey];
+    if (val) {
+      el.textContent = String(val);
+      el.classList.remove('empty');
+    } else {
+      el.textContent = 'Aguardando Star Inventory';
+      el.classList.add('empty');
+    }
+  });
+
+  const filtered = starInventoryState.items.filter(it => {
+    if (catFilter !== 'all' && it.category !== catFilter) return false;
+    if (locFilter !== 'all' && it.location !== locFilter) return false;
+    if (q && !`${it.name} ${it.location} ${it.category}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  const totalQty = starInventoryState.items.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0);
+  const totalVal = starInventoryState.items.reduce((acc, it) => acc + ((Number(it.quantity) || 1) * (Number(it.value_auec) || 0)), 0);
+  const countEl = document.getElementById('si-total-count');
+  const valEl = document.getElementById('si-total-value');
+  const sumEl = document.getElementById('si-filter-summary');
+  if (countEl) countEl.textContent = `${totalQty} ITENS`;
+  if (valEl) valEl.textContent = `${totalVal.toLocaleString('pt-PT')} aUEC`;
+  if (sumEl) sumEl.textContent = locFilter === 'all' ? 'TODOS OS LOCAIS' : (SI_LOC_LABELS[locFilter] || locFilter).toUpperCase();
+
+  if (!filtered.length) {
+    grid.innerHTML = `
+      <div class="si-empty-state">
+        <div style="font-size: 28px;">🎒</div>
+        <div style="font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: #e6f7ff;">
+          ${starInventoryState.items.length ? 'Nenhum item corresponde ao filtro atual' : 'Módulo Star Inventory pronto para ligação'}
+        </div>
+        <div style="font-size: 11px; color: var(--text-secondary); max-width: 440px; line-height: 1.45;">
+          ${starInventoryState.items.length
+            ? 'Altera a pesquisa ou limpa o filtro de categoria/localização para ver os restantes itens.'
+            : 'Este separador está preparado para integrar o projeto <strong>Star Inventory</strong> (armaduras, armas FPS, MedPens, componentes e carga). Também podes já registar itens manualmente ou importar um ficheiro JSON.'}
+        </div>
+      </div>`;
+    return;
+  }
+
+  grid.innerHTML = filtered.map(it => {
+    const cm = SI_CAT_META[it.category] || SI_CAT_META.cargo;
+    const locTxt = SI_LOC_LABELS[it.location] || it.location;
+    const valTxt = it.value_auec > 0 ? `${(it.value_auec * it.quantity).toLocaleString('pt-PT')} aUEC` : '—';
+    return `
+      <div class="si-item-card">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+          <strong style="font-size: 12px; color: #f2fbff;">${cm.icon} ${_pdfEscapeHtml(it.name)}</strong>
+          <button type="button" class="btn-secondary" style="padding:1px 5px; font-size:9.5px;" onclick="removeStarInventoryItem('${_pdfEscapeHtml(it.id)}')" title="Remover item">✕</button>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:10px; color:var(--text-secondary);">
+          <span>${cm.label}</span>
+          <strong style="color:var(--sc-cyan);">x${it.quantity}</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:10px; padding-top:4px; border-top:1px solid rgba(130,215,255,0.12);">
+          <span style="color:var(--text-dim);">${locTxt}</span>
+          <span style="color:var(--mil-amber);">${valTxt}</span>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+// Ponte extensível para integrar diretamente o projeto Star Inventory
+window.StarInventoryBridge = {
+  setItems(items) {
+    if (Array.isArray(items)) {
+      starInventoryState.items = items;
+      starInventoryState.source = 'star_inventory_bridge';
+      _saveStarInventory();
+      const b = document.getElementById('si-bridge-status');
+      if (b) b.textContent = '🟢 STAR INVENTORY CONECTADO';
+      renderStarInventory();
+    }
+  },
+  setLoadout(loadout) {
+    if (loadout && typeof loadout === 'object') {
+      starInventoryState.loadout = { ...loadout };
+      _saveStarInventory();
+      renderStarInventory();
+    }
+  },
+  getState() {
+    return { ...starInventoryState };
+  }
+};
+
+_loadStarInventory();
+window.addEventListener('DOMContentLoaded', () => {
+  renderStarInventory();
+});

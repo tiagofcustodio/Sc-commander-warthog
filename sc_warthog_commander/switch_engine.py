@@ -13,7 +13,13 @@ Processa todas as transições físicas dos interruptores do Warthog e Logitech 
 import time
 import threading
 from typing import Callable, Optional
-from warthog_constants import STICK_BUTTONS, THROTTLE_BUTTONS, X56_STICK_BUTTONS, X56_THROTTLE_BUTTONS
+from warthog_constants import (
+    DEFAULT_SC_MAPPINGS,
+    STICK_BUTTONS,
+    THROTTLE_BUTTONS,
+    X56_STICK_BUTTONS,
+    X56_THROTTLE_BUTTONS,
+)
 from input_sender import (
     send_key_pulse,
     send_key_state,
@@ -414,39 +420,51 @@ class SwitchEngine:
             self._last_cutoff_state = is_down
 
             if button == 30:
-                action_id = "IDLE_L_OFF" if is_down else "IDLE_L_IDLE"
-                label = "Manete Esq. em CUTOFF (Motores OFF)" if is_down else "Manete Esq. em IDLE (Arranque Propulsores)"
+                if is_down:
+                    self._dispatch_action("IDLE_L_OFF", "Manete Esq. em CUTOFF (Motores OFF)")
+                else:
+                    self._dispatch_toggle_off("IDLE_L_IDLE", "IDLE_L_OFF", "Manete Esq. em IDLE (Arranque Propulsores)")
             else:
-                action_id = "IDLE_R_OFF" if is_down else "IDLE_R_IDLE"
-                label = "Manete Dir. em CUTOFF (Motores OFF)" if is_down else "Manete Dir. em IDLE (Arranque Propulsores)"
-
-            self._dispatch_action(action_id, label)
+                if is_down:
+                    self._dispatch_action("IDLE_R_OFF", "Manete Dir. em CUTOFF (Motores OFF)")
+                else:
+                    self._dispatch_toggle_off("IDLE_R_IDLE", "IDLE_R_OFF", "Manete Dir. em IDLE (Arranque Propulsores)")
             return
 
         # --- B. INTERRUPTORES DE 2 POSIÇÕES DA BASE (2-WAY TOGGLES) ---
         if button == 16:
-            action_id = "FUEL_L_ON" if is_down else "FUEL_L_OFF"
-            self._dispatch_action(action_id, f"Fuel Left {'NORM (Propulsores ON)' if is_down else 'OVERRIDE (Propulsores OFF)'}")
+            if is_down:
+                self._dispatch_action("FUEL_L_ON", "Fuel Left NORM (Propulsores ON)")
+            else:
+                self._dispatch_toggle_off("FUEL_L_OFF", "FUEL_L_ON", "Fuel Left OVERRIDE (OFF)")
 
         elif button == 17:
-            action_id = "FUEL_R_ON" if is_down else "FUEL_R_OFF"
-            self._dispatch_action(action_id, f"Fuel Right {'NORM (Armas ON)' if is_down else 'OVERRIDE (Armas OFF)'}")
+            if is_down:
+                self._dispatch_action("FUEL_R_ON", "Fuel Right NORM (Armas ON)")
+            else:
+                self._dispatch_toggle_off("FUEL_R_OFF", "FUEL_R_ON", "Fuel Right OVERRIDE (OFF)")
 
         elif button == 20:
-            action_id = "APU_ON" if is_down else "APU_OFF"
-            self._dispatch_action(action_id, f"APU Switch {'START (Flight Ready)' if is_down else 'OFF (Power Off)'}")
+            if is_down:
+                self._dispatch_action("APU_ON", "APU Switch START (Flight Ready)")
+            else:
+                self._dispatch_toggle_off("APU_OFF", "APU_ON", "APU Switch OFF (Power Off)")
 
         elif button == 24:
-            action_id = "EAC_ON" if is_down else "EAC_OFF"
             self.flight_state["nav_mode"] = is_down
             self._update_leds()
-            self._dispatch_action(action_id, f"EAC {'ARM [LED 1 ON]' if is_down else 'OFF [LED 1 OFF]'}")
+            if is_down:
+                self._dispatch_action("EAC_ON", "EAC ARM [LED 1 ON]")
+            else:
+                self._dispatch_toggle_off("EAC_OFF", "EAC_ON", "EAC OFF [LED 1 OFF]")
 
         elif button == 25:
-            action_id = "RDR_ALTM_ON" if is_down else "RDR_ALTM_OFF"
             self.flight_state["gear_down"] = not is_down
             self._update_leds()
-            self._dispatch_action(action_id, f"RDR ALTM {'NRM (Recolher Trem)' if is_down else 'DIS (Baixar Trem) [LED 2 ON]'}")
+            if is_down:
+                self._dispatch_action("RDR_ALTM_ON", "RDR ALTM NRM (Recolher Trem)")
+            else:
+                self._dispatch_toggle_off("RDR_ALTM_OFF", "RDR_ALTM_ON", "RDR ALTM DIS (Baixar Trem) [LED 2 ON]")
 
         elif button == 21:
             self._handle_dual_action("throttle_21", is_down, "LDGHORN_PRESS", "Chamar Torre ATC / Pedir Aterragem (LAlt+N)", allow_continuous_hold=True)
@@ -1053,7 +1071,69 @@ class SwitchEngine:
         else:
             if last == button:
                 self._3way_states[group] = "MID"
-                self._dispatch_action(act_mid, name_mid)
+                # Nos switches ENG_L (31/18) e ENG_R (32/19), a posição IGN (31/32) tem mola de retorno:
+                # ao largar IGN de volta ao centro, nunca disparar o default antigo de ENG_*_NORM (evita duplo clique ou ativar outro botão!).
+                if group in ("eng_l", "eng_r") and button in (31, 32):
+                    if self._is_untouched_factory_mapping(act_mid, self.mappings.get(act_mid)):
+                        return
+                src_on = act_a if button == btn_a else act_b
+                self._dispatch_toggle_off(act_mid, src_on, name_mid)
+
+    @staticmethod
+    def _is_untouched_factory_mapping(action_id: str, mapping: Optional[dict]) -> bool:
+        """Deteta se um estado OFF/MID ainda está com o padrão de fábrica intocado (nunca editado pelo utilizador)."""
+        if not mapping:
+            return True
+        if mapping.get("auto_synced_off"):
+            return True
+        if "press_mode" in mapping:
+            return False
+        default_m = DEFAULT_SC_MAPPINGS.get(action_id)
+        if not default_m:
+            return False
+        return (
+            str(mapping.get("key", "") or "").strip().upper() == str(default_m.get("key", "") or "").strip().upper()
+            and normalize_modifiers(mapping.get("modifiers", [])) == normalize_modifiers(default_m.get("modifiers", []))
+            and not str(mapping.get("macro_id", "") or "").strip()
+            and not str(mapping.get("mode_action", "") or "").strip()
+        )
+
+    def _dispatch_toggle_off(self, off_action_id: str, paired_on_id: str, label: str):
+        """
+        Despacha o estado OFF/Centro de um interruptor latching da manete (ex.: BTN 16, 17, 18, 19, 20, 24, 25):
+        - Se o utilizador editou explicitamente o estado OFF -> usa exatamente o que configurou.
+        - Se o estado OFF ficou com o padrão de fábrica antigo enquanto o estado ON foi alterado ou limpo
+          pelo utilizador -> NUNCA dispara a tecla antiga de outro sistema! Espelha a tecla ON (ou silencia se ON foi limpo).
+        """
+        off_m = self.mappings.get(off_action_id)
+        on_m = self.mappings.get(paired_on_id)
+        if on_m is not None and self._is_untouched_factory_mapping(off_action_id, off_m):
+            on_edited = not self._is_untouched_factory_mapping(paired_on_id, on_m)
+            if on_edited:
+                on_key = str(on_m.get("key", "") or "").strip().upper()
+                on_mods = normalize_modifiers(on_m.get("modifiers", []))
+                on_macro = str(on_m.get("macro_id", "") or "").strip()
+                on_mode = str(on_m.get("mode_action", "") or "").strip()
+                # Se o utilizador limpou o estado ON -> estado OFF também não dispara nada!
+                if not on_key and not on_macro and not on_mode:
+                    return
+                # Se o utilizador mudou a tecla ON para outra tecla diferente da fábrica do OFF
+                # (ex.: BTN 16 FUEL_L_ON='U' vs FUEL_L_OFF antigo='I') -> espelha a tecla ON sem tocar noutros botões!
+                off_key = str((off_m or {}).get("key", "") or "").strip().upper()
+                off_mods = normalize_modifiers((off_m or {}).get("modifiers", []))
+                if on_key and (on_key != off_key or on_mods != off_mods):
+                    try:
+                        hold_ms = max(20, int(on_m.get("hold_ms") or self.default_hold_ms))
+                    except (TypeError, ValueError):
+                        hold_ms = self.default_hold_ms
+                    injected, reason = send_key_pulse(on_key, on_mods, hold_ms)
+                    if self.on_action_triggered:
+                        combo = _format_combo(on_key, on_mods)
+                        base_lbl = f"{combo} ({hold_ms}ms)" if hold_ms > 100 else combo
+                        key_combo = _tag_guard_reason(base_lbl, injected, reason)
+                        self.on_action_triggered(off_action_id, key_combo, f"{on_m.get('desc') or label} [OFF]")
+                    return
+        self._dispatch_action(off_action_id, label)
 
     def _dispatch_action(self, action_id: str, label: str):
         mapping = self.mappings.get(action_id)

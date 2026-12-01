@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AEGIS // HOTAS SC Commander v6.3.2 — UEE MIL-GLASS</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.3.2">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.3.2">
+  <title>AEGIS // HOTAS SC Commander v6.4.0 — UEE MIL-GLASS</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.4.0">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.4.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.3.2">
+  <link rel="stylesheet" href="style.css?v=6.4.0">
 </head>
 <body>
 
@@ -53,10 +53,18 @@
             <span class="nav-idx">05</span>
             <span>Macros & Voz AI</span>
           </button>
-          <button class="tab-btn" onclick="switchTab('lighting')">
+          <button class="tab-btn" onclick="switchTab('telemetry')">
             <span class="nav-idx">06</span>
-            <span>Telemetria SC & Luzes</span>
+            <span>Telemetria SC</span>
             <span id="nav-sc-telem-dot" class="nav-live-dot" title="Estado gRPC Star Citizen"></span>
+          </button>
+          <button class="tab-btn" onclick="switchTab('lighting')">
+            <span class="nav-idx">07</span>
+            <span>Luzes RGB &amp; Ambilight</span>
+          </button>
+          <button class="tab-btn" onclick="switchTab('inventory')">
+            <span class="nav-idx">08</span>
+            <span>Inventário</span>
           </button>
         </nav>
       </div>
@@ -94,7 +102,7 @@
           <div class="orb"></div>
           <span id="sc-proc-text">SC.EXE: FECHADO</span>
         </div>
-        <div id="pod-sc-grpc" class="pod-badge offline" onclick="switchTab('lighting')" title="API Local gRPC Star Citizen (127.0.0.1:2942) — Clica para abrir">
+        <div id="pod-sc-grpc" class="pod-badge offline" onclick="switchTab('telemetry')" title="API Local gRPC Star Citizen (127.0.0.1:2942) — Clica para abrir Telemetria SC">
           <div class="orb"></div>
           <span id="sc-grpc-pod-text">gRPC 2942: OFFLINE</span>
         </div>
@@ -884,28 +892,29 @@
         </div>
 
         <!-- ================================================================ -->
-        <!-- TAB 06: STAR CITIZEN gRPC TELEMETRY + RAZER CHROMA & PHILIPS AMBILIGHT -->
+        <!-- TAB 06: STAR CITIZEN gRPC TELEMETRY — MOBIGLAS HEALTH & ENVIRONMENT -->
         <!-- ================================================================ -->
-        <div id="tab-lighting" class="tab-content">
+        <div id="tab-telemetry" class="tab-content">
           <div class="sc-lighting-shell">
 
-            <!-- SECÇÃO 1: API LOCAL gRPC STAR CITIZEN (127.0.0.1:2942) + HUD AO VIVO -->
+            <!-- BARRA DE LIGAÇÃO gRPC LOCAL (127.0.0.1:2942) -->
             <div class="glass-panel hud-brackets sc-telem-panel">
               <div class="sc-panel-top-row">
                 <div>
-                  <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">📡 API Local gRPC Star Citizen (127.0.0.1:2942) — Telemetria em Tempo Real</div>
-                  <div id="sc-grpc-status-msg" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); margin-top: 3px;">
+                  <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">📡 Telemetria Star Citizen (API Local gRPC 127.0.0.1:2942)</div>
+                  <div id="sc-grpc-status-msg" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
                     A aguardar servidor local gRPC do Star Citizen (read-only, zero leitura de memória, 100% compatível com EAC)...
                   </div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
                   <span id="sc-grpc-pill" class="sc-status-pill offline">● OFFLINE</span>
                   <span id="sc-grpc-schema-badge" class="mil-stamp" style="font-size: 10px;">gRPC 127.0.0.1:2942</span>
                   <span id="sc-grpc-packets-badge" class="mil-stamp" style="font-size: 10px;">0 pkts</span>
+                  <button type="button" class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px;" onclick="switchTab('lighting')" title="Abrir separador Luzes Razer &amp; Philips Ambilight">💡 Luzes</button>
+                  <button type="button" class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px;" onclick="switchTab('inventory')" title="Abrir separador Inventário (Star Inventory)">🎒 Inventário</button>
                 </div>
               </div>
 
-              <!-- BARRA DE ATIVAÇÃO GRPC_CLIENT_SERVER_ENABLED + ENDPOINT -->
               <div class="sc-grpc-setup-bar">
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                   <label class="sc-inline-toggle">
@@ -917,130 +926,396 @@
                   <span id="sc-grpc-env-pill" class="sc-status-pill warn">ENV: A VERIFICAR...</span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                  <button type="button" id="btn-enable-sc-grpc-env" class="btn-glow" style="padding: 5px 12px; font-size: 11px;" onclick="toggleScGrpcEnvVar(true)" title="Executa setx GRPC_CLIENT_SERVER_ENABLED true no Windows">⚡ Ativar GRPC_CLIENT_SERVER_ENABLED=true</button>
-                  <button type="button" id="btn-disable-sc-grpc-env" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="toggleScGrpcEnvVar(false)" title="Desativar variável de ambiente">Desativar ENV</button>
+                  <button type="button" id="btn-enable-sc-grpc-env" class="btn-glow" style="padding: 4px 11px; font-size: 10.5px;" onclick="toggleScGrpcEnvVar(true)" title="Executa setx GRPC_CLIENT_SERVER_ENABLED true no Windows">⚡ Ativar GRPC_CLIENT_SERVER_ENABLED=true</button>
+                  <button type="button" id="btn-disable-sc-grpc-env" class="btn-secondary" style="padding: 4px 8px; font-size: 10px;" onclick="toggleScGrpcEnvVar(false)" title="Desativar variável de ambiente">Desativar ENV</button>
                 </div>
               </div>
+            </div>
 
-              <div class="sc-grpc-info-note">
-                <span><strong>4.10.3 (LIVE):</strong> Modo <em>read-only</em> (sem ler memória nem interferir com EAC). Ativa acima (<code>setx GRPC_CLIENT_SERVER_ENABLED true</code>) e reinicia o <strong>RSI Launcher</strong> e o jogo. Alguns campos (ex.: Quantum fuel / parte dos escudos) ainda podem surgir incompletos na 4.10.3.</span>
-                <span><strong>5.0 (PTU):</strong> A versão bidirecional (<code>server.game.telemetry.enabled 1</code>) foi recentemente desativada num patch do PTU; o Commander lê automaticamente o stream gRPC assim que o jogo o abre.</span>
-              </div>
+            <!-- MOBIGLAS HERO: HEALTH HOLOGRAM (ESQ) + ENVIRONMENT & SHIP SYSTEMS (DIR) -->
+            <div class="mg-workspace-grid">
 
-              <!-- 3 COLUNAS DE TELEMETRIA AO VIVO (VOO & AMBIENTE | SISTEMAS DA NAVE | VITAIS DO PILOTO) -->
-              <div class="sc-telem-grid">
-                <!-- VOO & AMBIENTE -->
-                <div class="sc-telem-card">
-                  <div class="sc-telem-card-title">🛫 VOO &amp; AMBIENTE</div>
-                  <div class="sc-kv-grid">
-                    <div class="sc-kv"><span>Velocidade</span><strong id="telem-speed">0 m/s</strong></div>
-                    <div class="sc-kv"><span>Altitude</span><strong id="telem-alt">0 m</strong></div>
-                    <div class="sc-kv"><span>Rumo (HDG)</span><strong id="telem-hdg">000°</strong></div>
-                    <div class="sc-kv"><span>Força G</span><strong id="telem-gforce">0.0 G</strong></div>
-                    <div class="sc-kv"><span>Temp. Externa</span><strong id="telem-temp">21.0 °C</strong></div>
-                    <div class="sc-kv"><span>Radiação</span><strong id="telem-rad">0.0 REM</strong></div>
+              <!-- MOBIGLAS PANEL 1: HEALTH (RECRIAÇÃO FIEL DA IMAGEM MOBIGLAS) -->
+              <div class="mg-glass-panel" id="mg-health-card">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <svg class="mg-header-icon" viewBox="0 0 24 24" fill="currentColor">
+                      <circle cx="12" cy="7.5" r="4"/>
+                      <path d="M4.5 20.5c0-4.1 3.35-7 7.5-7s7.5 2.9 7.5 7v.5h-15v-.5z"/>
+                    </svg>
+                    <span class="mg-header-title">HEALTH</span>
+                    <span id="telem-player-state" class="mg-header-sub">NOMINAL</span>
                   </div>
-                  <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
-                    <span id="telem-flight-mode" class="sc-mini-chip">MODO: STANDBY</span>
-                    <span id="telem-quantum-chip" class="sc-mini-chip">QUANTUM: OFF</span>
-                    <span id="telem-breathable-chip" class="sc-mini-chip ok">🌬️ O₂ ATM: SIM</span>
-                    <span id="telem-gravity-chip" class="sc-mini-chip">🌍 1.00 G</span>
+                  <button type="button" class="mg-circle-btn" onclick="toggleRawGrpcInspector()" title="Inspecionar pacotes Raw gRPC">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>
+                  </button>
+                  <button type="button" class="mg-circle-btn close-btn" onclick="simulateScTelemetry('normal')" title="Repor telemetria simulada para normal">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                  </button>
+                </div>
+
+                <div class="mg-micro-meta">
+                  <span>BIOMETRIC // MOBIGLAS.V4</span>
+                  <span id="mg-actor-role-tag">ON_FOOT</span>
+                </div>
+
+                <div class="mg-health-body">
+                  <!-- ESQUERDA: HOLOGRAMA ESQUELETO RAIO-X EM GRELA DE PONTOS -->
+                  <div class="mg-holo-stage" id="mg-holo-stage">
+                    <div class="mg-hp-corner" id="mg-hp-corner">100</div>
+                    <span class="mg-reticle-tag" style="top: 24%; right: 16%;">000</span>
+                    <span class="mg-reticle-tag" style="bottom: 34%; right: 26%;">000</span>
+                    <img src="/static/mobiglas_health_skeleton.jpg" alt="mobiGlas Biometric Skeleton" class="mg-holo-img" id="mg-holo-img">
+                    <div class="mg-holo-footer">
+                      <span>BIOMETRIC DATA</span>
+                      <span id="mg-holo-status-lbl">STATUS: NOMINAL</span>
+                    </div>
+                  </div>
+
+                  <!-- DIREITA: 5 CARTÕES VITAIS VERTICAIS (SAÚDE, TEMP CORP., BPM, O2, MEDS) -->
+                  <div class="mg-vitals-col">
+                    <!-- 1. SAÚDE (ANEL ROSA + CRUZ BRANCA) -->
+                    <div class="mg-vital-tile" id="mg-tile-health" title="Saúde do Piloto (%)">
+                      <svg width="56" height="56" viewBox="0 0 64 64">
+                        <circle cx="32" cy="32" r="23" fill="none" stroke="rgba(244,104,162,0.18)" stroke-width="6"/>
+                        <circle id="mg-ring-health" cx="32" cy="32" r="23" fill="none" stroke="#f56ca8" stroke-width="6" stroke-linecap="round" stroke-dasharray="144.51" stroke-dashoffset="0" transform="rotate(-90 32 32)" style="filter: drop-shadow(0 0 5px rgba(245,108,168,0.65)); transition: stroke-dashoffset 0.35s ease, stroke 0.25s;"/>
+                        <path d="M32 23v18M23 32h18" stroke="#ffffff" stroke-width="5.2" stroke-linecap="square"/>
+                      </svg>
+                      <span class="mg-vital-val" id="mg-val-health">100%</span>
+                    </div>
+
+                    <!-- 2. TEMPERATURA CORPORAL (SILHUETA + BARRA TERMÓMETRO) -->
+                    <div class="mg-vital-tile" id="mg-tile-temp" title="Temperatura Corporal (°C)">
+                      <svg width="64" height="54" viewBox="0 0 72 60">
+                        <defs>
+                          <linearGradient id="mgTempGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="#f56ca8"/>
+                            <stop offset="50%" stop-color="#8bb8ff"/>
+                            <stop offset="100%" stop-color="#3c82ff"/>
+                          </linearGradient>
+                        </defs>
+                        <!-- Silhueta humana branca -->
+                        <circle cx="19" cy="17" r="4.3" fill="#ffffff"/>
+                        <path d="M13.5 23.5c0-1.4 1.1-2.5 2.5-2.5h6c1.4 0 2.5 1.1 2.5 2.5v11.5h-2.5v13h-6v-13h-2.5z" fill="#ffffff"/>
+                        <!-- Barra vertical de gradiente -->
+                        <rect x="37" y="8" width="4" height="40" rx="2" fill="url(#mgTempGrad)"/>
+                        <line x1="37" y1="18" x2="43.5" y2="18" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+                        <line id="mg-temp-pointer" x1="34" y1="28" x2="44.5" y2="28" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+                        <line x1="37" y1="38" x2="43.5" y2="38" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+                        <!-- Termómetro branco à direita -->
+                        <rect x="52" y="10" width="4.5" height="30" rx="2.2" fill="#ffffff"/>
+                        <circle cx="54.25" cy="43.5" r="5.5" fill="#ffffff"/>
+                      </svg>
+                      <span class="mg-vital-val" id="mg-val-bodytemp">36°C</span>
+                    </div>
+
+                    <!-- 3. BATIMENTO CARDÍACO (ECG COM COLCHETES) -->
+                    <div class="mg-vital-tile" id="mg-tile-hr" title="Batimento Cardíaco (BPM)">
+                      <svg width="64" height="50" viewBox="0 0 72 56">
+                        <path d="M18 8H11v40h7M54 8h7v40h-7" fill="none" stroke="rgba(235,248,255,0.82)" stroke-width="2.2"/>
+                        <path d="M11 28h5M56 28h5" stroke="rgba(235,248,255,0.55)" stroke-width="1.8"/>
+                        <path id="mg-ecg-path" class="mg-ecg-path" d="M16 30h10l3.5-6 3.5 15 5-25 4.5 22 3.5-6h10" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0 0 5px rgba(130,232,255,0.75));"/>
+                      </svg>
+                      <span class="mg-vital-val" id="mg-val-hr">60 bpm</span>
+                    </div>
+
+                    <!-- 4. OXIGÉNIO O2 (ARCO CIANO/AZUL) -->
+                    <div class="mg-vital-tile" id="mg-tile-o2" title="Oxigénio no Fato / Pulmões (%)">
+                      <svg width="58" height="56" viewBox="0 0 64 64">
+                        <defs>
+                          <linearGradient id="mgO2Grad" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#b8f7ff"/>
+                            <stop offset="50%" stop-color="#58dcff"/>
+                            <stop offset="100%" stop-color="#3d8dff"/>
+                          </linearGradient>
+                        </defs>
+                        <circle cx="32" cy="32" r="23" fill="none" stroke="rgba(88,220,255,0.16)" stroke-width="5.2" stroke-dasharray="116 30" transform="rotate(135 32 32)"/>
+                        <circle id="mg-ring-o2" cx="32" cy="32" r="23" fill="none" stroke="url(#mgO2Grad)" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="116 30" stroke-dashoffset="0" transform="rotate(135 32 32)" style="filter: drop-shadow(0 0 5px rgba(88,220,255,0.65)); transition: stroke-dashoffset 0.35s ease;"/>
+                        <text x="29" y="38" text-anchor="middle" fill="#ffffff" font-family="Rajdhani, Segoe UI, sans-serif" font-size="20" font-weight="700">O</text>
+                        <text x="40" y="42" text-anchor="middle" fill="#ffffff" font-family="Rajdhani, Segoe UI, sans-serif" font-size="11" font-weight="700">2</text>
+                      </svg>
+                      <span class="mg-vital-val" id="mg-val-o2">100%</span>
+                    </div>
+
+                    <!-- 5. INTOXICAÇÃO / MEDICAÇÃO (ARCO LARANJA + CÁPSULAS) -->
+                    <div class="mg-vital-tile" id="mg-tile-intox" title="Nível de Intoxicação / Medicação (BDL %)">
+                      <svg width="58" height="56" viewBox="0 0 64 64">
+                        <circle cx="32" cy="32" r="23" fill="none" stroke="rgba(255,156,50,0.22)" stroke-width="5.2" stroke-dasharray="116 30" transform="rotate(135 32 32)"/>
+                        <circle id="mg-ring-intox" cx="32" cy="32" r="23" fill="none" stroke="#ff9c32" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="116 30" stroke-dashoffset="116" transform="rotate(135 32 32)" style="filter: drop-shadow(0 0 5px rgba(255,156,50,0.7)); transition: stroke-dashoffset 0.35s ease;"/>
+                        <!-- Duas cápsulas brancas inclinadas -->
+                        <g transform="translate(27 32) rotate(26)">
+                          <rect x="-4.5" y="-11" width="9" height="22" rx="4.5" fill="#ffffff"/>
+                          <line x1="-4.5" y1="0" x2="4.5" y2="0" stroke="#182734" stroke-width="1.8"/>
+                        </g>
+                        <g transform="translate(39 37) rotate(-28)">
+                          <rect x="-3.2" y="-7.5" width="6.4" height="15" rx="3.2" fill="#ffffff" opacity="0.92"/>
+                          <line x1="-3.2" y1="0" x2="3.2" y2="0" stroke="#182734" stroke-width="1.4"/>
+                        </g>
+                      </svg>
+                      <span class="mg-vital-val" id="mg-val-intox">0%</span>
+                    </div>
                   </div>
                 </div>
 
-                <!-- SISTEMAS DA NAVE / VEÍCULO -->
-                <div class="sc-telem-card amber">
-                  <div class="sc-telem-card-title">
-                    <span>🛸 SISTEMAS DA NAVE / VEÍCULO</span>
-                    <span id="telem-vehicle-name" style="color: var(--mil-amber); font-size: 10px;">A Pé / Standby</span>
-                  </div>
-                  <div class="sc-bar-row">
-                    <span>Casco (Hull)</span>
-                    <div class="sc-bar-track"><div id="bar-telem-hull" class="sc-bar-fill green" style="width: 100%;"></div></div>
-                    <strong id="val-telem-hull">100%</strong>
-                  </div>
-                  <div class="sc-bar-row">
-                    <span>Escudos</span>
-                    <div class="sc-bar-track"><div id="bar-telem-shield" class="sc-bar-fill cyan" style="width: 100%;"></div></div>
-                    <strong id="val-telem-shield">100%</strong>
-                  </div>
-                  <div class="sc-bar-row">
-                    <span>Combustível H₂</span>
-                    <div class="sc-bar-track"><div id="bar-telem-fuel" class="sc-bar-fill amber" style="width: 100%;"></div></div>
-                    <strong id="val-telem-fuel">100%</strong>
-                  </div>
-                  <div class="sc-bar-row">
-                    <span>Quantum / Armas</span>
-                    <div class="sc-bar-track"><div id="bar-telem-qfuel" class="sc-bar-fill purple" style="width: 100%;"></div></div>
-                    <strong id="val-telem-qfuel">100%</strong>
-                  </div>
-                  <div class="sc-ship-flags-row" id="telem-ship-flags">
-                    <span id="flag-power" class="sc-flag-chip on">⚡ PWR</span>
-                    <span id="flag-gear" class="sc-flag-chip">🛞 TREM</span>
-                    <span id="flag-lights" class="sc-flag-chip">💡 LUZES</span>
-                    <span id="flag-doors" class="sc-flag-chip">🚪 PORTAS</span>
-                    <span id="flag-vtol" class="sc-flag-chip">🚁 VTOL</span>
-                    <span id="flag-cm" class="sc-flag-chip">🛡️ CM 0/0</span>
-                  </div>
-                  <div id="telem-warnings-row" class="sc-warnings-row">
-                    <span class="sc-mini-chip ok">✅ Sem alertas ativos</span>
-                  </div>
-                </div>
-
-                <!-- VITAIS DO PILOTO -->
-                <div class="sc-telem-card green">
-                  <div class="sc-telem-card-title">
-                    <span>❤️ VITAIS DO PILOTO</span>
-                    <span id="telem-player-state" style="color: var(--mil-green); font-size: 10px;">NOMINAL</span>
-                  </div>
-                  <div class="sc-bar-row">
-                    <span>Saúde (HP)</span>
-                    <div class="sc-bar-track"><div id="bar-telem-health" class="sc-bar-fill green" style="width: 100%;"></div></div>
-                    <strong id="val-telem-health">100%</strong>
-                  </div>
-                  <div class="sc-bar-row">
-                    <span>Oxigénio (O₂)</span>
-                    <div class="sc-bar-track"><div id="bar-telem-oxygen" class="sc-bar-fill cyan" style="width: 100%;"></div></div>
-                    <strong id="val-telem-oxygen">100%</strong>
-                  </div>
-                  <div class="sc-bar-row">
-                    <span>Fome</span>
-                    <div class="sc-bar-track"><div id="bar-telem-hunger" class="sc-bar-fill amber" style="width: 100%;"></div></div>
+                <!-- RODAPÉ COMPACTO DO PILOTO: FOME, SEDE, LOCOMOÇÃO E SALDO aUEC -->
+                <div class="mg-actor-strip">
+                  <div class="mg-actor-mini">
+                    <span>🍽️ Fome</span>
                     <strong id="val-telem-hunger">100%</strong>
                   </div>
-                  <div class="sc-bar-row">
-                    <span>Sede</span>
-                    <div class="sc-bar-track"><div id="bar-telem-thirst" class="sc-bar-fill cyan" style="width: 100%;"></div></div>
+                  <div class="mg-actor-mini">
+                    <span>💧 Sede</span>
                     <strong id="val-telem-thirst">100%</strong>
                   </div>
-                  <div style="display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
-                    <span id="telem-locomotion" class="sc-mini-chip">🚶 A PÉ</span>
-                    <span id="telem-heart-rate" class="sc-mini-chip">💓 60 BPM</span>
-                    <span id="telem-body-temp" class="sc-mini-chip">🌡️ 36.5 °C</span>
+                  <div class="mg-actor-mini">
+                    <span>🚶 Modo</span>
+                    <strong id="telem-locomotion">A PÉ</strong>
                   </div>
-                  <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-family: var(--font-mono); font-size: 11px; padding: 5px 8px; background: rgba(4,9,15,0.65); border: 1px solid rgba(72,220,255,0.16);">
-                    <span style="color: var(--text-secondary);">Saldo Carteira:</span>
+                  <div class="mg-actor-mini">
+                    <span>💰 Saldo</span>
                     <strong id="telem-balance" style="color: var(--mil-amber);">0 aUEC</strong>
                   </div>
                 </div>
+                <!-- Barras ocultas p/ retrocompatibilidade com funções existentes -->
+                <div style="display:none;"><div id="bar-telem-health"></div><span id="val-telem-health"></span><div id="bar-telem-oxygen"></div><span id="val-telem-oxygen"></span><div id="bar-telem-hunger"></div><div id="bar-telem-thirst"></div><span id="telem-heart-rate"></span><span id="telem-body-temp"></span></div>
               </div>
 
-              <!-- SIMULADOR DE CENÁRIOS + INSPETOR RAW gRPC -->
+              <!-- COLUNA DIREITA: ENVIRONMENT (MOBIGLAS IMAGEM 2) + VOO & SISTEMAS DA NAVE -->
+              <div class="mg-right-stack">
+
+                <!-- MOBIGLAS PANEL 2: ENVIRONMENT (RECRIAÇÃO FIEL DA IMAGEM 2) -->
+                <div class="mg-glass-panel" id="mg-env-card">
+                  <div class="mg-header-bar">
+                    <div class="mg-header-pill">
+                      <svg class="mg-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="9.5"/>
+                        <path d="M5.5 16l4.2-4.8 3.1 3.4 2.6-2.9 3.1 4.3" stroke-linejoin="round"/>
+                        <circle cx="15" cy="8.5" r="1.4" fill="currentColor" stroke="none"/>
+                      </svg>
+                      <span class="mg-header-title">ENVIRONMENT</span>
+                      <span id="mg-env-summary" class="mg-header-sub">ATMOSFERA ESTÁVEL</span>
+                    </div>
+                    <button type="button" class="mg-circle-btn" onclick="switchTab('lighting')" title="Configurar luzes para perigos ambientais (Radiação / Temperatura)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>
+                    </button>
+                  </div>
+
+                  <div class="mg-env-strip">
+                    <!-- 1. GRAVIDADE (1.00 G) -->
+                    <div class="mg-env-cell" title="Gravidade Local (G)">
+                      <div class="mg-env-visual">
+                        <svg width="62" height="58" viewBox="0 0 64 60">
+                          <circle cx="34" cy="11" r="4.8" fill="#ffffff"/>
+                          <path d="M22 18l8 3h8l8-3" fill="none" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+                          <rect x="30" y="20" width="8" height="16" rx="2" fill="#ffffff"/>
+                          <path d="M31.5 34v12M36.5 34v12" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round"/>
+                          <!-- Seta de gravidade para baixo -->
+                          <path d="M18 28v13M13.5 36.5L18 41.5l4.5-5" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                          <!-- Base horizontal -->
+                          <line x1="12" y1="50" x2="52" y2="50" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round"/>
+                        </svg>
+                      </div>
+                      <span class="mg-env-val" id="mg-env-gravity">1.00 G</span>
+                      <span class="mg-env-sublabel">Gravidade</span>
+                    </div>
+
+                    <!-- 2. ATMOSFERA / PULMÕES (SAFE) -->
+                    <div class="mg-env-cell" title="Atmosfera Respirável">
+                      <div class="mg-env-visual">
+                        <svg id="mg-env-lungs-svg" width="60" height="54" viewBox="0 0 64 58" fill="#ffffff">
+                          <rect x="30" y="8" width="4" height="16" rx="2"/>
+                          <path d="M28 19c-4-4-11-3-14 3-3.5 7-5 19-3.5 26 1 4.5 6 6 11.5 4.2 3.5-1.2 6-3.8 6-7.7V19z"/>
+                          <path d="M36 19c4-4 11-3 14 3 3.5 7 5 19 3.5 26-1 4.5-6 6-11.5 4.2-3.5-1.2-6-3.8-6-7.7V19z"/>
+                        </svg>
+                      </div>
+                      <span class="mg-env-val safe" id="mg-env-atm">SAFE</span>
+                      <span class="mg-env-sublabel">Atmosfera</span>
+                    </div>
+
+                    <!-- 3. PRESSÃO ATMOSFÉRICA (1013 HPA) -->
+                    <div class="mg-env-cell" title="Pressão Atmosférica (hPa)">
+                      <div class="mg-env-visual">
+                        <svg width="70" height="62" viewBox="0 0 74 64">
+                          <defs>
+                            <linearGradient id="mgGaugeGrad1" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stop-color="#ffd588"/>
+                              <stop offset="35%" stop-color="#86f3ff"/>
+                              <stop offset="100%" stop-color="#35d9ff"/>
+                            </linearGradient>
+                          </defs>
+                          <!-- 4 setas convergentes (pressão) -->
+                          <g stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+                            <path d="M26 17v9M22.5 23l3.5 3.5 3.5-3.5"/>
+                            <path d="M26 47v-9M22.5 41l3.5-3.5 3.5 3.5"/>
+                            <path d="M11 32h9M17 28.5L20.5 32 17 35.5"/>
+                            <path d="M41 32h-9M35 28.5L31.5 32 35 35.5"/>
+                          </g>
+                          <!-- Arco semicircular direito -->
+                          <path d="M41 9 A23 23 0 0 1 41 55" fill="none" stroke="rgba(160,235,255,0.22)" stroke-width="2.2"/>
+                          <path d="M41 13 A19 19 0 0 1 41 51" fill="none" stroke="rgba(160,235,255,0.16)" stroke-width="4.5"/>
+                          <path id="mg-arc-pressure" d="M41 13 A19 19 0 0 1 41 51" fill="none" stroke="url(#mgGaugeGrad1)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="60" stroke-dashoffset="16" style="filter: drop-shadow(0 0 5px rgba(72,225,255,0.65)); transition: stroke-dashoffset 0.35s;"/>
+                          <line x1="41" y1="48" x2="41" y2="59" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+                        </svg>
+                      </div>
+                      <span class="mg-env-val" id="mg-env-pressure">1013 HPA</span>
+                      <span class="mg-env-sublabel">Pressão</span>
+                    </div>
+
+                    <!-- 4. TEMPERATURA EXTERNA (20°C) -->
+                    <div class="mg-env-cell" title="Temperatura Externa (°C)">
+                      <div class="mg-env-visual">
+                        <svg width="70" height="62" viewBox="0 0 74 64">
+                          <!-- Ícone planeta / ambiente -->
+                          <circle cx="27" cy="32" r="12.5" fill="none" stroke="#ffffff" stroke-width="3"/>
+                          <path d="M17.5 36.5l5.5-6.2 4.2 4.6 3.5-3.8 4.8 5.4" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
+                          <circle cx="31.5" cy="26.5" r="2.2" fill="#ffffff"/>
+                          <!-- Arco semicircular direito -->
+                          <path d="M41 9 A23 23 0 0 1 41 55" fill="none" stroke="rgba(160,235,255,0.22)" stroke-width="2.2"/>
+                          <path d="M41 13 A19 19 0 0 1 41 51" fill="none" stroke="rgba(160,235,255,0.16)" stroke-width="4.5"/>
+                          <path id="mg-arc-temp" d="M41 13 A19 19 0 0 1 41 51" fill="none" stroke="url(#mgGaugeGrad1)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="60" stroke-dashoffset="24" style="filter: drop-shadow(0 0 5px rgba(72,225,255,0.65)); transition: stroke-dashoffset 0.35s;"/>
+                          <line id="mg-temp-tick" x1="56" y1="32" x2="67" y2="32" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+                          <line x1="41" y1="48" x2="41" y2="59" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+                        </svg>
+                      </div>
+                      <span class="mg-env-val" id="mg-env-temp">20°C</span>
+                      <span class="mg-env-sublabel">Temp. Ext.</span>
+                    </div>
+
+                    <!-- 5. RADIAÇÃO (0 R/s) -->
+                    <div class="mg-env-cell" title="Nível de Radiação Ambiente (R/s)">
+                      <div class="mg-env-visual">
+                        <svg width="70" height="62" viewBox="0 0 74 64">
+                          <!-- Símbolo Radiação Trefoil branco -->
+                          <g transform="translate(27 32)" fill="#ffffff">
+                            <circle cx="0" cy="0" r="3.4"/>
+                            <path d="M-2.8 -4.8 L-7.8 -13.4 A15.5 15.5 0 0 1 7.8 -13.4 L2.8 -4.8 A5.5 5.5 0 0 0 -2.8 -4.8 Z"/>
+                            <path d="M5.5 0 L15.5 0 A15.5 15.5 0 0 1 7.8 13.4 L2.8 4.8 A5.5 5.5 0 0 0 5.5 0 Z"/>
+                            <path d="M-2.8 4.8 L-7.8 13.4 A15.5 15.5 0 0 1 -15.5 0 L-5.5 0 A5.5 5.5 0 0 0 -2.8 4.8 Z"/>
+                          </g>
+                          <!-- Arco semicircular direito -->
+                          <path d="M41 9 A23 23 0 0 1 41 55" fill="none" stroke="rgba(160,235,255,0.22)" stroke-width="2.2"/>
+                          <path d="M41 13 A19 19 0 0 1 41 51" fill="none" stroke="rgba(160,235,255,0.16)" stroke-width="4.5"/>
+                          <path id="mg-arc-rad" d="M41 13 A19 19 0 0 1 41 51" fill="none" stroke="url(#mgGaugeGrad1)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="60" stroke-dashoffset="54" style="filter: drop-shadow(0 0 5px rgba(72,225,255,0.65)); transition: stroke-dashoffset 0.35s;"/>
+                          <line x1="41" y1="48" x2="41" y2="59" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+                        </svg>
+                      </div>
+                      <span class="mg-env-val" id="mg-env-rad">0 R/s</span>
+                      <span class="mg-env-sublabel">Radiação</span>
+                    </div>
+                  </div>
+                  <!-- Elementos de compatibilidade (ocultos) -->
+                  <div style="display:none;"><span id="telem-temp"></span><span id="telem-rad"></span><span id="telem-breathable-chip"></span><span id="telem-gravity-chip"></span></div>
+                </div>
+
+                <!-- MOBIGLAS PANEL 3: VOO & SISTEMAS DA NAVE / VEÍCULO -->
+                <div class="mg-glass-panel">
+                  <div class="mg-header-bar">
+                    <div class="mg-header-pill">
+                      <svg class="mg-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 2L4 19l8-4 8 4-8-17z" stroke-linejoin="round"/>
+                      </svg>
+                      <span class="mg-header-title">FLIGHT &amp; SHIP SYSTEMS</span>
+                      <span id="telem-vehicle-name" class="mg-header-sub">A Pé / Standby</span>
+                    </div>
+                  </div>
+
+                  <div class="mg-ship-grid">
+                    <!-- Voo ao vivo -->
+                    <div class="sc-telem-card" style="background: rgba(6, 15, 24, 0.72); border-radius: 10px;">
+                      <div class="sc-telem-card-title">🛫 TELEMETRIA DE VOO</div>
+                      <div class="sc-kv-grid">
+                        <div class="sc-kv"><span>Velocidade</span><strong id="telem-speed">0 m/s</strong></div>
+                        <div class="sc-kv"><span>Altitude</span><strong id="telem-alt">0 m</strong></div>
+                        <div class="sc-kv"><span>Rumo (HDG)</span><strong id="telem-hdg">000°</strong></div>
+                        <div class="sc-kv"><span>Força G</span><strong id="telem-gforce">0.0 G</strong></div>
+                      </div>
+                      <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
+                        <span id="telem-flight-mode" class="sc-mini-chip">MODO: STANDBY</span>
+                        <span id="telem-quantum-chip" class="sc-mini-chip">QUANTUM: OFF</span>
+                      </div>
+                    </div>
+
+                    <!-- Sistemas da nave -->
+                    <div class="sc-telem-card amber" style="background: rgba(6, 15, 24, 0.72); border-radius: 10px;">
+                      <div class="sc-telem-card-title"><span>🛸 ESTADO DA NAVE / VEÍCULO</span></div>
+                      <div class="sc-bar-row">
+                        <span>Casco (Hull)</span>
+                        <div class="sc-bar-track"><div id="bar-telem-hull" class="sc-bar-fill green" style="width: 100%;"></div></div>
+                        <strong id="val-telem-hull">100%</strong>
+                      </div>
+                      <div class="sc-bar-row">
+                        <span>Escudos</span>
+                        <div class="sc-bar-track"><div id="bar-telem-shield" class="sc-bar-fill cyan" style="width: 100%;"></div></div>
+                        <strong id="val-telem-shield">100%</strong>
+                      </div>
+                      <div class="sc-bar-row">
+                        <span>Combustível H₂</span>
+                        <div class="sc-bar-track"><div id="bar-telem-fuel" class="sc-bar-fill amber" style="width: 100%;"></div></div>
+                        <strong id="val-telem-fuel">100%</strong>
+                      </div>
+                      <div class="sc-bar-row">
+                        <span>Quantum / Armas</span>
+                        <div class="sc-bar-track"><div id="bar-telem-qfuel" class="sc-bar-fill purple" style="width: 100%;"></div></div>
+                        <strong id="val-telem-qfuel">100%</strong>
+                      </div>
+                      <div class="sc-ship-flags-row" id="telem-ship-flags">
+                        <span id="flag-power" class="sc-flag-chip on">⚡ PWR</span>
+                        <span id="flag-gear" class="sc-flag-chip">🛞 TREM</span>
+                        <span id="flag-lights" class="sc-flag-chip">💡 LUZES</span>
+                        <span id="flag-doors" class="sc-flag-chip">🚪 PORTAS</span>
+                        <span id="flag-vtol" class="sc-flag-chip">🚁 VTOL</span>
+                        <span id="flag-cm" class="sc-flag-chip">🛡️ CM 0/0</span>
+                      </div>
+                      <div id="telem-warnings-row" class="sc-warnings-row">
+                        <span class="sc-mini-chip ok">✅ Sem alertas ativos</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- SIMULADOR DE CENÁRIOS + INSPETOR RAW gRPC -->
+                <div class="glass-panel hud-brackets" style="padding: 10px 14px; display: flex; flex-direction: column; gap: 8px;">
+                  <div class="sc-sim-bar">
+                    <span style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">🧪 SIMULAR TELEMETRIA (TESTAR HUD &amp; LUZES):</span>
+                    <button type="button" class="x56-preset-chip" style="border-color: rgba(255,0,34,0.6); color: #ff6b81;" onclick="simulateScTelemetry('player_damage')">🩸 Dano Pessoal</button>
+                    <button type="button" class="x56-preset-chip" style="border-color: rgba(255,59,0,0.6); color: #ff9466;" onclick="simulateScTelemetry('vehicle_damage')">💥 Dano Nave</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('missile_warning')">🚀 Míssil</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('low_shields')">🛡️ Escudos</button>
+                    <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('low_oxygen')">🫁 O₂ Baixo</button>
+                    <button type="button" class="x56-preset-chip" style="border-color: rgba(57,255,20,0.5); color: #86efac;" onclick="simulateScTelemetry('radiation')">☢️ Radiação</button>
+                    <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('low_fuel')">⛽ Combustível</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('quantum')">🌌 Quantum</button>
+                    <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('on_foot')">🚶 A Pé</button>
+                    <button type="button" class="x56-preset-chip" style="border-color: rgba(56,226,157,0.55); color: var(--mil-green);" onclick="simulateScTelemetry('normal')">✅ Normal</button>
+                    <button type="button" class="btn-secondary" style="margin-left: auto; padding: 3px 8px; font-size: 10px;" onclick="toggleRawGrpcInspector()">🔍 Raw gRPC</button>
+                  </div>
+                  <pre id="sc-grpc-raw-pre" class="sc-raw-inspector-pre hidden">A aguardar pacotes do Star Citizen (127.0.0.1:2942)...</pre>
+                </div>
+
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- ================================================================ -->
+        <!-- TAB 07: LUZES RGB & AMBILIGHT (RAZER CHROMA + PHILIPS EVNIA + REGRAS) -->
+        <!-- ================================================================ -->
+        <div id="tab-lighting" class="tab-content">
+          <div class="sc-lighting-shell">
+
+            <!-- BARRA RÁPIDA DE TESTE DE EFEITOS REATIVOS -->
+            <div class="glass-panel hud-brackets" style="padding: 10px 14px;">
               <div class="sc-sim-bar">
-                <span style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">🧪 SIMULAR TELEMETRIA (TESTAR LUZES AGORA):</span>
+                <span style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">💡 TESTAR LUZES COM SIMULAÇÃO:</span>
                 <button type="button" class="x56-preset-chip" style="border-color: rgba(255,0,34,0.6); color: #ff6b81;" onclick="simulateScTelemetry('player_damage')">🩸 Dano Pessoal</button>
                 <button type="button" class="x56-preset-chip" style="border-color: rgba(255,59,0,0.6); color: #ff9466;" onclick="simulateScTelemetry('vehicle_damage')">💥 Dano Nave</button>
                 <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('missile_warning')">🚀 Alerta Míssil</button>
-                <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('low_shields')">🛡️ Escudos Baixos</button>
-                <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('low_oxygen')">🫁 O₂ Baixo</button>
-                <button type="button" class="x56-preset-chip" style="border-color: rgba(57,255,20,0.5); color: #86efac;" onclick="simulateScTelemetry('radiation')">☢️ Radiação</button>
-                <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('low_fuel')">⛽ Combustível</button>
                 <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('quantum')">🌌 Quantum</button>
-                <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('on_foot')">🚶 A Pé</button>
+                <button type="button" class="x56-preset-chip" style="border-color: rgba(57,255,20,0.5); color: #86efac;" onclick="simulateScTelemetry('radiation')">☢️ Radiação</button>
                 <button type="button" class="x56-preset-chip" style="border-color: rgba(56,226,157,0.55); color: var(--mil-green);" onclick="simulateScTelemetry('normal')">✅ Normal</button>
-                <button type="button" class="btn-secondary" style="margin-left: auto; padding: 3px 8px; font-size: 10px;" onclick="toggleRawGrpcInspector()">🔍 Raw gRPC</button>
+                <button type="button" class="btn-secondary" style="margin-left: auto; padding: 3px 9px; font-size: 10.5px;" onclick="switchTab('telemetry')">📡 Ver Telemetria SC</button>
               </div>
-              <pre id="sc-grpc-raw-pre" class="sc-raw-inspector-pre hidden">A aguardar pacotes do Star Citizen (127.0.0.1:2942)...</pre>
             </div>
 
             <!-- BARRA DE MONITORES DETETADOS (OCULTA AMBILIGHT SE MONITOR NÃO TIVER AMBIENT LIGHT) -->
@@ -1268,6 +1543,117 @@
               </div>
 
               <div id="reactive-rules-list" class="reactive-rules-list"></div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- ================================================================ -->
+        <!-- TAB 08: INVENTÁRIO — MÓDULO STAR INVENTORY (MOBIGLAS)            -->
+        <!-- ================================================================ -->
+        <div id="tab-inventory" class="tab-content">
+          <div class="si-shell">
+
+            <!-- CABEÇALHO MOBIGLAS STAR INVENTORY -->
+            <div class="mg-glass-panel">
+              <div class="mg-header-bar">
+                <div class="mg-header-pill">
+                  <svg class="mg-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" stroke-linejoin="round"/>
+                    <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
+                  </svg>
+                  <span class="mg-header-title">STAR INVENTORY</span>
+                  <span id="si-bridge-status" class="mg-header-sub">🔌 PRONTO PARA INTEGRAÇÃO</span>
+                </div>
+                <span id="si-total-count" class="mil-stamp" style="font-size: 10.5px;">0 ITENS</span>
+                <span id="si-total-value" class="mil-stamp" style="font-size: 10.5px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">0 aUEC</span>
+              </div>
+
+              <div class="si-toolbar">
+                <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 240px; flex-wrap: wrap;">
+                  <input type="text" id="si-search-input" class="form-input" placeholder="🔍 Pesquisar item, armadura, arma, localização..." style="flex: 1; min-width: 200px; font-size: 11.5px; padding: 6px 10px;" oninput="renderStarInventory()">
+                  <select id="si-location-filter" class="form-input" style="width: auto; font-size: 11px; padding: 6px 8px;" onchange="renderStarInventory()">
+                    <option value="all">📍 Todos os Locais</option>
+                    <option value="equipped">🧍 Equipado / Mochila</option>
+                    <option value="local">🏙️ Armazém Local (Estação)</option>
+                    <option value="ship">🛸 Carga da Nave</option>
+                  </select>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <button type="button" class="btn-glow" style="padding: 5px 11px; font-size: 11px;" onclick="toggleStarInventoryAddForm()">➕ Registar Item</button>
+                  <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px;" onclick="document.getElementById('si-import-file').click()" title="Importar inventário JSON do projeto Star Inventory">📥 Importar JSON</button>
+                  <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px;" onclick="exportStarInventoryJson()" title="Exportar inventário atual em JSON">📤 Exportar</button>
+                  <input type="file" id="si-import-file" accept=".json" style="display:none;" onchange="importStarInventoryJson(this)">
+                </div>
+              </div>
+
+              <!-- FILTROS DE CATEGORIA -->
+              <div class="si-cat-pills" id="si-cat-pills" style="margin-top: 10px;">
+                <button type="button" class="si-cat-pill active" onclick="setStarInventoryCategory('all', this)">Todos</button>
+                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('armor', this)">🛡️ Armaduras</button>
+                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('weapon', this)">🔫 Armas FPS</button>
+                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ammo', this)">🎯 Munições</button>
+                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('medical', this)">💉 Médico / MedPens</button>
+                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ship_part', this)">⚙️ Componentes Nave</button>
+                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('cargo', this)">📦 Carga / Loot</button>
+              </div>
+
+              <!-- FORMULÁRIO RÁPIDO PARA REGISTAR ITEM MANUALMENTE -->
+              <div id="si-add-form" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(6, 15, 24, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); display: grid; grid-template-columns: 1.5fr 1fr 1fr 75px 95px auto; gap: 8px; align-items: center;">
+                <input type="text" id="si-new-name" class="form-input" placeholder="Nome do item (ex: P4-AR, MedPen, ADP Core...)" style="font-size: 11px; padding: 5px 8px;">
+                <select id="si-new-cat" class="form-input" style="font-size: 11px; padding: 5px 8px;">
+                  <option value="armor">🛡️ Armadura</option>
+                  <option value="weapon">🔫 Arma FPS</option>
+                  <option value="ammo">🎯 Munição</option>
+                  <option value="medical">💉 Médico</option>
+                  <option value="ship_part">⚙️ Comp. Nave</option>
+                  <option value="cargo">📦 Carga / Loot</option>
+                </select>
+                <select id="si-new-loc" class="form-input" style="font-size: 11px; padding: 5px 8px;">
+                  <option value="equipped">🧍 Equipado / Mochila</option>
+                  <option value="local">🏙️ Armazém Local</option>
+                  <option value="ship">🛸 Carga da Nave</option>
+                </select>
+                <input type="number" id="si-new-qty" class="form-input" value="1" min="1" placeholder="Qtd" style="font-size: 11px; padding: 5px 8px;" title="Quantidade">
+                <input type="number" id="si-new-val" class="form-input" value="0" min="0" placeholder="aUEC" style="font-size: 11px; padding: 5px 8px;" title="Valor unitário (aUEC)">
+                <button type="button" class="btn-glow" style="padding: 5px 12px; font-size: 11px;" onclick="addStarInventoryItem()">💾 Guardar</button>
+              </div>
+            </div>
+
+            <!-- CORPO PRINCIPAL: SLOTS DO PILOTO (ESQ) + GRELA DE ITENS STAR INVENTORY (DIR) -->
+            <div class="si-main-grid">
+              <!-- EQUIPAMENTO DO PILOTO / SLOTS -->
+              <div class="mg-glass-panel">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 12px;">LOADOUT // PILOTO</span>
+                  </div>
+                </div>
+                <div class="si-slots-list" id="si-loadout-slots">
+                  <div class="si-slot-card"><span class="si-slot-label">Capacete</span><span class="si-slot-item empty" data-slot="helmet">Aguardando Star Inventory</span></div>
+                  <div class="si-slot-card"><span class="si-slot-label">Core / Peito</span><span class="si-slot-item empty" data-slot="core">Aguardando Star Inventory</span></div>
+                  <div class="si-slot-card"><span class="si-slot-label">Braços</span><span class="si-slot-item empty" data-slot="arms">Aguardando Star Inventory</span></div>
+                  <div class="si-slot-card"><span class="si-slot-label">Pernas</span><span class="si-slot-item empty" data-slot="legs">Aguardando Star Inventory</span></div>
+                  <div class="si-slot-card"><span class="si-slot-label">Mochila</span><span class="si-slot-item empty" data-slot="backpack">Aguardando Star Inventory</span></div>
+                  <div class="si-slot-card"><span class="si-slot-label">Arma Primária 1</span><span class="si-slot-item empty" data-slot="primary1">Aguardando Star Inventory</span></div>
+                  <div class="si-slot-card"><span class="si-slot-label">Arma Primária 2</span><span class="si-slot-item empty" data-slot="primary2">Aguardando Star Inventory</span></div>
+                  <div class="si-slot-card"><span class="si-slot-label">Pistola / Multi-Tool</span><span class="si-slot-item empty" data-slot="sidearm">Aguardando Star Inventory</span></div>
+                </div>
+                <div style="margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(72, 220, 255, 0.06); border: 1px solid rgba(72, 220, 255, 0.2); font-size: 10.5px; color: var(--text-secondary); line-height: 1.45;">
+                  <strong style="color: var(--sc-cyan);">🔗 Ponte Star Inventory pronta:</strong> quando adicionares o projeto <em>Star Inventory</em>, os teus itens, slots equipados e armazéns sincronizam diretamente neste painel (via <code>window.StarInventoryBridge</code> / JSON).
+                </div>
+              </div>
+
+              <!-- INVENTÁRIO & ARMAZÉNS -->
+              <div class="mg-glass-panel">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 12px;">ITENS &amp; ARMAZÉM</span>
+                    <span id="si-filter-summary" class="mg-header-sub">TODOS OS LOCAIS</span>
+                  </div>
+                </div>
+                <div id="si-items-grid" class="si-items-grid"></div>
+              </div>
             </div>
 
           </div>
@@ -1539,7 +1925,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.3.2</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.4.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -1565,6 +1951,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.3.2"></script>
+  <script src="app.js?v=6.4.0"></script>
 </body>
 </html>

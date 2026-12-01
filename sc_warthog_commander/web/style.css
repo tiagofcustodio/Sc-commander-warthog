@@ -2580,7 +2580,9 @@ input[type="range"] {
   box-shadow: 0 0 8px var(--mil-amber);
 }
 
-#tab-lighting {
+#tab-telemetry,
+#tab-lighting,
+#tab-inventory {
   overflow-y: auto;
   overflow-x: hidden;
   padding-right: 6px;
@@ -3033,5 +3035,556 @@ input[type="range"] {
   }
   .reactive-rule-row {
     grid-template-columns: 24px 1fr 74px 74px;
+  }
+}
+
+/* ==========================================================================
+   v6.4 STAR CITIZEN MOBIGLAS TELEMETRY (HEALTH + ENVIRONMENT) & STAR INVENTORY
+   ========================================================================== */
+.mg-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(340px, 390px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.mg-right-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* Authentic Star Citizen mobiGlas translucent rounded glass bezel */
+.mg-glass-panel {
+  position: relative;
+  border-radius: 18px;
+  padding: 12px 13px 13px;
+  background:
+    radial-gradient(120% 80% at 15% 0%, rgba(110, 212, 255, 0.16) 0%, rgba(16, 36, 52, 0.55) 48%, rgba(7, 16, 26, 0.84) 100%);
+  border: 1.5px solid rgba(160, 228, 255, 0.52);
+  box-shadow:
+    0 0 0 1px rgba(95, 200, 255, 0.16) inset,
+    0 0 26px rgba(58, 180, 255, 0.16),
+    0 14px 36px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(10px);
+  overflow: hidden;
+}
+.mg-glass-panel::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 14px;
+  border: 1px solid rgba(175, 232, 255, 0.16);
+  pointer-events: none;
+}
+
+.mg-header-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.mg-header-pill {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(160, 214, 240, 0.14) 0%, rgba(120, 190, 225, 0.08) 65%, rgba(120, 190, 225, 0.02) 100%);
+  border: 1px solid rgba(170, 228, 255, 0.22);
+  position: relative;
+  overflow: hidden;
+}
+.mg-header-pill::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 90px;
+  background-image: radial-gradient(rgba(170, 232, 255, 0.32) 1px, transparent 1px);
+  background-size: 5px 5px;
+  mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.9) 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.9) 100%);
+  pointer-events: none;
+}
+
+.mg-header-icon {
+  width: 17px;
+  height: 17px;
+  color: #eef8ff;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 6px rgba(130, 226, 255, 0.55));
+}
+
+.mg-header-title {
+  font-family: var(--font-hud, 'Rajdhani', 'Segoe UI', sans-serif);
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #f2faff;
+  text-transform: uppercase;
+  text-shadow: 0 0 10px rgba(120, 222, 255, 0.45);
+}
+
+.mg-header-sub {
+  margin-left: auto;
+  margin-right: 12px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.7px;
+  color: rgba(165, 226, 250, 0.85);
+  z-index: 1;
+}
+
+.mg-circle-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(175, 232, 255, 0.48);
+  background: rgba(155, 212, 240, 0.14);
+  color: #f0f9ff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s, box-shadow 0.18s, transform 0.15s;
+}
+.mg-circle-btn:hover {
+  background: rgba(120, 215, 255, 0.28);
+  box-shadow: 0 0 14px rgba(100, 220, 255, 0.48);
+  transform: scale(1.04);
+}
+.mg-circle-btn.close-btn {
+  border-color: rgba(190, 238, 255, 0.72);
+  box-shadow: 0 0 12px rgba(120, 220, 255, 0.25) inset;
+}
+
+.mg-micro-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 1px;
+  color: rgba(170, 224, 245, 0.52);
+  padding: 0 4px 6px;
+}
+
+/* HEALTH BODY: Left holographic skeleton + Right 5 vital tiles */
+.mg-health-body {
+  display: grid;
+  grid-template-columns: 1fr 112px;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.mg-holo-stage {
+  position: relative;
+  border-radius: 12px;
+  min-height: 495px;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(30, 110, 155, 0.22) 0%, rgba(5, 13, 22, 0.92) 72%),
+    #040b14;
+  border: 1px solid rgba(130, 216, 255, 0.2);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 8px 26px;
+}
+/* Dot-matrix starfield behind skeleton matching Image 1 */
+.mg-holo-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(165, 232, 255, 0.28) 1px, transparent 1px);
+  background-size: 11px 11px;
+  opacity: 0.75;
+  pointer-events: none;
+}
+/* Animated subtle holographic scanline */
+.mg-holo-stage::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(110, 235, 255, 0.7), transparent);
+  box-shadow: 0 0 12px rgba(95, 230, 255, 0.8);
+  animation: mgScanSweep 5.5s linear infinite;
+  opacity: 0.55;
+  pointer-events: none;
+}
+@keyframes mgScanSweep {
+  0% { top: 4%; opacity: 0.1; }
+  12% { opacity: 0.58; }
+  88% { opacity: 0.58; }
+  100% { top: 96%; opacity: 0.1; }
+}
+
+.mg-holo-img {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-height: 455px;
+  object-fit: contain;
+  mix-blend-mode: screen;
+  filter: drop-shadow(0 0 12px rgba(80, 218, 255, 0.42)) brightness(1.06) contrast(1.05);
+  transition: filter 0.35s ease;
+  user-select: none;
+  pointer-events: none;
+}
+.mg-holo-stage.state-damage {
+  border-color: rgba(255, 65, 95, 0.72);
+  box-shadow: 0 0 24px rgba(255, 30, 65, 0.28) inset;
+}
+.mg-holo-stage.state-damage .mg-holo-img {
+  filter: hue-rotate(155deg) saturate(2.9) brightness(1.1) drop-shadow(0 0 18px rgba(255, 40, 75, 0.85));
+  animation: mgDamagePulse 0.75s ease-in-out infinite;
+}
+@keyframes mgDamagePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+.mg-holo-stage.state-healing {
+  border-color: rgba(56, 226, 157, 0.72);
+  box-shadow: 0 0 22px rgba(56, 226, 157, 0.24) inset;
+}
+.mg-holo-stage.state-healing .mg-holo-img {
+  filter: hue-rotate(-42deg) saturate(1.9) brightness(1.12) drop-shadow(0 0 16px rgba(56, 226, 157, 0.8));
+}
+.mg-holo-stage.state-low .mg-holo-img {
+  filter: hue-rotate(185deg) saturate(2.2) brightness(1.05) drop-shadow(0 0 14px rgba(255, 165, 35, 0.7));
+}
+
+.mg-hp-corner {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 3;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #e6fbff;
+  padding: 2px 5px;
+  border-bottom: 2px solid #59e3ff;
+  background: rgba(12, 32, 48, 0.7);
+  text-shadow: 0 0 6px rgba(89, 227, 255, 0.6);
+}
+
+.mg-reticle-tag {
+  position: absolute;
+  z-index: 3;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 700;
+  color: #0b1824;
+  background: rgba(215, 248, 255, 0.9);
+  padding: 0 3px;
+  border-radius: 2px;
+  box-shadow: 0 0 8px rgba(100, 232, 255, 0.75);
+  pointer-events: none;
+}
+
+.mg-holo-footer {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 6px;
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.6px;
+  color: rgba(135, 228, 255, 0.75);
+  border-top: 1px solid rgba(110, 218, 255, 0.16);
+  padding-top: 4px;
+}
+
+/* 5 Stacked Right Vital Tiles */
+.mg-vitals-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mg-vital-tile {
+  flex: 1;
+  min-height: 92px;
+  border-radius: 10px;
+  background: rgba(24, 39, 52, 0.68);
+  border: 1px solid rgba(165, 224, 250, 0.16);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35) inset;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 6px;
+  position: relative;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.mg-vital-tile.alert {
+  border-color: rgba(255, 65, 95, 0.75);
+  box-shadow: 0 0 14px rgba(255, 45, 85, 0.28) inset;
+}
+
+.mg-vital-val {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: #f4fbff;
+  letter-spacing: 0.4px;
+  text-shadow: 0 0 8px rgba(140, 224, 255, 0.35);
+}
+
+.mg-ecg-path {
+  stroke-dasharray: 96;
+  stroke-dashoffset: 0;
+  animation: mgEcgBeat 1.5s linear infinite;
+}
+@keyframes mgEcgBeat {
+  0% { stroke-dashoffset: 96; opacity: 0.55; }
+  40% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: -96; opacity: 0.55; }
+}
+
+/* Actor extra strip below HEALTH card (Hunger, Thirst, Locomotion, aUEC) */
+.mg-actor-strip {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(155, 224, 255, 0.16);
+}
+.mg-actor-mini {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(8, 18, 28, 0.68);
+  border: 1px solid rgba(135, 218, 255, 0.15);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.mg-actor-mini span { color: var(--text-secondary); }
+.mg-actor-mini strong { color: #f0faff; }
+
+/* ENVIRONMENT MOBIGLAS CARD (Image 2 exact 5-column layout) */
+.mg-env-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(22, 42, 58, 0.58) 0%, rgba(10, 22, 34, 0.78) 100%);
+  border: 1px solid rgba(165, 228, 255, 0.18);
+  padding: 16px 6px 14px;
+}
+
+.mg-env-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  position: relative;
+}
+.mg-env-cell + .mg-env-cell::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12%;
+  bottom: 12%;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(175, 232, 255, 0.25), transparent);
+}
+
+.mg-env-visual {
+  height: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mg-env-val {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: #f4fbff;
+  text-shadow: 0 0 8px rgba(130, 224, 255, 0.4);
+  white-space: nowrap;
+}
+.mg-env-val.safe {
+  color: #54f5ff;
+  text-shadow: 0 0 12px rgba(64, 240, 255, 0.72);
+}
+.mg-env-val.warn {
+  color: var(--mil-amber);
+  text-shadow: 0 0 10px rgba(240, 164, 38, 0.6);
+}
+.mg-env-val.danger {
+  color: #ff5b77;
+  text-shadow: 0 0 12px rgba(255, 55, 90, 0.75);
+}
+
+.mg-env-sublabel {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.8px;
+  color: rgba(165, 220, 245, 0.56);
+  text-transform: uppercase;
+  margin-top: -6px;
+}
+
+/* Ship & Flight mobiGlas Card */
+.mg-ship-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 12px;
+}
+
+/* ==========================================================================
+   TAB 08: INVENTÁRIO (STAR INVENTORY HUB)
+   ========================================================================== */
+.si-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 32px;
+}
+
+.si-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.si-cat-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.si-cat-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: rgba(12, 24, 36, 0.75);
+  border: 1px solid rgba(120, 212, 255, 0.22);
+  cursor: pointer;
+  transition: all 0.16s;
+}
+.si-cat-pill:hover {
+  border-color: rgba(120, 224, 255, 0.6);
+  color: #fff;
+}
+.si-cat-pill.active {
+  background: rgba(72, 220, 255, 0.2);
+  border-color: var(--sc-cyan);
+  color: #fff;
+  box-shadow: 0 0 10px rgba(72, 220, 255, 0.28);
+}
+
+.si-main-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 330px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.si-slots-list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.si-slot-card {
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: rgba(8, 18, 28, 0.72);
+  border: 1px solid rgba(130, 215, 255, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.si-slot-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.7px;
+  color: rgba(155, 218, 245, 0.65);
+  text-transform: uppercase;
+}
+.si-slot-item {
+  font-size: 11px;
+  font-weight: 600;
+  color: #d6effc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.si-slot-item.empty {
+  color: rgba(146, 173, 184, 0.48);
+  font-weight: 400;
+  font-style: italic;
+}
+
+.si-items-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 9px;
+}
+
+.si-item-card {
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: rgba(8, 18, 29, 0.78);
+  border: 1px solid rgba(130, 215, 255, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color 0.16s, transform 0.15s;
+}
+.si-item-card:hover {
+  border-color: rgba(100, 228, 255, 0.62);
+  transform: translateY(-1px);
+}
+
+.si-empty-state {
+  grid-column: 1 / -1;
+  padding: 34px 20px;
+  border-radius: 12px;
+  border: 1px dashed rgba(110, 216, 255, 0.32);
+  background: rgba(6, 15, 25, 0.55);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 1180px) {
+  .mg-workspace-grid,
+  .mg-ship-grid,
+  .si-main-grid {
+    grid-template-columns: 1fr;
+  }
+  .mg-env-strip {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
   }
 }

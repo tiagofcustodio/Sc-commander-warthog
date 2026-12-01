@@ -1195,6 +1195,33 @@ async def websocket_endpoint(websocket: WebSocket):
                 if act_id:
                     active_pid = profile_mgr.active_profile_id
                     updated_entry = profile_mgr.update_single_mapping(act_id, data, active_pid)
+                    # Sincroniza automaticamente o estado OFF/Centro de interruptores Warthog (BTN 16/17/18/19/20/24/25)
+                    # se o estado OFF ainda estiver com o padrão de fábrica antigo (evita ativar outros botões ao passar a OFF!)
+                    paired_off_map = {
+                        "FUEL_L_ON": "FUEL_L_OFF",
+                        "FUEL_R_ON": "FUEL_R_OFF",
+                        "ENG_L_MOTOR": "ENG_L_NORM",
+                        "ENG_R_MOTOR": "ENG_R_NORM",
+                        "APU_ON": "APU_OFF",
+                        "EAC_ON": "EAC_OFF",
+                        "RDR_ALTM_ON": "RDR_ALTM_OFF",
+                        "IDLE_L_OFF": "IDLE_L_IDLE",
+                        "IDLE_R_OFF": "IDLE_R_IDLE",
+                    }
+                    paired_off_id = paired_off_map.get(act_id)
+                    synced_off_entry = None
+                    if paired_off_id:
+                        cur_maps = profile_mgr.get_active_profile().get("mappings", {})
+                        off_cur = cur_maps.get(paired_off_id)
+                        if SwitchEngine._is_untouched_factory_mapping(paired_off_id, off_cur):
+                            synced_off = {
+                                "key": updated_entry.get("key", ""),
+                                "modifiers": list(updated_entry.get("modifiers", [])),
+                                "desc": f"{updated_entry.get('desc', paired_off_id)} [OFF]",
+                                "hold_ms": updated_entry.get("hold_ms", 60),
+                            }
+                            synced_off_entry = profile_mgr.update_single_mapping(paired_off_id, synced_off, active_pid)
+                            synced_off_entry["auto_synced_off"] = True
                     pdata = profile_mgr.get_active_profile()
                     engine.mappings = pdata["mappings"]
 
@@ -1202,9 +1229,13 @@ async def websocket_endpoint(websocket: WebSocket):
                     if profile_mgr.single_mode_enabled or act_id in GLOBAL_MODE_ACTION_IDS:
                         for p in profile_mgr.profile_order:
                             custom_all.setdefault(p, {})[act_id] = dict(updated_entry)
+                            if paired_off_id and synced_off_entry is not None:
+                                custom_all.setdefault(p, {})[paired_off_id] = dict(synced_off_entry)
                     else:
                         custom_prof = custom_all.setdefault(active_pid, {})
                         custom_prof[act_id] = updated_entry
+                        if paired_off_id and synced_off_entry is not None:
+                            custom_prof[paired_off_id] = dict(synced_off_entry)
                     config["mappings"] = pdata["mappings"]
                     save_config(config)
 

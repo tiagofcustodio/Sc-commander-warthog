@@ -198,10 +198,13 @@ class WarthogDeviceWatcher:
         self.prev_stick_pov = "CENTER"
         self.prev_throttle_pov = "CENTER"
 
-        # Filtro Anti-Ghosting / Debounce de hardware (essencial para Logitech X56 Rhino!)
+        # Filtro Anti-Ghosting / Debounce de hardware (essencial para Logitech X56 Rhino e switches Warthog!)
         self.debounce_ms: int = 25
         self._pending_stick_press: dict[int, float] = {}
         self._pending_throttle_press: dict[int, float] = {}
+        self._pending_throttle_release: dict[int, float] = {}
+        self._last_throttle_snap_off_ts: float = 0.0
+        self._last_throttle_snap_off_btn: int = 0
 
         # Estado do Detentor Físico IDLE CUTOFF (Apenas Warthog: Botões 29 e 30 da Manete)
         self.cutoff_left = False
@@ -468,11 +471,16 @@ class WarthogDeviceWatcher:
         max_btn: int,
         now_perf: float,
         exempt_buttons: tuple[int, ...] = (),
+        latching_buttons: tuple[int, ...] = (),
+        pending_release_map: Optional[dict[int, float]] = None,
     ) -> int:
         """
-        Processa transições de botões com filtro anti-ghosting (debounce):
-        - Picos elétricos rápidos (< debounce_ms) na manete X56 são descartados antes de gerar tecla/macro!
-        - A libertação (is_down=False) é imediata (zero latência ao soltar).
+        Processa transições de botões com filtro anti-ghosting (debounce) e proteção anti-crosstalk:
+        - Picos elétricos rápidos (< debounce_ms) na manete X56/Warthog são descartados antes de gerar tecla/macro!
+        - Interruptores latching/metálicos (ex.: BTN 16, 17, 18, 19, 20, 24, 25...) também aplicam debounce
+          simétrico na queda (OFF) + guarda pós-snap de 55ms para impedir que o estalido mecânico de um
+          interruptor a passar para OFF ative botões vizinhos por crosstalk elétrico na matriz USB!
+        - Botões momentâneos (gatilho, hats, space brake, boost) mantêm libertação imediata (0ms).
         - Scroll wheel (X56 BTN 30/31) fica isento para manter resposta instantânea.
         """
         db_sec = self.debounce_ms / 1000.0
@@ -482,9 +490,20 @@ class WarthogDeviceWatcher:
         check_mask = (curr_buttons ^ prev_buttons)
         for pb in list(pending_map.keys()):
             check_mask |= (1 << (pb - 1))
+        if pending_release_map:
+            for pb in list(pending_release_map.keys()):
+                check_mask |= (1 << (pb - 1))
 
         if not check_mask:
             return new_prev
+
+        # Se um interruptor latching da manete acabou de passar para OFF (<50ms), exige confirmação extra (55ms)
+        # em QUALQUER outro botão que tente disparar imediatamente a seguir (bloqueia crosstalk mecânico/EMI!)
+        crosstalk_active = (
+            device == "throttle"
+            and db_sec > 0.0
+            and (now_perf - self._last_throttle_snap_off_ts) < 0.050
+        )
 
         for b in range(1, max_btn + 1):
             mask = 1 << (b - 1)
@@ -493,28 +512,50 @@ class WarthogDeviceWatcher:
             is_phys_down = bool(curr_buttons & mask)
             was_confirmed_down = bool(prev_buttons & mask)
 
-            if is_phys_down and not was_confirmed_down:
-                if db_sec <= 0.0 or b in exempt_buttons:
-                    pending_map.pop(b, None)
-                    new_prev |= mask
-                    if self.on_button_change:
-                        self.on_button_change(device, b, True)
-                else:
-                    first_ts = pending_map.get(b)
-                    if first_ts is None:
-                        pending_map[b] = now_perf
-                    elif (now_perf - first_ts) >= db_sec:
+            if is_phys_down:
+                # Se recuperou antes do release-debounce terminar -> micro-corte/crosstalk filtrado silenciosamente!
+                if pending_release_map is not None:
+                    pending_release_map.pop(b, None)
+
+                if not was_confirmed_down:
+                    if db_sec <= 0.0 or b in exempt_buttons:
                         pending_map.pop(b, None)
                         new_prev |= mask
                         if self.on_button_change:
                             self.on_button_change(device, b, True)
-            elif not is_phys_down:
+                    else:
+                        req_db = max(db_sec, 0.055) if (crosstalk_active and b != self._last_throttle_snap_off_btn) else db_sec
+                        first_ts = pending_map.get(b)
+                        if first_ts is None:
+                            pending_map[b] = now_perf
+                        elif (now_perf - first_ts) >= req_db:
+                            pending_map.pop(b, None)
+                            new_prev |= mask
+                            if self.on_button_change:
+                                self.on_button_change(device, b, True)
+            else:
                 # Se caiu antes do tempo de debounce -> falso positivo / ghost input filtrado silenciosamente!
                 pending_map.pop(b, None)
                 if was_confirmed_down:
-                    new_prev &= ~mask
-                    if self.on_button_change:
-                        self.on_button_change(device, b, False)
+                    if pending_release_map is not None and db_sec > 0.0 and b in latching_buttons:
+                        first_rel = pending_release_map.get(b)
+                        if first_rel is None:
+                            pending_release_map[b] = now_perf
+                        elif (now_perf - first_rel) >= db_sec:
+                            pending_release_map.pop(b, None)
+                            new_prev &= ~mask
+                            if device == "throttle":
+                                self._last_throttle_snap_off_ts = now_perf
+                                self._last_throttle_snap_off_btn = b
+                            if self.on_button_change:
+                                self.on_button_change(device, b, False)
+                    else:
+                        new_prev &= ~mask
+                        if device == "throttle" and b in latching_buttons:
+                            self._last_throttle_snap_off_ts = now_perf
+                            self._last_throttle_snap_off_btn = b
+                        if self.on_button_change:
+                            self.on_button_change(device, b, False)
 
         return new_prev
 
@@ -525,6 +566,7 @@ class WarthogDeviceWatcher:
         self._close_di_throttle()
         self._pending_stick_press.clear()
         self._pending_throttle_press.clear()
+        self._pending_throttle_release.clear()
         self.stick_slot = new_stick
         self.throttle_slot = new_throttle
         if self._backend_mode == "dinput8":
@@ -727,12 +769,19 @@ class WarthogDeviceWatcher:
                         if self.on_cutoff_change:
                             self.on_cutoff_change(cut_l, cut_r)
 
-                    # Lê até 40 botões com anti-ghosting (isenta Scroll Wheel X56 BTN 30/31 para resposta instantânea!)
+                    # Lê até 40 botões com anti-ghosting + release-debounce nos switches latching (protege BTN 16/17/18/19!)
                     exempt_thr = (30, 31) if self.detected_throttle_kit == "saitek_x56" else ()
+                    latching_thr = (
+                        (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 33, 34, 35, 36)
+                        if self.detected_throttle_kit == "saitek_x56"
+                        else (7, 9, 10, 13, 14, 16, 17, 18, 19, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32)
+                    )
                     self.prev_throttle_buttons = self._process_button_mask(
                         "throttle", curr_buttons, self.prev_throttle_buttons,
                         self._pending_throttle_press, 40, now_perf,
                         exempt_buttons=exempt_thr,
+                        latching_buttons=latching_thr,
+                        pending_release_map=self._pending_throttle_release,
                     )
 
                     pov_dir = _pov_to_dir(pov_raw, self.prev_throttle_pov)
@@ -774,6 +823,7 @@ class WarthogDeviceWatcher:
                 else:
                     self._close_di_throttle()
                     self._pending_throttle_press.clear()
+                    self._pending_throttle_release.clear()
                     self.prev_throttle_buttons = 0
                     self.prev_throttle_pov = "CENTER"
                     self.throttle_slot = None
