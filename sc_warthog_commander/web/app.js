@@ -143,6 +143,8 @@ function switchTab(tabId) {
     if (jumpToInv) {
       setTimeout(scrollToStarInventory, 60);
     }
+  } else if (tabId === 'lighting') {
+    scanRgbConflicts(true);
   }
 }
 
@@ -633,6 +635,14 @@ function handleServerMessage(data) {
 
     case 'reactive_lighting_status':
       applyReactiveLightingStatus(data);
+      break;
+
+    case 'rgb_conflicts_report':
+      applyRgbConflictsReport(data);
+      break;
+
+    case 'rgb_conflict_action_result':
+      onRgbConflictActionResult(data);
       break;
   }
 }
@@ -6683,19 +6693,18 @@ function applyRazerStatus(data) {
       : '<span class="sc-hw-chip">Nenhum teclado Razer USB detetado (Synapse/OpenRGB ainda podem ligar)</span>';
   }
 
-  // Banner de Conflitos RGB (Wallpaper Engine / MSI Mystic Light / Evnia Precision Center / Dynamic Lighting)
-  const confBanner = document.getElementById('sc-rgb-conflicts-banner');
-  const confList = document.getElementById('sc-rgb-conflicts-list');
-  if (confBanner && confList) {
-    const conflicts = Array.isArray(razerState.rgb_conflicts) ? razerState.rgb_conflicts : [];
-    if (conflicts.length > 0) {
-      confBanner.classList.remove('hidden');
-      confList.innerHTML = conflicts.map(c =>
-        `<div>• <strong style="color:#fff;">${_pdfEscapeHtml(c.name)}</strong> <span style="font-family:var(--font-mono); font-size:10px; color:var(--mil-amber);">(${_pdfEscapeHtml(c.process)})</span> — <span style="color:var(--text-secondary);">${_pdfEscapeHtml(c.tip)}</span></div>`
-      ).join('');
-    } else {
-      confBanner.classList.add('hidden');
-    }
+  // Atualiza a lista de conflitos caso ainda não tenha chegado o relatório detalhado completo
+  if (!rgbConflictsReport && Array.isArray(razerState.rgb_conflicts)) {
+    applyRgbConflictsReport({
+      scanned_at: new Date().toLocaleTimeString('pt-PT', { hour12: false }),
+      total_conflicts: razerState.rgb_conflicts.length,
+      conflicts: razerState.rgb_conflicts,
+      summary: {
+        keyboard_count: razerState.rgb_conflicts.filter(c => c.scope === 'keyboard' || c.scope === 'all' || c.scope === 'razer').length,
+        joystick_count: razerState.rgb_conflicts.filter(c => c.scope === 'joystick' || c.scope === 'all').length,
+        monitor_count: razerState.rgb_conflicts.filter(c => c.scope === 'monitor' || c.scope === 'all' || c.scope === 'ambilight').length,
+      }
+    });
   }
 
   const layoutHint = document.getElementById('razer-layout-hint-lbl');
@@ -6783,6 +6792,191 @@ function forceRazerDirectUsbMode() {
   const sel = document.getElementById('sel-razer-mode');
   if (sel) sel.value = 'razer_usb';
   sendRazerSettings(true, true);
+}
+
+// ---------------- SCANNER & GESTOR DE CONFLITOS RGB (TECLADOS / JOYSTICKS / MONITORES) ----------------
+let rgbConflictsReport = null;
+
+function openRgbConflictScanner() {
+  switchTab('lighting');
+  setTimeout(() => {
+    const p = document.getElementById('sc-rgb-scanner-panel');
+    if (p) p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 60);
+}
+
+function scanRgbConflicts(silent = false) {
+  if (!silent) {
+    initAudio();
+    playCockpitSound('click');
+    const fb = document.getElementById('sc-rgb-scanner-feedback');
+    if (fb) {
+      fb.className = 'sc-rgb-feedback';
+      fb.textContent = '🔍 A verificar processos ativos, serviços Windows e Iluminação Dinâmica...';
+    }
+  }
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'scan_rgb_conflicts' }));
+  }
+}
+
+function stopRgbConflict(conflictId, nameLabel, isWinSetting = false) {
+  initAudio();
+  const promptTxt = isWinSetting
+    ? `Desativar "${nameLabel}" no Windows 11 agora?\n\nIsto define AmbientLightingEnabled = 0 para o SC COMMANDER controlar os teclados e monitores sem interferência do Windows.`
+    : `Fechar / parar "${nameLabel}" agora?\n\nO SC COMMANDER vai encerrar os processos e serviços deste controlador RGB e retomar imediatamente as luzes do teclado, tapete e joystick.`;
+  if (!confirm(promptTxt)) return;
+  playCockpitSound('chirp');
+  const fb = document.getElementById('sc-rgb-scanner-feedback');
+  if (fb) {
+    fb.className = 'sc-rgb-feedback';
+    fb.textContent = `⏳ A desativar ${nameLabel} e a retomar controlo das luzes...`;
+  }
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'stop_rgb_conflict', conflict_id: conflictId }));
+  }
+}
+
+function openWinLightingSettings() {
+  initAudio();
+  playCockpitSound('click');
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'open_win_lighting_settings' }));
+  }
+}
+
+function copyRgbConflictsReport() {
+  initAudio();
+  playCockpitSound('chirp');
+  const rep = rgbConflictsReport || { total_conflicts: 0, conflicts: [] };
+  const lines = [
+    `SC COMMANDER — Relatório de Controladores RGB (${rep.scanned_at || 'agora'})`,
+    `Modo Administrador: ${rep.is_admin ? 'SIM' : 'NÃO'}`,
+    `Total de conflitos detetados: ${rep.total_conflicts || 0}`,
+    ''
+  ];
+  if (!rep.conflicts || !rep.conflicts.length) {
+    lines.push('✅ Nenhum programa externo detetado a controlar luzes de teclados, joysticks ou monitores.');
+  } else {
+    rep.conflicts.forEach((c, i) => {
+      const procs = Array.isArray(c.processes) && c.processes.length ? c.processes.join(', ') : (c.process || '');
+      const svcs = Array.isArray(c.services) && c.services.length ? ` | Serviços: ${c.services.join(', ')}` : '';
+      lines.push(`${i + 1}. [${c.scope_label || c.scope}] ${c.name} (${procs}${svcs})`);
+      lines.push(`   Dica: ${c.tip}`);
+    });
+  }
+  navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
+  const fb = document.getElementById('sc-rgb-scanner-feedback');
+  if (fb) {
+    fb.className = 'sc-rgb-feedback ok';
+    fb.textContent = '📋 Relatório copiado para a área de transferência!';
+  }
+}
+
+function onRgbConflictActionResult(data) {
+  if (!data) return;
+  const fb = document.getElementById('sc-rgb-scanner-feedback');
+  if (fb) {
+    fb.className = 'sc-rgb-feedback ' + (data.ok ? 'ok' : 'err');
+    fb.textContent = (data.ok ? '✅ ' : '⚠️ ') + (data.message || 'Ação concluída.');
+  }
+  playCockpitSound(data.ok ? 'chirp' : 'alert');
+}
+
+function applyRgbConflictsReport(report) {
+  if (!report) return;
+  rgbConflictsReport = report;
+  const conflicts = Array.isArray(report.conflicts) ? report.conflicts : [];
+  const total = conflicts.length;
+  const sum = report.summary || {};
+  const kbCnt = Number(sum.keyboard_count ?? conflicts.filter(c => c.scope === 'keyboard' || c.scope === 'all').length);
+  const joyCnt = Number(sum.joystick_count ?? conflicts.filter(c => c.scope === 'joystick' || c.scope === 'all').length);
+  const monCnt = Number(sum.monitor_count ?? conflicts.filter(c => c.scope === 'monitor' || c.scope === 'all').length);
+
+  const panel = document.getElementById('sc-rgb-scanner-panel');
+  if (panel) {
+    panel.classList.toggle('has-conflicts', total > 0);
+    panel.classList.toggle('all-clear', total === 0);
+  }
+
+  const adminPill = document.getElementById('sc-rgb-admin-pill');
+  if (adminPill && typeof report.is_admin === 'boolean') {
+    adminPill.className = 'sc-status-pill ' + (report.is_admin ? 'online' : 'warn');
+    adminPill.textContent = report.is_admin ? '🛡️ MODO ADMIN' : '⚠️ SEM ADMIN';
+    adminPill.title = report.is_admin
+      ? 'A executar como Administrador (pode parar serviços RGB e usar USB HID Direto)'
+      : 'Executa como Administrador para conseguir parar serviços RGB em segundo plano';
+  }
+
+  const timeEl = document.getElementById('sc-rgb-scan-time');
+  if (timeEl && report.scanned_at) timeEl.textContent = `Verificado: ${report.scanned_at}`;
+
+  const setScope = (id, label, count) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (count === 0) {
+      el.className = 'sc-scope-pill';
+      el.textContent = `${label}: ✅ LIVRE`;
+    } else {
+      el.className = 'sc-scope-pill ' + (count >= 2 ? 'danger' : 'warn');
+      el.textContent = `${label}: ⚠️ ${count} app${count > 1 ? 's' : ''} a competir`;
+    }
+  };
+  setScope('sc-scope-kb', '⌨️ Teclados & Tapetes', kbCnt);
+  setScope('sc-scope-joy', '🕹️ Joysticks / HOTAS', joyCnt);
+  setScope('sc-scope-mon', '🖥️ Monitores Ambilight', monCnt);
+
+  // Badge rápido no Dashboard (card X56 RGB) quando existe software externo a competir pelas luzes do Joystick/Teclado
+  const dashBtn = document.getElementById('dash-joystick-rgb-conflict-btn');
+  if (dashBtn) {
+    if (joyCnt > 0) {
+      dashBtn.classList.remove('hidden');
+      dashBtn.textContent = `⚠️ ${joyCnt} App RGB Joystick`;
+    } else if (total > 0) {
+      dashBtn.classList.remove('hidden');
+      dashBtn.textContent = `⚠️ ${total} App${total > 1 ? 's' : ''} RGB`;
+    } else {
+      dashBtn.classList.add('hidden');
+    }
+  }
+
+  const listEl = document.getElementById('sc-rgb-conflicts-list');
+  if (!listEl) return;
+
+  if (total === 0) {
+    listEl.innerHTML = `
+      <div class="sc-rgb-clear-card">
+        ✅ <strong>Tudo limpo!</strong> Nenhum programa ou serviço externo detetado a controlar as luzes dos teclados, tapetes, joysticks/HOTAS ou monitores. O <strong>SC COMMANDER</strong> tem controlo exclusivo.
+      </div>`;
+    return;
+  }
+
+  listEl.innerHTML = conflicts.map(c => {
+    const isWin = c.kind === 'windows_setting' || c.id === 'windows_dynamic_lighting';
+    const sevHigh = c.severity === 'high';
+    const procList = Array.isArray(c.processes) && c.processes.length ? c.processes.join(', ') : (c.process || '');
+    const svcList = Array.isArray(c.services) && c.services.length ? c.services.join(', ') : '';
+    const metaParts = [];
+    if (procList) metaParts.push(`Processo(s): ${procList}`);
+    if (svcList) metaParts.push(`Serviço(s): ${svcList}`);
+    const safeId = _pdfEscapeHtml(c.id || '');
+    const safeNameJs = String(c.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const btnHtml = c.can_stop && c.id
+      ? `<button type="button" class="sc-rgb-stop-btn ${isWin ? 'win' : ''}" onclick="stopRgbConflict('${safeId}', '${_pdfEscapeHtml(safeNameJs)}', ${isWin ? 'true' : 'false'})">${isWin ? '⚡ Desativar no Windows' : '🛑 Parar / Desativar Agora'}</button>`
+      : '';
+    return `
+      <div class="sc-rgb-conflict-card ${sevHigh ? 'high' : ''}">
+        <div class="sc-rgb-conflict-info">
+          <div class="sc-rgb-conflict-head">
+            <span class="sc-mini-chip ${sevHigh ? 'alert' : 'warn'}">${_pdfEscapeHtml(c.scope_label || c.scope || 'RGB')}</span>
+            <span class="sc-rgb-conflict-name">${_pdfEscapeHtml(c.name)}</span>
+          </div>
+          ${metaParts.length ? `<div class="sc-rgb-conflict-meta">${_pdfEscapeHtml(metaParts.join(' • '))}</div>` : ''}
+          <div class="sc-rgb-conflict-tip">💡 ${_pdfEscapeHtml(c.tip || '')}</div>
+        </div>
+        ${btnHtml}
+      </div>`;
+  }).join('');
 }
 
 // ---------------- PHILIPS AMBILIGHT / AMBIGLOW UI ----------------

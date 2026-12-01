@@ -45,69 +45,14 @@ except Exception:
 
 def detect_rgb_conflicts() -> list[dict]:
     """
-    Deteta processos e serviços do Windows conhecidos por sobreporem o controlo RGB
-    de teclados Razer / monitores Philips (ex.: Wallpaper Engine, MSI Mystic Light,
-    Evnia Precision Center, SignalRGB, iCUE, Armoury Crate, Windows Dynamic Lighting).
+    Deteta processos, serviços Windows e a Iluminação Dinâmica do Windows 11 que competem
+    pelas luzes de teclados Razer, joysticks HOTAS (X56/Warthog) ou monitores Philips.
     """
-    conflicts: list[dict] = []
-    seen_names: set[str] = set()
-
-    known_apps = [
-        (("wallpaper64.exe", "wallpaper32.exe", "wallpaperservice64.exe"),
-         "Wallpaper Engine", "razer",
-         "Desativa o plugin LED (Definições ➔ Plugins ➔ iCUE & Chroma SDK) ou coloca 'SC COMMANDER' no topo em Razer Synapse ➔ Connect ➔ Apps."),
-        (("mystic_light_service.exe", "lightkeeperservice.exe", "msi.centralserver.exe"),
-         "MSI Mystic Light", "razer",
-         "Em MSI Center ➔ Mystic Light desativa 'Sincronizar com Razer Chroma / Terceiros'."),
-        (("evnia precision center.exe", "evniaserve.exe"),
-         "Philips Evnia Precision Center", "ambilight",
-         "Fecha o Evnia Precision Center (ou desativa Ambiglow lá) se notar o monitor a voltar à cor anterior."),
-        (("signalrgb.exe",),
-         "SignalRGB", "all",
-         "SignalRGB toma controlo exclusivo USB de todos os teclados/LEDs; fecha-o enquanto usas o SC Commander."),
-        (("icue.exe",),
-         "Corsair iCUE", "razer",
-         "Desativa integrações SDK externas em iCUE se estiver a competir pelo teclado."),
-        (("lightingservice.exe", "armourycrate.service.exe"),
-         "ASUS Aura / Armoury Crate", "all",
-         "Pode competir por dispositivos USB HID LampArray."),
-    ]
-
-    if psutil is not None:
-        running = set()
-        for p in psutil.process_iter(["name"]):
-            try:
-                nm = (p.info.get("name") or "").strip().lower()
-                if nm:
-                    running.add(nm)
-            except Exception:
-                pass
-        for proc_names, label, scope, tip in known_apps:
-            matched = [pn for pn in proc_names if pn in running]
-            if matched and label not in seen_names:
-                seen_names.add(label)
-                conflicts.append({
-                    "name": label,
-                    "process": matched[0],
-                    "scope": scope,
-                    "tip": tip,
-                })
-
-    if winreg is not None:
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Lighting") as k:
-                val, _ = winreg.QueryValueEx(k, "AmbientLightingEnabled")
-                if int(val or 0) != 0:
-                    conflicts.append({
-                        "name": "Windows Dynamic Lighting",
-                        "process": "Windows 11",
-                        "scope": "all",
-                        "tip": "Desativa 'Usar Iluminação Dinâmica' em Definições do Windows ➔ Personalização ➔ Iluminação Dinâmica.",
-                    })
-        except Exception:
-            pass
-
-    return conflicts
+    try:
+        from rgb_conflict_scanner import scan_rgb_controllers
+        return list(scan_rgb_controllers().get("conflicts") or [])
+    except Exception:
+        return []
 
 
 CHROMA_SDK_URLS = [

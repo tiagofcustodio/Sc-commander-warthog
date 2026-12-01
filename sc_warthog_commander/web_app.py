@@ -52,6 +52,11 @@ from switch_engine import SwitchEngine
 from warthog_leds import WarthogLEDController
 from x56_rgb import X56RGBController
 from razer_chroma import RazerChromaController
+from rgb_conflict_scanner import (
+    scan_rgb_controllers,
+    stop_rgb_conflict,
+    open_windows_lighting_settings,
+)
 from philips_ambilight import PhilipsAmbilightController
 from reactive_lighting import ReactiveLightingEngine
 from sc_grpc_telemetry import (
@@ -852,6 +857,15 @@ async def websocket_endpoint(websocket: WebSocket):
         "type": "reactive_lighting_status",
         **reactive_lighting.get_status()
     }))
+
+    try:
+        rgb_rep = await asyncio.to_thread(scan_rgb_controllers)
+        await websocket.send_text(json.dumps({
+            "type": "rgb_conflicts_report",
+            **rgb_rep
+        }))
+    except Exception:
+        pass
 
     await websocket.send_text(json.dumps({
         "type": "sc_telemetry_update",
@@ -1855,8 +1869,59 @@ async def websocket_endpoint(websocket: WebSocket):
                 await hub.broadcast({
                     "type": "log",
                     "timestamp": time.strftime("%H:%M:%S"),
-                    "text": f"Razer Chroma SDK: a reconectar a localhost:54235...",
+                    "text": "Razer Chroma: a reconectar motor USB HID Direto...",
                     "key_hit": "🔄 RAZER",
+                })
+
+            elif msg_type == "scan_rgb_conflicts":
+                report = await asyncio.to_thread(scan_rgb_controllers)
+                await hub.broadcast({"type": "rgb_conflicts_report", **report})
+                total_c = int(report.get("total_conflicts", 0))
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": (
+                        f"Verificação RGB concluída: {total_c} programa(s)/serviço(s) a controlar luzes detetado(s)."
+                        if total_c > 0
+                        else "Verificação RGB concluída: nenhum programa externo a competir pelas luzes!"
+                    ),
+                    "key_hit": f"🔍 {total_c} CONFLITO(S)" if total_c > 0 else "✅ RGB LIVRE",
+                })
+
+            elif msg_type == "stop_rgb_conflict":
+                cid = str(data.get("conflict_id") or "").strip().lower()
+                ok, msg = await asyncio.to_thread(stop_rgb_conflict, cid)
+                await asyncio.sleep(0.35)
+                # Re-escaneia o PC e retoma o controlo das luzes Razer / X56 / Philips imediatamente!
+                report = await asyncio.to_thread(scan_rgb_controllers)
+                if ok:
+                    razer_chroma.reconnect_now()
+                    await asyncio.to_thread(x56_rgb.rescan, watcher.detected_devices)
+                    philips_ambilight.rescan_now()
+                await hub.broadcast({
+                    "type": "rgb_conflict_action_result",
+                    "conflict_id": cid,
+                    "ok": ok,
+                    "message": msg,
+                })
+                await hub.broadcast({"type": "rgb_conflicts_report", **report})
+                await hub.broadcast({"type": "razer_status", **razer_chroma.get_status()})
+                await hub.broadcast({"type": "x56_rgb_status", **x56_rgb.get_status()})
+                await hub.broadcast({"type": "ambilight_status", **philips_ambilight.get_status()})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": msg,
+                    "key_hit": "🛑 DESATIVADO" if ok else "⚠️ AVISO RGB",
+                })
+
+            elif msg_type == "open_win_lighting_settings":
+                ok, msg = await asyncio.to_thread(open_windows_lighting_settings)
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": msg,
+                    "key_hit": "⚙️ WIN11 RGB" if ok else "⚠️ AVISO",
                 })
 
             elif msg_type == "set_ambilight_settings":

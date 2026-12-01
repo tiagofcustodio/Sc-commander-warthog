@@ -29,6 +29,7 @@ hidden_imports = [
     "profile_manager",
     "razer_chroma",
     "reactive_lighting",
+    "rgb_conflict_scanner",
     "sc_grpc_telemetry",
     "sc_process_monitor",
     "switch_engine",

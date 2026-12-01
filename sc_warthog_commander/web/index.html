@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.4.3</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.4.3">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.4.3">
+  <title>SC COMMANDER v6.4.4</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.4.4">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.4.4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.4.3">
+  <link rel="stylesheet" href="style.css?v=6.4.4">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.4.3</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.4.4</span>
         </div>
       </div>
 
@@ -248,6 +248,7 @@
                     <span id="label-backlight" style="font-size: 10.5px; font-weight: bold; color: var(--neon-cyan); min-width: 40px;">Nível 3</span>
                   </div>
                   <div id="x56-rgb-header-ctrl" style="display: flex; align-items: center; gap: 5px;">
+                    <button type="button" id="dash-joystick-rgb-conflict-btn" class="x56-temp-badge hidden" style="border-color: rgba(240,164,38,0.85); color: #ffd57a; background: rgba(240,164,38,0.22);" onclick="openRgbConflictScanner()" title="Detetado software externo a controlar luzes do Joystick/Teclado — clica para ver e desativar!">⚠️ Conflito RGB</button>
                     <button type="button" id="x56-rgb-temp-badge" class="x56-temp-badge hidden" onclick="clearX56RgbTemp()" title="Efeito de Ação Ativo — clica para repor a cor base">⚡ FLASH ✕</button>
                     <span id="x56-rgb-status-pill" class="x56-rgb-pill waiting">● AGUARDANDO X56</span>
                     <button type="button" class="btn-secondary" style="padding: 1px 6px; font-size: 10px;" title="Re-detetar USB HID / DirectOutput do X56" onclick="rescanX56Rgb()">🔄</button>
@@ -1440,13 +1441,39 @@
               </div>
             </div>
 
-            <!-- DETETOR DE CONFLITOS RGB (WALLPAPER ENGINE / MYSTIC LIGHT / EVNIA PRECISION / DYNAMIC LIGHTING) -->
-            <div id="sc-rgb-conflicts-banner" class="sc-rgb-conflicts-banner hidden">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <strong style="color: var(--mil-amber); font-family: var(--font-mono); font-size: 11px;">⚠️ DETETADAS APPS QUE PODEM SOBREPOR AS LUZES DO SC COMMANDER:</strong>
-                <button type="button" class="btn-glow" style="padding: 3px 10px; font-size: 10.5px; border-color: var(--mil-amber);" onclick="forceRazerDirectUsbMode()" title="Usa protocolo USB HID 90-byte Direto Razer (Per-Key + Keypad + Tapete), contornando Razer Synapse e Wallpaper Engine!">🔌 Forçar USB Direto Razer (Sem Synapse)</button>
+            <!-- VERIFICADOR DE PROGRAMAS A CONTROLAR LUZES NO PC (TECLADOS, JOYSTICKS/HOTAS & MONITORES) -->
+            <div id="sc-rgb-scanner-panel" class="glass-panel hud-brackets sc-rgb-scanner-panel">
+              <div class="sc-panel-top-row">
+                <div>
+                  <div class="deck-section-title" style="margin: 0; font-size: 13px;">🔍 Verificador de Conflitos RGB no PC (Teclados, Joysticks/HOTAS &amp; Monitores)</div>
+                  <div id="sc-rgb-scanner-sub" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">
+                    Deteta processos, serviços do Windows e a Iluminação Dinâmica do Windows 11 que estejam a controlar as luzes para os poderes desativar.
+                  </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <span id="sc-rgb-admin-pill" class="sc-status-pill">🛡️ ADMIN</span>
+                  <button type="button" class="btn-glow" style="padding: 4px 10px; font-size: 10.5px;" onclick="scanRgbConflicts(false)" title="Varrer processos, serviços Windows e registo para descobrir o que controla as luzes">🔍 Verificar PC Agora</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="forceRazerDirectUsbMode()" title="Força protocolo USB HID Direto Razer 90-byte (sobrepõe apps externas)">🔌 USB Direto Razer</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="openWinLightingSettings()" title="Abrir Definições ➔ Personalização ➔ Iluminação Dinâmica do Windows 11">⚙️ Win11 Luzes</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="copyRgbConflictsReport()" title="Copiar relatório completo dos programas RGB detetados">📋 Copiar</button>
+                </div>
               </div>
-              <div id="sc-rgb-conflicts-list" style="display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-primary);"></div>
+
+              <!-- Resumo rápido por categoria de hardware -->
+              <div class="sc-rgb-scope-bar">
+                <div id="sc-scope-kb" class="sc-scope-pill ok">⌨️ Teclados &amp; Tapetes: A verificar...</div>
+                <div id="sc-scope-joy" class="sc-scope-pill ok">🕹️ Joysticks / HOTAS (X56 / Warthog): A verificar...</div>
+                <div id="sc-scope-mon" class="sc-scope-pill ok">🖥️ Monitores Ambilight: A verificar...</div>
+                <span id="sc-rgb-scan-time" style="margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--text-dim);">—</span>
+              </div>
+
+              <!-- Mensagem de feedback de ação (Parar / Desativar) -->
+              <div id="sc-rgb-scanner-feedback" class="sc-rgb-feedback hidden"></div>
+
+              <!-- Lista detalhada de programas / serviços encontrados -->
+              <div id="sc-rgb-conflicts-list" class="sc-rgb-conflicts-cards">
+                <div class="sc-rgb-clear-card">🔍 A verificar processos e serviços de controlo de luzes no computador...</div>
+              </div>
             </div>
 
             <!-- SECÇÃO 2: HARDWARE RGB — RAZER CHROMA + MONITOR PHILIPS AMBILIGHT -->
@@ -1922,7 +1949,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.4.3</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.4.4</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -1948,6 +1975,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.4.3"></script>
+  <script src="app.js?v=6.4.4"></script>
 </body>
 </html>
