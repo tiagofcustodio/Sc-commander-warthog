@@ -1028,6 +1028,61 @@ input[type="range"] {
   color: var(--mil-amber);
   margin-right: 4px;
 }
+.log-entry .key-hit {
+  color: var(--sc-cyan);
+  font-weight: 600;
+}
+.log-entry.ghost {
+  background: linear-gradient(90deg, rgba(255, 59, 92, 0.15), rgba(255, 160, 40, 0.06));
+  border-left: 3px solid #ff4d6d;
+  padding: 4px 6px;
+  margin: 2px 0;
+  border-radius: 3px;
+  color: #ffd6de;
+}
+.log-entry.ghost .timestamp {
+  color: #ff6b86;
+  font-weight: 700;
+}
+.log-entry.ghost .key-hit {
+  color: #ffd166;
+  font-weight: 700;
+}
+.log-dur-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(0, 210, 255, 0.14);
+  border: 1px solid rgba(0, 210, 255, 0.36);
+  color: #7ee8ff;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.log-dur-badge.long {
+  background: rgba(240, 164, 38, 0.18);
+  border-color: rgba(240, 164, 38, 0.5);
+  color: #ffd166;
+}
+.log-dur-badge.ghost {
+  background: rgba(255, 59, 92, 0.2);
+  border-color: rgba(255, 91, 119, 0.55);
+  color: #ff9cb0;
+}
+.log-ghost-counter {
+  font-size: 9.5px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(255, 59, 92, 0.18);
+  border: 1px solid rgba(255, 91, 119, 0.48);
+  color: #ff8fa3;
+  white-space: nowrap;
+}
 
 /* ==========================================================================
    TAB 2: VISUAL DUAL JOYSTICK MAPPING STUDIO (STICKY STAGE + SC TARGET PIP)

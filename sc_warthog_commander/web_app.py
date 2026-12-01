@@ -453,11 +453,13 @@ star_inventory.on_update = broadcast_threadsafe
 # Hardware Callbacks
 def on_hardware_button(device: str, button: int, is_down: bool):
     engine.handle_button_event(device, button, is_down)
+    dur_ms = watcher.get_last_button_duration_ms(device, button) if not is_down else None
     broadcast_threadsafe({
         "type": "switch_event",
         "device": device,
         "button": button,
-        "is_down": is_down
+        "is_down": is_down,
+        "duration_ms": dur_ms,
     })
 
 
@@ -466,7 +468,9 @@ def on_hardware_hat(device: str, direction: str):
     broadcast_threadsafe({
         "type": "hat_event",
         "device": device,
-        "direction": direction
+        "direction": direction,
+        "prev_direction": watcher.get_last_hat_prev_dir(device),
+        "duration_ms": watcher.get_last_hat_duration_ms(device),
     })
 
 
@@ -755,10 +759,23 @@ def on_profile_select_requested(profile_id: str):
 
 def on_x56_ghost_blocked(reason: str):
     broadcast_threadsafe({
-        "type": "log",
+        "type": "ghost_event",
         "timestamp": time.strftime("%H:%M:%S"),
-        "text": f"Escudo Anti-Ghost X56: {reason}",
-        "key_hit": f"🛡️ GHOST BLOQUEADO ({watcher.x56_ghosts_blocked})",
+        "device": "throttle",
+        "buttons": [],
+        "kind": "ghost",
+        "duration_ms": None,
+        "threshold_ms": None,
+        "reason": reason,
+        "total_blocked": watcher.x56_ghosts_blocked,
+    })
+
+
+def on_x56_ghost_event(event: dict):
+    broadcast_threadsafe({
+        "type": "ghost_event",
+        "timestamp": time.strftime("%H:%M:%S"),
+        **event,
     })
 
 
@@ -768,6 +785,7 @@ watcher.on_axis_change = on_hardware_axis
 watcher.on_cutoff_change = on_cutoff_change
 watcher.on_device_status_change = on_device_status
 watcher.on_ghost_blocked = on_x56_ghost_blocked
+watcher.on_ghost_event = on_x56_ghost_event
 engine.on_action_triggered = on_action_triggered
 engine.on_shift_change = on_shift_change
 engine.on_afterburner_change = on_afterburner_change

@@ -542,6 +542,10 @@ function handleServerMessage(data) {
       logHardwareHat(data);
       break;
 
+    case 'ghost_event':
+      logGhostEvent(data);
+      break;
+
     case 'initial_throttle_state':
       applyInitialThrottleState(data);
       break;
@@ -2270,6 +2274,9 @@ function changeCurveExponent(val) {
 }
 
 // Event Stream Log & Scroll Controls
+const _clientBtnPressStart = {};
+let _logGhostCount = 0;
+
 function updateLogCountBadge() {
   const stream = document.getElementById('log-stream');
   const badge = document.getElementById('log-count-badge');
@@ -2278,19 +2285,25 @@ function updateLogCountBadge() {
   badge.textContent = `${count} ${count === 1 ? 'registo' : 'registos'}`;
 }
 
-function logHardwareButton(data) {
-  const nowStr = new Date().toLocaleTimeString('pt-PT', { hour12: false });
-  const devLabel = data.device === 'stick' ? 'MANCHE (js1)' : 'MANETE (js2)';
-  const bNumStr = String(data.button).padStart(2, '0');
+function _formatPressDuration(ms) {
+  if (ms == null || isNaN(ms) || Number(ms) < 0) return '';
+  const val = Math.round(Number(ms));
+  if (val >= 1000) {
+    return `${(val / 1000).toFixed(2)}s (${val}ms)`;
+  }
+  return `${val}ms`;
+}
+
+function _resolveHardwareBtnInfo(device, button) {
+  const bNumStr = String(button).padStart(2, '0');
   let btnName = `BTN ${bNumStr}`;
   let scAct = '';
-  // Procura primeiro no mapa do kit ativo (ex: Logitech X56, Warthog, T.16000M...) para nunca mostrar nomes errados!
   let foundInActiveKit = false;
   if (typeof getActiveVisualGroups === 'function') {
-    const groups = getActiveVisualGroups(data.device) || [];
+    const groups = getActiveVisualGroups(device) || [];
     for (const grp of groups) {
       for (const item of (grp.items || [])) {
-        if (!item.isAxis && !item.hatDir && String(item.id) === String(data.button)) {
+        if (!item.isAxis && !item.hatDir && String(item.id) === String(button)) {
           btnName = `BTN ${bNumStr} • ${item.name}`;
           foundInActiveKit = true;
           break;
@@ -2300,28 +2313,102 @@ function logHardwareButton(data) {
     }
   }
   if (!foundInActiveKit && window.cachedCatalog) {
-    const dict = data.device === 'stick' ? window.cachedCatalog.stick_buttons : window.cachedCatalog.throttle_buttons;
-    if (dict && dict[data.button]) {
-      btnName = `BTN ${bNumStr} • ${dict[data.button].name}`;
-      scAct = dict[data.button].sc_action || '';
+    const dict = device === 'stick' ? window.cachedCatalog.stick_buttons : window.cachedCatalog.throttle_buttons;
+    if (dict && dict[button]) {
+      btnName = `BTN ${bNumStr} • ${dict[button].name}`;
+      scAct = dict[button].sc_action || '';
     }
   }
-  const stateTxt = data.is_down ? '🟢 PREMIDO / ON' : '⚪ LIBERTADO / OFF';
-  appendLog(nowStr, `${devLabel} [${btnName}]`, `${stateTxt}${scAct ? ' • ' + scAct : ''}`);
+  return { btnName, scAct };
+}
+
+function logHardwareButton(data) {
+  const nowStr = new Date().toLocaleTimeString('pt-PT', { hour12: false });
+  const devLabel = data.device === 'stick' ? 'MANCHE (js1)' : 'MANETE (js2)';
+  const { btnName, scAct } = _resolveHardwareBtnInfo(data.device, data.button);
+  const keyId = `${data.device}:${data.button}`;
+
+  if (data.is_down) {
+    _clientBtnPressStart[keyId] = performance.now();
+    appendLog(nowStr, `${devLabel} [${btnName}]`, `🟢 PREMIDO / ON${scAct ? ' • ' + scAct : ''}`);
+  } else {
+    let durationMs = (data.duration_ms != null && !isNaN(data.duration_ms)) ? Number(data.duration_ms) : null;
+    const startTs = _clientBtnPressStart[keyId];
+    delete _clientBtnPressStart[keyId];
+    if (durationMs == null && startTs != null) {
+      durationMs = Math.max(1, Math.round(performance.now() - startTs));
+    }
+    appendLog(
+      nowStr,
+      `${devLabel} [${btnName}]`,
+      `⚪ LIBERTADO / OFF${scAct ? ' • ' + scAct : ''}`,
+      durationMs != null ? { durationMs } : null,
+    );
+  }
 }
 
 function logHardwareHat(data) {
   const nowStr = new Date().toLocaleTimeString('pt-PT', { hour12: false });
   const devLabel = data.device === 'stick' ? 'MANCHE (js1)' : 'MANETE (js2)';
-  appendLog(nowStr, `${devLabel} [POV HAT]`, `Direção: ${data.direction}`);
+  const durMs = (data.duration_ms != null && !isNaN(data.duration_ms) && Number(data.duration_ms) > 0)
+    ? Number(data.duration_ms)
+    : null;
+  const prevDir = data.prev_direction && data.prev_direction !== 'CENTER' ? data.prev_direction : '';
+  let dirLabel = `Direção: ${data.direction}`;
+  if (durMs != null && prevDir) {
+    dirLabel = data.direction === 'CENTER'
+      ? `Direção: CENTER (soltou ${prevDir})`
+      : `Direção: ${data.direction} (antes: ${prevDir})`;
+  }
+  appendLog(nowStr, `${devLabel} [POV HAT]`, dirLabel, durMs != null ? { durationMs: durMs } : null);
 }
 
-function appendLog(timestamp, text, keyHit = '') {
+function logGhostEvent(data) {
+  const nowStr = data.timestamp || new Date().toLocaleTimeString('pt-PT', { hour12: false });
+  const device = data.device === 'stick' ? 'stick' : 'throttle';
+  const devLabel = device === 'stick' ? 'MANCHE (js1)' : 'MANETE (js2)';
+  const btns = Array.isArray(data.buttons) ? data.buttons : [];
+  let targetStr = 'ESCUDADO';
+  if (btns.length > 0) {
+    const resolved = btns.map(b => _resolveHardwareBtnInfo(device, b).btnName);
+    targetStr = resolved.join(', ');
+  }
+  const kindMap = {
+    debounce_spike: 'PULSO CURTO',
+    release_glitch: 'MICRO-CORTE',
+    mutex: 'PAR IMPOSSÍVEL',
+    burst: 'RAJADA GHOST',
+    quarantine: 'QUARENTENA',
+  };
+  const kindTag = kindMap[data.kind] || 'BLOQUEADA';
+  const reason = data.reason || 'Interferência USB filtrada pelo Escudo Anti-Ghost';
+  const durMs = (data.duration_ms != null && !isNaN(data.duration_ms)) ? Number(data.duration_ms) : null;
+  const thrMs = (data.threshold_ms != null && !isNaN(data.threshold_ms)) ? Number(data.threshold_ms) : null;
+
+  appendLog(
+    nowStr,
+    `👻 GHOST ${devLabel} [${targetStr}]`,
+    `🛡️ ${kindTag} • ${reason}`,
+    { variant: 'ghost', durationMs: durMs, thresholdMs: thrMs },
+  );
+
+  _logGhostCount += 1;
+  const ghostBadge = document.getElementById('log-ghost-count-badge');
+  if (ghostBadge) {
+    const totalSession = Number(data.total_blocked) || _logGhostCount;
+    ghostBadge.textContent = `👻 ${_logGhostCount}`;
+    ghostBadge.title = `Teclas ghost no registo: ${_logGhostCount} (Total bloqueado na sessão: ${totalSession})`;
+    ghostBadge.classList.remove('hidden');
+  }
+}
+
+function appendLog(timestamp, text, keyHit = '', opts = null) {
   const stream = document.getElementById('log-stream');
   if (!stream) return;
 
+  const isGhost = Boolean(opts && opts.variant === 'ghost');
   const entry = document.createElement('div');
-  entry.className = 'log-entry';
+  entry.className = isGhost ? 'log-entry ghost' : 'log-entry';
 
   const timeSpan = document.createElement('span');
   timeSpan.className = 'timestamp';
@@ -2336,6 +2423,34 @@ function appendLog(timestamp, text, keyHit = '') {
     keySpan.className = 'key-hit';
     keySpan.textContent = `➔ [${keyHit}]`;
     entry.appendChild(keySpan);
+  }
+
+  if (opts && opts.durationMs != null && !isNaN(opts.durationMs)) {
+    const durVal = Math.round(Number(opts.durationMs));
+    const thrVal = (opts.thresholdMs != null && !isNaN(opts.thresholdMs) && Number(opts.thresholdMs) > 0)
+      ? Math.round(Number(opts.thresholdMs))
+      : 0;
+    if (isGhost || durVal > 0) {
+      const durBadge = document.createElement('span');
+      let cls = 'log-dur-badge';
+      if (isGhost) {
+        cls += ' ghost';
+      } else if (durVal >= 450) {
+        cls += ' long';
+      }
+      durBadge.className = cls;
+      if (isGhost) {
+        const durText = durVal > 0 ? _formatPressDuration(durVal) : '<10ms';
+        durBadge.textContent = thrVal > 0 ? `⏱️ ${durText} / mín ${thrVal}ms` : `⏱️ ${durText}`;
+        durBadge.title = 'Duração do pulso ghost bloqueado';
+      } else {
+        durBadge.textContent = `⏱️ ${_formatPressDuration(durVal)}`;
+        durBadge.title = durVal >= 450
+          ? `Pressão longa: ${durVal}ms`
+          : `Tempo de pressão: ${durVal}ms`;
+      }
+      entry.appendChild(durBadge);
+    }
   }
 
   stream.appendChild(entry);
@@ -2371,8 +2486,14 @@ function clearLogStream() {
   const nowStr = new Date().toLocaleTimeString('pt-PT', { hour12: false });
   stream.innerHTML = `
     <div class="log-entry">
-      <span class="timestamp">[${nowStr}]</span> Registo limpo. A aguardar eventos dos botões físicos...
+      <span class="timestamp">[${nowStr}]</span> Registo limpo. A aguardar cliques, tempo de pressão e eventos ghost...
     </div>`;
+  _logGhostCount = 0;
+  const ghostBadge = document.getElementById('log-ghost-count-badge');
+  if (ghostBadge) {
+    ghostBadge.textContent = '👻 0';
+    ghostBadge.classList.add('hidden');
+  }
   updateLogCountBadge();
 }
 
