@@ -720,6 +720,8 @@ def create_default_telemetry_state() -> dict:
         # Vitais do Piloto / Personagem
         "player": {
             "health_pct": 100.0,
+            "damage_taken_pct": 0.0,
+            "last_hit_pct": 0.0,
             "oxygen_pct": 100.0,
             "hunger_pct": 100.0,
             "thirst_pct": 100.0,
@@ -735,6 +737,8 @@ def create_default_telemetry_state() -> dict:
             "last_player_damage_ts": 0.0,
             "healing": False,
             "last_player_heal_ts": 0.0,
+            "_hp_peak_ref": 100.0,
+            "_hp_peak_ts": 0.0,
         },
         "raw_preview": {},
     }
@@ -853,10 +857,15 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
     if isinstance(actor, dict):
         vitals = actor.get("vitals")
         if isinstance(vitals, dict):
-            hp = _read_gauge_pct(vitals.get("health"))
+            raw_hp = vitals.get("health")
+            hp = _read_gauge_pct(raw_hp)
+            if hp is None and raw_hp is not None:
+                hp = _norm_pct(_to_float(raw_hp))
             if hp is not None:
                 state["player"]["health_pct"] = hp
             o2 = _read_gauge_pct(vitals.get("oxygen"))
+            if o2 is None and vitals.get("oxygen") is not None:
+                o2 = _norm_pct(_to_float(vitals.get("oxygen")))
             if o2 is not None:
                 state["player"]["oxygen_pct"] = o2
             hun = _read_gauge_pct(vitals.get("hunger"))
@@ -882,6 +891,13 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
             intox = _to_int(vitals.get("intoxication_level"))
             if intox is not None:
                 state["player"]["intoxication_level"] = intox
+            # Caso futuras builds do SC exponham bleeding/injuries diretamente em ActorVitals
+            for bk in ("bleeding", "is_bleeding", "injured", "is_injured", "incapacitated"):
+                if bk in vitals:
+                    bval = bool(vitals.get(bk))
+                    if bval:
+                        state["player"]["bleeding"] = True
+                        state["player"]["last_player_damage_ts"] = now
 
         a_state = actor.get("state")
         if isinstance(a_state, dict):
@@ -1108,6 +1124,14 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
                 state["player"]["bleeding"] = False
                 state["player"]["last_player_damage_ts"] = 0.0
                 state["player"]["taking_player_damage"] = False
+                state["player"]["damage_taken_pct"] = 0.0
+                state["player"]["last_hit_pct"] = 0.0
+                state["player"]["_hp_peak_ref"] = 100.0
+                state["player"]["_hp_peak_ts"] = now
+            elif ("ACTOR" in et or "PLAYER" in et) and any(
+                w in et for w in ("DAMAGE", "INJUR", "BLEED", "HIT", "HURT")
+            ):
+                state["player"]["last_player_damage_ts"] = now
 
 
 def _update_damage_and_healing_flags(
@@ -1119,24 +1143,49 @@ def _update_damage_and_healing_flags(
 ):
     """
     Atualiza flags de dano vs recuperação (cura/reparação):
-    - Assim que a saúde do piloto começa a subir (MedPen/MedGun/regen), PARA imediatamente as luzes de dano e bleeding!
+    - Deteta quer impactos súbitos (-0.2%+) quer dano pessoal gradual/contínuo em pacotes rápidos 10–30Hz
+      (hemorragia, queimadura, radiação, asfixia, tiros rápidos) comparando com pico deslizante `_hp_peak_ref`.
+    - Assim que a saúde do piloto começa a subir (+0.05% MedPen/MedGun/regen), PARA imediatamente as luzes de dano e bleeding!
     - Assim que o casco ou escudos da nave começam a subir (sem impacto ativo), PARA imediatamente as luzes de dano do veículo!
     """
-    cur_hp = float(state["player"].get("health_pct", 100.0))
-    if cur_hp < prev_player_hp - 0.5:
-        state["player"]["last_player_damage_ts"] = now
-        state["player"]["last_player_heal_ts"] = 0.0
-    elif cur_hp > prev_player_hp + 0.1:
-        # Vida a subir -> parar imediatamente luzes de dano!
-        state["player"]["last_player_damage_ts"] = 0.0
-        state["player"]["bleeding"] = False
-        state["player"]["last_player_heal_ts"] = now
+    p = state["player"]
+    cur_hp = float(p.get("health_pct", 100.0))
+    p["damage_taken_pct"] = round(max(0.0, 100.0 - cur_hp), 1)
 
-    p_healing = (now - float(state["player"].get("last_player_heal_ts", 0.0))) < 2.5
-    state["player"]["healing"] = p_healing
-    state["player"]["taking_player_damage"] = (
+    peak_ref = float(p.get("_hp_peak_ref", prev_player_hp))
+    peak_ts = float(p.get("_hp_peak_ts", 0.0))
+    if prev_player_hp > peak_ref:
+        peak_ref = prev_player_hp
+
+    already_hit_now = float(p.get("last_player_damage_ts", 0.0)) >= (now - 0.01)
+
+    if cur_hp > prev_player_hp + 0.05:
+        # Vida a subir -> parar imediatamente luzes de dano e bleeding!
+        p["last_player_damage_ts"] = 0.0
+        p["bleeding"] = False
+        p["last_player_heal_ts"] = now
+        p["_hp_peak_ref"] = cur_hp
+        p["_hp_peak_ts"] = now
+    elif cur_hp < prev_player_hp - 0.05 or already_hit_now:
+        inst_drop = max(0.0, prev_player_hp - cur_hp)
+        cum_drop = max(0.0, peak_ref - cur_hp)
+        if already_hit_now or inst_drop >= 0.2 or cum_drop >= 0.25:
+            p["last_player_damage_ts"] = now
+            p["last_player_heal_ts"] = 0.0
+            p["last_hit_pct"] = round(max(inst_drop, cum_drop), 1)
+        p["_hp_peak_ref"] = peak_ref
+        p["_hp_peak_ts"] = now
+    else:
+        # Sem alteração de HP neste pacote -> após 3.5s calmo, re-ancora o pico de referência
+        if (now - peak_ts) > 3.5 and (now - float(p.get("last_player_damage_ts", 0.0))) > 3.0:
+            p["_hp_peak_ref"] = cur_hp
+            p["_hp_peak_ts"] = now
+
+    p_healing = (now - float(p.get("last_player_heal_ts", 0.0))) < 2.5
+    p["healing"] = p_healing
+    p["taking_player_damage"] = (
         (not p_healing)
-        and ((now - float(state["player"].get("last_player_damage_ts", 0.0))) < 2.5)
+        and ((now - float(p.get("last_player_damage_ts", 0.0))) < 3.0)
     )
 
     cur_hull = float(state["ship"].get("hull_hp_pct", 100.0))
@@ -1405,13 +1454,20 @@ class StarCitizenGRPCTelemetryClient:
     def get_snapshot(self) -> dict:
         with self._lock:
             now = time.time()
-            # Limpa flags instantâneas de impacto após 2.8s
-            self.state["player"]["taking_player_damage"] = (
-                now - float(self.state["player"].get("last_player_damage_ts", 0.0))
-            ) < 2.8
-            self.state["ship"]["taking_vehicle_damage"] = (
-                now - float(self.state["ship"].get("last_vehicle_damage_ts", 0.0))
-            ) < 2.8
+            # Mantém flags de dano vs cura/reparação atualizadas no snapshot
+            p = self.state["player"]
+            s = self.state["ship"]
+            p["damage_taken_pct"] = round(max(0.0, 100.0 - float(p.get("health_pct", 100.0))), 1)
+            p_healing = (now - float(p.get("last_player_heal_ts", 0.0))) < 2.5
+            p["healing"] = p_healing
+            p["taking_player_damage"] = (not p_healing) and (
+                (now - float(p.get("last_player_damage_ts", 0.0))) < 3.0
+            )
+            v_repairing = (now - float(s.get("last_vehicle_heal_ts", 0.0))) < 2.5
+            s["repairing"] = v_repairing
+            s["taking_vehicle_damage"] = (not v_repairing) and (
+                (now - float(s.get("last_vehicle_damage_ts", 0.0))) < 3.0
+            )
             if self.state.get("simulated") and now > self._sim_until_ts:
                 self.state["simulated"] = False
             snap = json.loads(json.dumps(self.state))
@@ -1618,6 +1674,11 @@ class StarCitizenGRPCTelemetryClient:
 
             # Sempre repõe uma base limpa antes de aplicar o cenário escolhido (evita bleeding/warnings presos de testes anteriores!)
             self.state["player"]["health_pct"] = 100.0
+            self.state["player"]["damage_taken_pct"] = 0.0
+            self.state["player"]["last_hit_pct"] = 0.0
+            self.state["player"]["_hp_peak_ref"] = 100.0
+            self.state["player"]["_hp_peak_ts"] = now
+            self.state["player"]["heart_rate_bpm"] = 60.0
             self.state["player"]["oxygen_pct"] = 100.0
             self.state["player"]["hunger_pct"] = 95.0
             self.state["player"]["thirst_pct"] = 92.0
@@ -1650,6 +1711,9 @@ class StarCitizenGRPCTelemetryClient:
                 pass
             elif sc == "player_damage":
                 self.state["player"]["health_pct"] = 32.0
+                self.state["player"]["damage_taken_pct"] = 68.0
+                self.state["player"]["last_hit_pct"] = 68.0
+                self.state["player"]["heart_rate_bpm"] = 138.0
                 self.state["player"]["bleeding"] = True
                 self.state["player"]["last_player_damage_ts"] = now
                 self.state["ship"]["in_vehicle"] = False

@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.4.2</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.4.2">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.4.2">
+  <title>SC COMMANDER v6.4.3</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.4.3">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.4.3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.4.2">
+  <link rel="stylesheet" href="style.css?v=6.4.3">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.4.2</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.4.3</span>
         </div>
       </div>
 
@@ -55,16 +55,12 @@
           </button>
           <button class="tab-btn" onclick="switchTab('telemetry')">
             <span class="nav-idx">06</span>
-            <span>Telemetria SC</span>
+            <span>Telemetria &amp; Inventário</span>
             <span id="nav-sc-telem-dot" class="nav-live-dot" title="Estado gRPC Star Citizen"></span>
           </button>
           <button class="tab-btn" onclick="switchTab('lighting')">
             <span class="nav-idx">07</span>
             <span>Luzes RGB &amp; Ambilight</span>
-          </button>
-          <button class="tab-btn" onclick="switchTab('inventory')">
-            <span class="nav-idx">08</span>
-            <span>Inventário</span>
           </button>
         </nav>
       </div>
@@ -912,7 +908,7 @@
                   <span id="sc-grpc-schema-badge" class="mil-stamp" style="font-size: 10px;">gRPC 127.0.0.1:2942</span>
                   <span id="sc-grpc-packets-badge" class="mil-stamp" style="font-size: 10px;">0 pkts</span>
                   <button type="button" class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px;" onclick="switchTab('lighting')" title="Abrir separador Luzes Razer &amp; Philips Ambilight">💡 Luzes</button>
-                  <button type="button" class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px;" onclick="switchTab('inventory')" title="Abrir separador Inventário (Star Inventory)">🎒 Inventário</button>
+                  <button type="button" class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px;" onclick="scrollToStarInventory()" title="Ir para o painel Star Inventory abaixo">🎒 Inventário</button>
                 </div>
               </div>
 
@@ -958,6 +954,12 @@
                 <div class="mg-micro-meta">
                   <span>BIOMETRIC // MOBIGLAS.V4</span>
                   <span id="mg-actor-role-tag">ON_FOOT</span>
+                </div>
+
+                <!-- BARRA DEDICADA DE DANO PESSOAL / TRAUMA DO PILOTO -->
+                <div id="mg-player-damage-banner" class="mg-damage-banner ok">
+                  <span id="mg-player-damage-text">✅ SEM DANOS PESSOAIS</span>
+                  <strong id="mg-player-damage-pct">DANO: 0% • HP 100%</strong>
                 </div>
 
                 <div class="mg-health-body">
@@ -1296,6 +1298,111 @@
               </div>
             </div>
 
+            <!-- MÓDULO INTEGRADO: STAR INVENTORY (DENTRO DA TELEMETRIA) -->
+            <div id="si-inventory-section" class="si-shell" style="padding-bottom: 0; margin-top: 4px;">
+              <!-- CABEÇALHO MOBIGLAS STAR INVENTORY -->
+              <div class="mg-glass-panel">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <svg class="mg-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" stroke-linejoin="round"/>
+                      <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
+                    </svg>
+                    <span class="mg-header-title">STAR INVENTORY</span>
+                    <span id="si-bridge-status" class="mg-header-sub">🔌 PRONTO PARA INTEGRAÇÃO</span>
+                  </div>
+                  <span id="si-total-count" class="mil-stamp" style="font-size: 10.5px;">0 ITENS</span>
+                  <span id="si-total-value" class="mil-stamp" style="font-size: 10.5px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">0 aUEC</span>
+                </div>
+
+                <div class="si-toolbar">
+                  <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 240px; flex-wrap: wrap;">
+                    <input type="text" id="si-search-input" class="form-input" placeholder="🔍 Pesquisar item, armadura, arma, localização..." style="flex: 1; min-width: 200px; font-size: 11.5px; padding: 6px 10px;" oninput="renderStarInventory()">
+                    <select id="si-location-filter" class="form-input" style="width: auto; font-size: 11px; padding: 6px 8px;" onchange="renderStarInventory()">
+                      <option value="all">📍 Todos os Locais</option>
+                      <option value="equipped">🧍 Equipado / Mochila</option>
+                      <option value="local">🏙️ Armazém Local (Estação)</option>
+                      <option value="ship">🛸 Carga da Nave</option>
+                    </select>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" class="btn-glow" style="padding: 5px 11px; font-size: 11px;" onclick="toggleStarInventoryAddForm()">➕ Registar Item</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px;" onclick="document.getElementById('si-import-file').click()" title="Importar inventário JSON do projeto Star Inventory">📥 Importar JSON</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px;" onclick="exportStarInventoryJson()" title="Exportar inventário atual em JSON">📤 Exportar</button>
+                    <input type="file" id="si-import-file" accept=".json" style="display:none;" onchange="importStarInventoryJson(this)">
+                  </div>
+                </div>
+
+                <!-- FILTROS DE CATEGORIA -->
+                <div class="si-cat-pills" id="si-cat-pills" style="margin-top: 10px;">
+                  <button type="button" class="si-cat-pill active" onclick="setStarInventoryCategory('all', this)">Todos</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('armor', this)">🛡️ Armaduras</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('weapon', this)">🔫 Armas FPS</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ammo', this)">🎯 Munições</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('medical', this)">💉 Médico / MedPens</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ship_part', this)">⚙️ Componentes Nave</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('cargo', this)">📦 Carga / Loot</button>
+                </div>
+
+                <!-- FORMULÁRIO RÁPIDO PARA REGISTAR ITEM MANUALMENTE -->
+                <div id="si-add-form" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(6, 15, 24, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); display: grid; grid-template-columns: 1.5fr 1fr 1fr 75px 95px auto; gap: 8px; align-items: center;">
+                  <input type="text" id="si-new-name" class="form-input" placeholder="Nome do item (ex: P4-AR, MedPen, ADP Core...)" style="font-size: 11px; padding: 5px 8px;">
+                  <select id="si-new-cat" class="form-input" style="font-size: 11px; padding: 5px 8px;">
+                    <option value="armor">🛡️ Armadura</option>
+                    <option value="weapon">🔫 Arma FPS</option>
+                    <option value="ammo">🎯 Munição</option>
+                    <option value="medical">💉 Médico</option>
+                    <option value="ship_part">⚙️ Comp. Nave</option>
+                    <option value="cargo">📦 Carga / Loot</option>
+                  </select>
+                  <select id="si-new-loc" class="form-input" style="font-size: 11px; padding: 5px 8px;">
+                    <option value="equipped">🧍 Equipado / Mochila</option>
+                    <option value="local">🏙️ Armazém Local</option>
+                    <option value="ship">🛸 Carga da Nave</option>
+                  </select>
+                  <input type="number" id="si-new-qty" class="form-input" value="1" min="1" placeholder="Qtd" style="font-size: 11px; padding: 5px 8px;" title="Quantidade">
+                  <input type="number" id="si-new-val" class="form-input" value="0" min="0" placeholder="aUEC" style="font-size: 11px; padding: 5px 8px;" title="Valor unitário (aUEC)">
+                  <button type="button" class="btn-glow" style="padding: 5px 12px; font-size: 11px;" onclick="addStarInventoryItem()">💾 Guardar</button>
+                </div>
+              </div>
+
+              <!-- CORPO PRINCIPAL: SLOTS DO PILOTO (ESQ) + GRELA DE ITENS STAR INVENTORY (DIR) -->
+              <div class="si-main-grid">
+                <!-- EQUIPAMENTO DO PILOTO / SLOTS -->
+                <div class="mg-glass-panel">
+                  <div class="mg-header-bar">
+                    <div class="mg-header-pill">
+                      <span class="mg-header-title" style="font-size: 12px;">LOADOUT // PILOTO</span>
+                    </div>
+                  </div>
+                  <div class="si-slots-list" id="si-loadout-slots">
+                    <div class="si-slot-card"><span class="si-slot-label">Capacete</span><span class="si-slot-item empty" data-slot="helmet">Aguardando Star Inventory</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Core / Peito</span><span class="si-slot-item empty" data-slot="core">Aguardando Star Inventory</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Braços</span><span class="si-slot-item empty" data-slot="arms">Aguardando Star Inventory</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Pernas</span><span class="si-slot-item empty" data-slot="legs">Aguardando Star Inventory</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Mochila</span><span class="si-slot-item empty" data-slot="backpack">Aguardando Star Inventory</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Arma Primária 1</span><span class="si-slot-item empty" data-slot="primary1">Aguardando Star Inventory</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Arma Primária 2</span><span class="si-slot-item empty" data-slot="primary2">Aguardando Star Inventory</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Pistola / Multi-Tool</span><span class="si-slot-item empty" data-slot="sidearm">Aguardando Star Inventory</span></div>
+                  </div>
+                  <div style="margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(72, 220, 255, 0.06); border: 1px solid rgba(72, 220, 255, 0.2); font-size: 10.5px; color: var(--text-secondary); line-height: 1.45;">
+                    <strong style="color: var(--sc-cyan);">🔗 Ponte Star Inventory pronta:</strong> quando adicionares o projeto <em>Star Inventory</em>, os teus itens, slots equipados e armazéns sincronizam diretamente neste painel (via <code>window.StarInventoryBridge</code> / JSON).
+                  </div>
+                </div>
+
+                <!-- INVENTÁRIO & ARMAZÉNS -->
+                <div class="mg-glass-panel">
+                  <div class="mg-header-bar">
+                    <div class="mg-header-pill">
+                      <span class="mg-header-title" style="font-size: 12px;">ITENS &amp; ARMAZÉM</span>
+                      <span id="si-filter-summary" class="mg-header-sub">TODOS OS LOCAIS</span>
+                    </div>
+                  </div>
+                  <div id="si-items-grid" class="si-items-grid"></div>
+                </div>
+              </div>
+            </div>
+
           </div>
         </div>
 
@@ -1376,12 +1483,12 @@
                 </div>
 
                 <div class="form-group" style="margin: 0;">
-                  <label>Motor / Protocolo Razer (compatível com todos os teclados Razer):</label>
+                  <label>Motor / Protocolo Razer (USB HID Direto prioritário — sobrepõe outras apps):</label>
                   <select id="sel-razer-mode" class="form-input" style="font-size: 11px; padding: 4px 8px;" onchange="sendRazerSettings(true)">
-                    <option value="auto">🔄 Automático (Synapse Ativo ➔ USB Direto Razer Per-Key ➔ LampArray ➔ OpenRGB)</option>
-                    <option value="razer_usb">🛠️ USB Direto Razer 90-byte (Per-Key + Keypad + Tapete — Sem Synapse!)</option>
-                    <option value="synapse">⚡ Razer Synapse 3/4 Chroma SDK (Per-Key + Periféricos)</option>
+                    <option value="razer_usb" selected>🛠️ USB HID Direto Razer 90-byte (Recomendado — Per-Key + Tapete + Sem Synapse!)</option>
+                    <option value="auto">🔄 Automático (USB Direto Razer ➔ LampArray ➔ Synapse ➔ OpenRGB)</option>
                     <option value="hid_lamparray">🔌 USB HID Direto Universal (Razer 90-byte + LampArray)</option>
+                    <option value="synapse">⚡ Razer Synapse 3/4 Chroma SDK (Per-Key + Periféricos)</option>
                     <option value="openrgb">🌈 OpenRGB SDK Local (127.0.0.1:6742)</option>
                   </select>
                 </div>
@@ -1425,7 +1532,7 @@
                 </div>
 
                 <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <span style="font-size: 10.5px; color: var(--text-dim);">Requer Razer Synapse 3/4 com módulo Chroma Connect ativo.</span>
+                  <span style="font-size: 10.5px; color: var(--text-dim);">USB HID Direto (Modo Admin): funciona sem Synapse e sobrepõe Wallpaper Engine / Synapse em tempo real.</span>
                   <div style="display: flex; gap: 6px;">
                     <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="reconnectRazer()">🔄 Reconectar</button>
                     <button type="button" class="btn-glow" style="padding: 4px 12px; font-size: 11px;" onclick="sendRazerSettings(true, true)">▶ Aplicar</button>
@@ -1544,117 +1651,6 @@
               </div>
 
               <div id="reactive-rules-list" class="reactive-rules-list"></div>
-            </div>
-
-          </div>
-        </div>
-
-        <!-- ================================================================ -->
-        <!-- TAB 08: INVENTÁRIO — MÓDULO STAR INVENTORY (MOBIGLAS)            -->
-        <!-- ================================================================ -->
-        <div id="tab-inventory" class="tab-content">
-          <div class="si-shell">
-
-            <!-- CABEÇALHO MOBIGLAS STAR INVENTORY -->
-            <div class="mg-glass-panel">
-              <div class="mg-header-bar">
-                <div class="mg-header-pill">
-                  <svg class="mg-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" stroke-linejoin="round"/>
-                    <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
-                  </svg>
-                  <span class="mg-header-title">STAR INVENTORY</span>
-                  <span id="si-bridge-status" class="mg-header-sub">🔌 PRONTO PARA INTEGRAÇÃO</span>
-                </div>
-                <span id="si-total-count" class="mil-stamp" style="font-size: 10.5px;">0 ITENS</span>
-                <span id="si-total-value" class="mil-stamp" style="font-size: 10.5px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">0 aUEC</span>
-              </div>
-
-              <div class="si-toolbar">
-                <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 240px; flex-wrap: wrap;">
-                  <input type="text" id="si-search-input" class="form-input" placeholder="🔍 Pesquisar item, armadura, arma, localização..." style="flex: 1; min-width: 200px; font-size: 11.5px; padding: 6px 10px;" oninput="renderStarInventory()">
-                  <select id="si-location-filter" class="form-input" style="width: auto; font-size: 11px; padding: 6px 8px;" onchange="renderStarInventory()">
-                    <option value="all">📍 Todos os Locais</option>
-                    <option value="equipped">🧍 Equipado / Mochila</option>
-                    <option value="local">🏙️ Armazém Local (Estação)</option>
-                    <option value="ship">🛸 Carga da Nave</option>
-                  </select>
-                </div>
-                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                  <button type="button" class="btn-glow" style="padding: 5px 11px; font-size: 11px;" onclick="toggleStarInventoryAddForm()">➕ Registar Item</button>
-                  <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px;" onclick="document.getElementById('si-import-file').click()" title="Importar inventário JSON do projeto Star Inventory">📥 Importar JSON</button>
-                  <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px;" onclick="exportStarInventoryJson()" title="Exportar inventário atual em JSON">📤 Exportar</button>
-                  <input type="file" id="si-import-file" accept=".json" style="display:none;" onchange="importStarInventoryJson(this)">
-                </div>
-              </div>
-
-              <!-- FILTROS DE CATEGORIA -->
-              <div class="si-cat-pills" id="si-cat-pills" style="margin-top: 10px;">
-                <button type="button" class="si-cat-pill active" onclick="setStarInventoryCategory('all', this)">Todos</button>
-                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('armor', this)">🛡️ Armaduras</button>
-                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('weapon', this)">🔫 Armas FPS</button>
-                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ammo', this)">🎯 Munições</button>
-                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('medical', this)">💉 Médico / MedPens</button>
-                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ship_part', this)">⚙️ Componentes Nave</button>
-                <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('cargo', this)">📦 Carga / Loot</button>
-              </div>
-
-              <!-- FORMULÁRIO RÁPIDO PARA REGISTAR ITEM MANUALMENTE -->
-              <div id="si-add-form" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(6, 15, 24, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); display: grid; grid-template-columns: 1.5fr 1fr 1fr 75px 95px auto; gap: 8px; align-items: center;">
-                <input type="text" id="si-new-name" class="form-input" placeholder="Nome do item (ex: P4-AR, MedPen, ADP Core...)" style="font-size: 11px; padding: 5px 8px;">
-                <select id="si-new-cat" class="form-input" style="font-size: 11px; padding: 5px 8px;">
-                  <option value="armor">🛡️ Armadura</option>
-                  <option value="weapon">🔫 Arma FPS</option>
-                  <option value="ammo">🎯 Munição</option>
-                  <option value="medical">💉 Médico</option>
-                  <option value="ship_part">⚙️ Comp. Nave</option>
-                  <option value="cargo">📦 Carga / Loot</option>
-                </select>
-                <select id="si-new-loc" class="form-input" style="font-size: 11px; padding: 5px 8px;">
-                  <option value="equipped">🧍 Equipado / Mochila</option>
-                  <option value="local">🏙️ Armazém Local</option>
-                  <option value="ship">🛸 Carga da Nave</option>
-                </select>
-                <input type="number" id="si-new-qty" class="form-input" value="1" min="1" placeholder="Qtd" style="font-size: 11px; padding: 5px 8px;" title="Quantidade">
-                <input type="number" id="si-new-val" class="form-input" value="0" min="0" placeholder="aUEC" style="font-size: 11px; padding: 5px 8px;" title="Valor unitário (aUEC)">
-                <button type="button" class="btn-glow" style="padding: 5px 12px; font-size: 11px;" onclick="addStarInventoryItem()">💾 Guardar</button>
-              </div>
-            </div>
-
-            <!-- CORPO PRINCIPAL: SLOTS DO PILOTO (ESQ) + GRELA DE ITENS STAR INVENTORY (DIR) -->
-            <div class="si-main-grid">
-              <!-- EQUIPAMENTO DO PILOTO / SLOTS -->
-              <div class="mg-glass-panel">
-                <div class="mg-header-bar">
-                  <div class="mg-header-pill">
-                    <span class="mg-header-title" style="font-size: 12px;">LOADOUT // PILOTO</span>
-                  </div>
-                </div>
-                <div class="si-slots-list" id="si-loadout-slots">
-                  <div class="si-slot-card"><span class="si-slot-label">Capacete</span><span class="si-slot-item empty" data-slot="helmet">Aguardando Star Inventory</span></div>
-                  <div class="si-slot-card"><span class="si-slot-label">Core / Peito</span><span class="si-slot-item empty" data-slot="core">Aguardando Star Inventory</span></div>
-                  <div class="si-slot-card"><span class="si-slot-label">Braços</span><span class="si-slot-item empty" data-slot="arms">Aguardando Star Inventory</span></div>
-                  <div class="si-slot-card"><span class="si-slot-label">Pernas</span><span class="si-slot-item empty" data-slot="legs">Aguardando Star Inventory</span></div>
-                  <div class="si-slot-card"><span class="si-slot-label">Mochila</span><span class="si-slot-item empty" data-slot="backpack">Aguardando Star Inventory</span></div>
-                  <div class="si-slot-card"><span class="si-slot-label">Arma Primária 1</span><span class="si-slot-item empty" data-slot="primary1">Aguardando Star Inventory</span></div>
-                  <div class="si-slot-card"><span class="si-slot-label">Arma Primária 2</span><span class="si-slot-item empty" data-slot="primary2">Aguardando Star Inventory</span></div>
-                  <div class="si-slot-card"><span class="si-slot-label">Pistola / Multi-Tool</span><span class="si-slot-item empty" data-slot="sidearm">Aguardando Star Inventory</span></div>
-                </div>
-                <div style="margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(72, 220, 255, 0.06); border: 1px solid rgba(72, 220, 255, 0.2); font-size: 10.5px; color: var(--text-secondary); line-height: 1.45;">
-                  <strong style="color: var(--sc-cyan);">🔗 Ponte Star Inventory pronta:</strong> quando adicionares o projeto <em>Star Inventory</em>, os teus itens, slots equipados e armazéns sincronizam diretamente neste painel (via <code>window.StarInventoryBridge</code> / JSON).
-                </div>
-              </div>
-
-              <!-- INVENTÁRIO & ARMAZÉNS -->
-              <div class="mg-glass-panel">
-                <div class="mg-header-bar">
-                  <div class="mg-header-pill">
-                    <span class="mg-header-title" style="font-size: 12px;">ITENS &amp; ARMAZÉM</span>
-                    <span id="si-filter-summary" class="mg-header-sub">TODOS OS LOCAIS</span>
-                  </div>
-                </div>
-                <div id="si-items-grid" class="si-items-grid"></div>
-              </div>
             </div>
 
           </div>
@@ -1926,7 +1922,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.4.2</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.4.3</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -1952,6 +1948,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.4.2"></script>
+  <script src="app.js?v=6.4.3"></script>
 </body>
 </html>

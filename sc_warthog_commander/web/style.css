@@ -2822,6 +2822,11 @@ input[type="range"] {
   border-color: rgba(56, 226, 157, 0.4);
   background: rgba(56, 226, 157, 0.1);
 }
+.sc-mini-chip.warn {
+  color: #ffd57a;
+  border-color: rgba(240, 164, 38, 0.72);
+  background: rgba(240, 164, 38, 0.18);
+}
 .sc-mini-chip.alert {
   color: #fff;
   border-color: rgba(255, 59, 92, 0.85);
@@ -3174,6 +3179,52 @@ input[type="range"] {
   letter-spacing: 1px;
   color: rgba(170, 224, 245, 0.52);
   padding: 0 4px 6px;
+}
+
+.mg-damage-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  border: 1px solid rgba(110, 220, 255, 0.25);
+  background: rgba(8, 22, 34, 0.72);
+  color: #9beeff;
+  transition: background 0.2s, border-color 0.2s, box-shadow 0.2s, color 0.2s;
+}
+.mg-damage-banner.ok {
+  border-color: rgba(56, 226, 157, 0.35);
+  background: rgba(16, 65, 48, 0.26);
+  color: #6ee7b7;
+}
+.mg-damage-banner.warn {
+  border-color: rgba(240, 164, 38, 0.75);
+  background: rgba(240, 164, 38, 0.18);
+  color: #ffd57a;
+  box-shadow: 0 0 12px rgba(240, 164, 38, 0.22);
+}
+.mg-damage-banner.heal {
+  border-color: rgba(56, 226, 157, 0.85);
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+  box-shadow: 0 0 14px rgba(56, 226, 157, 0.32);
+}
+.mg-damage-banner.danger {
+  border-color: rgba(255, 48, 82, 0.95);
+  background: rgba(255, 20, 55, 0.34);
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 30, 68, 0.52);
+  animation: mgDamageBannerPulse 0.7s ease-in-out infinite;
+}
+@keyframes mgDamageBannerPulse {
+  0%, 100% { box-shadow: 0 0 14px rgba(255, 30, 68, 0.45); }
+  50% { box-shadow: 0 0 24px rgba(255, 30, 68, 0.85); }
 }
 
 /* HEALTH BODY: Left holographic skeleton + Right 5 vital tiles */

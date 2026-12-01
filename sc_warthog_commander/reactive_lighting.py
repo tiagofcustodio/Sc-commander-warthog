@@ -404,7 +404,9 @@ class ReactiveLightingEngine:
         if targets.get("x56", False) and self.x56_rgb is not None:
             x56_eff = _STYLE_TO_X56_EFFECT.get(style, "solid")
             dur = 3500 if is_test else 3000
-            self.x56_rgb.trigger_temporary_color(col, dur, effect=x56_eff)
+            self.x56_rgb.trigger_temporary_color(
+                col, dur, brightness=br, effect=x56_eff, speed=spd
+            )
 
     def hold_manual_preview(self, duration_sec: float = 5.0, label: str = "Manual (Preview)"):
         """Mantém um teste manual por alguns segundos sem que a telemetria idle o sobreponha de imediato."""

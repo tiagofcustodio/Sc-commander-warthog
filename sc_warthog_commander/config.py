@@ -154,7 +154,7 @@ DEFAULT_SC_GRPC_TELEMETRY = {
 
 DEFAULT_RAZER_CHROMA = {
     "enabled": True,
-    "mode": "auto",
+    "mode": "razer_usb",
     "sync_other_devices": True,
     "style": "health_bar_fkeys",
     "color": "#00D2FF",
@@ -218,6 +218,7 @@ DEFAULT_CONFIG = {
 _SCALAR_SETTING_KEYS = (
     "star_citizen_live_path",
     "pulse_hold_ms",
+    "button_debounce_ms",
     "slew_deadzone_percent",
     "virtual_yaw_assist",
     "virtual_yaw_source",

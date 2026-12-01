@@ -547,34 +547,50 @@ def enumerate_x56_hid_rgb_interfaces() -> list[dict]:
 
 
 def send_x56_hid_rgb(path: str, hex_color: str, brightness: int, feature_len: int = 64) -> tuple[bool, str]:
-    """Envia os 2 Feature Reports USB HID (0x09 cor + 0x01 commit) diretamente para a interface MI_02 do X56."""
-    h = _open_hid_handle(path)
-    if not h:
-        err = ctypes.get_last_error()
-        return False, f"CreateFileW falhou (Win32={err})"
+    """Envia os 2 Feature Reports USB HID (0x09 cor + 0x01 commit) diretamente para a interface MI_02 do X56 (com retry)."""
+    pkt_color, pkt_commit = build_x56_hid_rgb_packets(hex_color, brightness, feature_len)
+    last_err = ""
+    for attempt in range(2):
+        h = _open_hid_handle(path)
+        if not h:
+            err = ctypes.get_last_error()
+            last_err = f"CreateFileW falhou (Win32={err})"
+            if attempt == 0:
+                time.sleep(0.015)
+            continue
 
-    try:
-        pkt_color, pkt_commit = build_x56_hid_rgb_packets(hex_color, brightness, feature_len)
-        buf_c = (ctypes.c_ubyte * len(pkt_color)).from_buffer_copy(pkt_color)
-        ok1 = bool(_hid.HidD_SetFeature(ctypes.c_void_p(h), ctypes.byref(buf_c), len(pkt_color)))
-        if not ok1:
-            err1 = ctypes.get_last_error()
-            return False, f"HidD_SetFeature(0x09) falhou (Win32={err1})"
+        try:
+            buf_c = (ctypes.c_ubyte * len(pkt_color)).from_buffer_copy(pkt_color)
+            ok1 = bool(_hid.HidD_SetFeature(ctypes.c_void_p(h), ctypes.byref(buf_c), len(pkt_color)))
+            if not ok1:
+                err1 = ctypes.get_last_error()
+                last_err = f"HidD_SetFeature(0x09) falhou (Win32={err1})"
+                if attempt == 0:
+                    time.sleep(0.015)
+                continue
 
-        time.sleep(0.010)
+            time.sleep(0.012)
 
-        buf_k = (ctypes.c_ubyte * len(pkt_commit)).from_buffer_copy(pkt_commit)
-        ok2 = bool(_hid.HidD_SetFeature(ctypes.c_void_p(h), ctypes.byref(buf_k), len(pkt_commit)))
-        if not ok2:
-            # Em alguns firmwares o pacote 0x09 já aplica a cor mesmo se 0x01 retornar erro
-            err2 = ctypes.get_last_error()
-            return True, f"HidD_SetFeature(0x09 OK; 0x01 Win32={err2})"
+            buf_k = (ctypes.c_ubyte * len(pkt_commit)).from_buffer_copy(pkt_commit)
+            ok2 = bool(_hid.HidD_SetFeature(ctypes.c_void_p(h), ctypes.byref(buf_k), len(pkt_commit)))
+            if not ok2:
+                err2 = ctypes.get_last_error()
+                if attempt == 0:
+                    time.sleep(0.015)
+                    # Tenta reenviar commit 0x01 uma vez no mesmo handle
+                    ok2 = bool(_hid.HidD_SetFeature(ctypes.c_void_p(h), ctypes.byref(buf_k), len(pkt_commit)))
+                if not ok2:
+                    # Em alguns firmwares o pacote 0x09 já aplica a cor mesmo se 0x01 retornar erro
+                    return True, f"HidD_SetFeature(0x09 OK; 0x01 Win32={err2})"
 
-        return True, ""
-    except Exception as e:
-        return False, f"Erro HID SetFeature: {e}"
-    finally:
-        _kernel32.CloseHandle(ctypes.c_void_p(h))
+            return True, ""
+        except Exception as e:
+            last_err = f"Erro HID SetFeature: {e}"
+            if attempt == 0:
+                time.sleep(0.015)
+        finally:
+            _kernel32.CloseHandle(ctypes.c_void_p(h))
+    return False, last_err or "Falha HID SetFeature X56"
 
 
 def _get_file_version(dll_path: str) -> tuple[int, int, int, int]:
@@ -720,6 +736,7 @@ class X56RGBController:
         # 2. _hold_rgb_stack (enquanto botão premido)
         # 3. _toggle_override (toggle ON/OFF ex.: Mísseis Respirar Vermelho / Quantum Azul Estrelado)
         self._flash_override: Optional[dict] = None
+        self._flash_expires_at: float = 0.0
         self._flash_timer: Optional[threading.Timer] = None
         self._hold_rgb_stack: list[dict] = []
         self._toggle_override: Optional[dict] = None
@@ -728,6 +745,9 @@ class X56RGBController:
         self._last_pushed_rgb: dict[str, tuple[int, int, int]] = {}
         self._live_preview_hex: str = self.throttle_color
         self._last_ui_emit_ts: float = 0.0
+        self._last_keepalive_ts: float = time.perf_counter()
+        self._last_empty_rescan_ts: float = 0.0
+        self._keepalive_interval_s: float = 6.0
         self._anim_t0: float = time.perf_counter()
         self.on_usb_write: Optional[Callable[[], None]] = None
 
@@ -751,29 +771,70 @@ class X56RGBController:
 
     def _hw_worker_loop(self) -> None:
         while True:
+            now_mono = time.perf_counter()
+            flash_expired = False
             with self._hw_cond:
                 animated = False
+                wait_s = 1.0
                 with self._lock:
+                    if self._flash_override is not None and self._flash_expires_at > 0.0:
+                        rem = self._flash_expires_at - now_mono
+                        if rem <= 0.0:
+                            self._flash_override = None
+                            self._flash_expires_at = 0.0
+                            self._last_pushed_rgb.clear()
+                            flash_expired = True
+                        else:
+                            wait_s = min(wait_s, max(0.03, rem))
                     animated = self._is_animated_active_locked()
-                if not self._hw_dirty and not self._hw_closed:
-                    self._hw_cond.wait(timeout=0.085 if animated else 1.0)
+                if animated:
+                    wait_s = min(wait_s, 0.085)
+                if not self._hw_dirty and not flash_expired and not self._hw_closed:
+                    self._hw_cond.wait(timeout=wait_s)
                 if self._hw_closed:
                     return
-                dirty = self._hw_dirty
-                force = self._hw_force
+                dirty = self._hw_dirty or flash_expired
+                force = self._hw_force or flash_expired
                 self._hw_dirty = False
                 self._hw_force = False
+
+            now_mono = time.perf_counter()
             with self._lock:
+                # Verifica expiração de flash novamente ao acordar
+                if self._flash_override is not None and self._flash_expires_at > 0.0 and now_mono >= self._flash_expires_at:
+                    self._flash_override = None
+                    self._flash_expires_at = 0.0
+                    self._last_pushed_rgb.clear()
+                    dirty = True
+                    force = True
+                    flash_expired = True
                 animated_now = self._is_animated_active_locked()
-            if dirty or animated_now:
+                has_hw = bool(self._hid_devices or self._devices)
+
+            # Se nenhum X56 estiver detetado ainda, re-escaneia USB HID a cada 4s (hotplug automático)
+            if not has_hw and (now_mono - self._last_empty_rescan_ts) >= 4.0:
+                self._last_empty_rescan_ts = now_mono
+                with self._lock:
+                    self._scan_hid_devices_locked()
+                    if self._hid_devices:
+                        dirty = True
+                        force = True
+                        has_hw = True
+
+            # Keepalive suave (6s) em modo estático: garante que o X56 recupera a cor se o Windows/Logitech a resetar!
+            keepalive_due = has_hw and (not animated_now) and ((now_mono - self._last_keepalive_ts) >= self._keepalive_interval_s)
+            if dirty or animated_now or keepalive_due:
                 try:
-                    self.apply_to_hardware(force=force)
+                    sent = self.apply_to_hardware(force=(force or keepalive_due))
+                    if sent > 0 or keepalive_due:
+                        self._last_keepalive_ts = now_mono
                 except Exception:
                     pass
-                if animated_now:
-                    now = time.perf_counter()
-                    if (now - self._last_ui_emit_ts) >= 0.25:
-                        self._last_ui_emit_ts = now
+                if flash_expired:
+                    self._emit_state()
+                elif animated_now:
+                    if (now_mono - self._last_ui_emit_ts) >= 0.25:
+                        self._last_ui_emit_ts = now_mono
                         self._emit_state()
 
     def request_hardware_apply_async(self, force: bool = False) -> None:
@@ -1108,6 +1169,15 @@ class X56RGBController:
         br_val = None if brightness is None else max(0, min(100, int(brightness)))
         spd_val = max(1, min(10, int(speed if speed is not None else self.effect_speed)))
 
+        new_flash = {
+            "hex": norm_hex,
+            "effect": ef,
+            "brightness": br_val,
+            "speed": spd_val,
+        }
+        now_mono = time.perf_counter()
+        new_exp = now_mono + (dur_ms / 1000.0)
+
         with self._lock:
             if self._flash_timer is not None:
                 try:
@@ -1115,29 +1185,21 @@ class X56RGBController:
                 except Exception:
                     pass
                 self._flash_timer = None
-            self._flash_override = {
-                "hex": norm_hex,
-                "effect": ef,
-                "brightness": br_val,
-                "speed": spd_val,
-            }
-            self._last_pushed_rgb.clear()
+            same_flash = (self._flash_override == new_flash)
+            self._flash_override = new_flash
+            self._flash_expires_at = new_exp
+            if not same_flash:
+                self._last_pushed_rgb.clear()
 
-            def _restore():
-                with self._lock:
-                    self._flash_override = None
-                    self._flash_timer = None
-                    self._last_pushed_rgb.clear()
-                self.request_hardware_apply_async(force=True)
-                self._emit_state()
-
-            t = threading.Timer(dur_ms / 1000.0, _restore)
-            t.daemon = True
-            self._flash_timer = t
-            t.start()
-
-        self.request_hardware_apply_async(force=True)
-        self._emit_state()
+        # Só força escrita USB e broadcast UI se a cor/efeito realmente mudou!
+        # Evita inundar o MCU USB do X56 a 20Hz durante telemetria reativa contínua.
+        if not same_flash:
+            self.request_hardware_apply_async(force=True)
+            self._emit_state()
+        else:
+            with self._hw_cond:
+                if not self._hw_closed:
+                    self._hw_cond.notify()
 
     def set_action_hold_color(
         self,
@@ -1224,6 +1286,7 @@ class X56RGBController:
                 or (self._toggle_override is not None)
             )
             self._flash_override = None
+            self._flash_expires_at = 0.0
             self._hold_rgb_stack.clear()
             self._toggle_override = None
             self._last_pushed_rgb.clear()
@@ -1243,12 +1306,13 @@ class X56RGBController:
 
     def apply_to_hardware(self, force: bool = True) -> int:
         """
-        Aplica a cor/efeito e brilho atuais (ou override ativo) ao X56 usando AMBOS os motores:
-          1) DirectOutput.dll (transação AddPage -> SetLed -> RemovePage) se presente
-          2) USB HID Feature Report direto (MI_02: 0x09 cor + 0x01 commit) — funciona SEM drivers!
+        Aplica a cor/efeito e brilho atuais (ou override ativo) ao X56 com prioridade USB HID Direto:
+          1) USB HID Feature Report direto (MI_02: 0x09 cor + 0x01 commit) — prioritário, sem conflitos com Logitech!
+          2) DirectOutput.dll (fallback automático apenas para módulos Stick/Throttle não atingidos por USB HID)
         """
         sent_do = 0
         sent_hid = 0
+        hid_roles_ok: set[str] = set()
         errors: list[str] = []
         now_t = time.perf_counter() - self._anim_t0
 
@@ -1257,10 +1321,72 @@ class X56RGBController:
             prev_hex, _ = self._effective_color_and_brightness_locked("throttle", t_sec=now_t)
             self._live_preview_hex = prev_hex
 
-            # Motor 1: DirectOutput.dll
+            # Motor 1 (PRIORITÁRIO): Direct USB HID Feature Reports (MI_02 / UsagePage 0xFF00)
+            if not self._hid_devices:
+                self._scan_hid_devices_locked()
+
+            if self._hid_devices:
+                failed_hid = False
+                succeeded_keys: set[str] = set()
+                for dev in list(self._hid_devices):
+                    role = dev.get("role", "x56")
+                    target_hex, target_br = self._effective_color_and_brightness_locked(role, t_sec=now_t)
+                    rgb_key = f"hid:{dev['path']}"
+                    rgb_val = self._scaled_rgb_tuple(target_hex, target_br)
+                    if not force and self._last_pushed_rgb.get(rgb_key) == rgb_val:
+                        sent_hid += 1
+                        hid_roles_ok.add(role)
+                        succeeded_keys.add(rgb_key)
+                        continue
+                    ok, err = send_x56_hid_rgb(
+                        dev["path"], target_hex, target_br, dev.get("feature_len", 64)
+                    )
+                    if ok:
+                        self._last_pushed_rgb[rgb_key] = rgb_val
+                        sent_hid += 1
+                        hid_roles_ok.add(role)
+                        succeeded_keys.add(rgb_key)
+                        if self.on_usb_write:
+                            try:
+                                self.on_usb_write()
+                            except Exception:
+                                pass
+                    else:
+                        failed_hid = True
+                        if err:
+                            errors.append(err)
+
+                # Se QUALQUER módulo (Stick OU Throttle) falhou por handle obsoleto/replug, re-escaneia e reenvia!
+                if failed_hid:
+                    self._scan_hid_devices_locked()
+                    for dev in list(self._hid_devices):
+                        rgb_key = f"hid:{dev['path']}"
+                        if rgb_key in succeeded_keys:
+                            continue
+                        role = dev.get("role", "x56")
+                        target_hex, target_br = self._effective_color_and_brightness_locked(role, t_sec=now_t)
+                        ok, err = send_x56_hid_rgb(
+                            dev["path"], target_hex, target_br, dev.get("feature_len", 64)
+                        )
+                        if ok:
+                            self._last_pushed_rgb[rgb_key] = self._scaled_rgb_tuple(target_hex, target_br)
+                            sent_hid += 1
+                            hid_roles_ok.add(role)
+                            if self.on_usb_write:
+                                try:
+                                    self.on_usb_write()
+                                except Exception:
+                                    pass
+                        elif err:
+                            errors.append(err)
+
+            # Motor 2 (FALLBACK): DirectOutput.dll apenas para módulos que NÃO foram atualizados via USB HID
+            # (evita que DirectOutput.RemovePage sobrescreva ou trave o endpoint USB depois do HID direto!)
             if self._initialized and self._dll and self._devices:
                 for h_int, info in list(self._devices.items()):
                     role = info.get("role", "x56")
+                    if role in hid_roles_ok:
+                        continue
                     target_hex, target_br = self._effective_color_and_brightness_locked(role, t_sec=now_t)
                     rgb_key = f"do:{h_int}"
                     rgb_val = self._scaled_rgb_tuple(target_hex, target_br)
@@ -1278,52 +1404,6 @@ class X56RGBController:
                                 pass
                     elif err:
                         errors.append(err)
-
-            # Motor 2: Direct USB HID Feature Reports (MI_02 / UsagePage 0xFF00)
-            if not self._hid_devices:
-                self._scan_hid_devices_locked()
-
-            if self._hid_devices:
-                failed_hid = False
-                for dev in list(self._hid_devices):
-                    role = dev.get("role", "x56")
-                    target_hex, target_br = self._effective_color_and_brightness_locked(role, t_sec=now_t)
-                    rgb_key = f"hid:{dev['path']}"
-                    rgb_val = self._scaled_rgb_tuple(target_hex, target_br)
-                    if not force and self._last_pushed_rgb.get(rgb_key) == rgb_val:
-                        sent_hid += 1
-                        continue
-                    ok, err = send_x56_hid_rgb(
-                        dev["path"], target_hex, target_br, dev.get("feature_len", 64)
-                    )
-                    if ok:
-                        self._last_pushed_rgb[rgb_key] = rgb_val
-                        sent_hid += 1
-                        if self.on_usb_write:
-                            try:
-                                self.on_usb_write()
-                            except Exception:
-                                pass
-                    else:
-                        failed_hid = True
-                        if err:
-                            errors.append(err)
-
-                # Se algum handle USB ficou obsoleto (replug), re-escaneia uma vez e reenvia
-                if failed_hid and sent_hid == 0:
-                    self._scan_hid_devices_locked()
-                    self._last_pushed_rgb.clear()
-                    for dev in list(self._hid_devices):
-                        role = dev.get("role", "x56")
-                        target_hex, target_br = self._effective_color_and_brightness_locked(role, t_sec=now_t)
-                        ok, err = send_x56_hid_rgb(
-                            dev["path"], target_hex, target_br, dev.get("feature_len", 64)
-                        )
-                        if ok:
-                            self._last_pushed_rgb[f"hid:{dev['path']}"] = self._scaled_rgb_tuple(target_hex, target_br)
-                            sent_hid += 1
-                        elif err:
-                            errors.append(err)
 
             if sent_hid > 0 and sent_do > 0:
                 self._last_backend_used = "hid+directoutput"
@@ -1394,10 +1474,18 @@ class X56RGBController:
                     _, _, _, norm_v = parse_hex_color(v, fallback=DEFAULT_PROFILE_RGB_COLORS.get(k, "#00D2FF"))
                     self.profile_colors[str(k)] = norm_v
 
+            if push:
+                # Mudança manual no Dashboard sobrepõe imediatamente qualquer flash/toggle temporário!
+                self._flash_override = None
+                self._flash_expires_at = 0.0
+                if (color is not None) or (throttle_color is not None) or (stick_color is not None) or (effect is not None):
+                    self._toggle_override = None
+
             self._last_pushed_rgb.clear()
 
         if push:
             self.apply_to_hardware(force=True)
+            self._last_keepalive_ts = time.perf_counter()
             self.request_hardware_apply_async(force=False)
         status = self.get_status()
         self._emit_state()
@@ -1538,6 +1626,7 @@ class X56RGBController:
                     pass
                 self._flash_timer = None
             self._flash_override = None
+            self._flash_expires_at = 0.0
             self._hold_rgb_stack.clear()
             self._toggle_override = None
             self._last_pushed_rgb.clear()

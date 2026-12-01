@@ -42,8 +42,33 @@ def parse_args():
     parser.add_argument("--daemon", action="store_true", help="Executa o motor de tradução de interruptores em modo serviço (headless)")
     return parser.parse_args()
 
+def _ensure_admin_privileges(args) -> None:
+    """Garante execução elevada como Administrador no Windows (essencial para USB HID Direto e prioridade sobre outras apps)."""
+    if sys.platform != "win32" or args.diagnose:
+        return
+    try:
+        import ctypes
+        if ctypes.windll.shell32.IsUserAnAdmin():
+            return
+        if os.environ.get("SC_COMMANDER_ELEVATION_TRIED") == "1":
+            return
+        os.environ["SC_COMMANDER_ELEVATION_TRIED"] = "1"
+        if getattr(sys, "frozen", False):
+            exe = sys.executable
+            params = " ".join(f'"{a}"' for a in sys.argv[1:])
+        else:
+            exe = sys.executable
+            params = " ".join(f'"{a}"' for a in sys.argv)
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, os.getcwd(), 1)
+        if rc > 32:
+            sys.exit(0)
+    except Exception:
+        pass
+
+
 def main():
     args = parse_args()
+    _ensure_admin_privileges(args)
     config = load_config()
     sc_live = find_sc_live_dir(config.get("star_citizen_live_path"))
 

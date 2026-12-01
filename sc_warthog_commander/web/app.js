@@ -94,20 +94,29 @@ function toggleAudio() {
   }
 }
 
-// Tab Switching & Tactical Topbar Sync (v6.4 — 8 Tactical Modules)
+// Tab Switching & Tactical Topbar Sync (v6.4.3 — 7 Tactical Modules, Inventory inside Telemetry)
 const MODULE_META = {
   dashboard: { code: 'MOD // 01', title: 'Dashboard — Mapa Visual, RGB & Telemetria' },
   matrix:    { code: 'MOD // 02', title: 'Matriz de Teclas & Mapeamentos DirectInput' },
   axes:      { code: 'MOD // 03', title: 'Curvas de Resposta, Slew & Calibração' },
   doctor:    { code: 'MOD // 04', title: 'Auto-Doctor XML & Diagnóstico Star Citizen' },
   macros:    { code: 'MOD // 05', title: 'Macros c/ Loops & Computador de Bordo AI' },
-  telemetry: { code: 'MOD // 06', title: 'Telemetria SC (gRPC) — mobiGlas Health & Environment' },
-  lighting:  { code: 'MOD // 07', title: 'Luzes RGB Razer Chroma & Monitor Philips Ambilight' },
-  inventory: { code: 'MOD // 08', title: 'Inventário — Módulo Star Inventory (mobiGlas)' }
+  telemetry: { code: 'MOD // 06', title: 'Telemetria SC (gRPC) — mobiGlas Health, Environment & Inventário' },
+  lighting:  { code: 'MOD // 07', title: 'Luzes RGB Razer Chroma & Monitor Philips Ambilight' }
 };
 
+function scrollToStarInventory() {
+  const sec = document.getElementById('si-inventory-section');
+  if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 function switchTab(tabId) {
+  let jumpToInv = false;
   if (tabId === 'cheatsheet') tabId = 'dashboard';
+  if (tabId === 'inventory') {
+    tabId = 'telemetry';
+    jumpToInv = true;
+  }
   initAudio();
   playCockpitSound('click');
   document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
@@ -129,8 +138,11 @@ function switchTab(tabId) {
 
   if (tabId === 'axes') {
     drawCurveCanvas();
-  } else if (tabId === 'inventory') {
+  } else if (tabId === 'telemetry') {
     renderStarInventory();
+    if (jumpToInv) {
+      setTimeout(scrollToStarInventory, 60);
+    }
   }
 }
 
@@ -6208,7 +6220,7 @@ const LIGHT_STYLE_OPTIONS = [
 
 let scTelemetryState = null;
 let razerState = {
-  enabled: true, connected: false, status: 'offline', mode: 'auto', backend: 'auto',
+  enabled: true, connected: false, status: 'offline', mode: 'razer_usb', backend: 'razer_usb',
   style: 'health_bar_fkeys', manual_style: 'health_bar_fkeys', color: '#00D2FF', secondary_color: '#0044AA',
   brightness: 85, speed: 5, sync_other_devices: true, active_rule: 'Manual',
   active_keyboard_name: '', keyboard_layout: 'full', detected_keyboards: [], detected_peripherals: []
@@ -6352,10 +6364,31 @@ function applyScTelemetryUpdate(payload) {
   setFlag('flag-vtol', !!sh.vtol_on);
   setFlag('flag-cm', (sh.countermeasures_decoy > 0 || sh.countermeasures_noise > 0), `🛡️ CM ${sh.countermeasures_decoy || 0}/${sh.countermeasures_noise || 0}`);
 
+  // Player Vitals (calculados antes da barra de alertas para mostrar danos pessoais + nave!)
+  const pl = t.player || {};
+  const hpVal = Math.max(0, Math.min(100, Number(pl.health_pct ?? 100)));
+  const dmgTakenPct = Math.max(0, Math.min(100, Number(pl.damage_taken_pct ?? (100 - hpVal))));
+  const o2Val = Math.max(0, Math.min(100, Number(pl.oxygen_pct ?? 100)));
+  const bodyTemp = Number(pl.body_temp_c ?? 36.5);
+  const hrBpm = Math.max(30, Math.min(200, Number(pl.heart_rate_bpm ?? 60)));
+  const intoxVal = Math.max(0, Math.min(100, Number(pl.intoxication_level ?? 0)));
+  const isDmg = !!(pl.taking_player_damage || pl.bleeding);
+  const isHeal = !!pl.healing;
+  const isInjured = (!isHeal) && (dmgTakenPct >= 0.5);
+
   const warnRow = document.getElementById('telem-warnings-row');
   if (warnRow) {
     const warns = Array.isArray(sh.warnings) ? sh.warnings : [];
     const badges = [];
+    if (pl.taking_player_damage) {
+      badges.push(`<span class="sc-mini-chip alert">🩸 DANO PESSOAL (-${Math.round(dmgTakenPct)}%)!</span>`);
+    } else if (pl.bleeding) {
+      badges.push('<span class="sc-mini-chip alert">🩸 HEMORRAGIA PESSOAL!</span>');
+    } else if (isInjured) {
+      badges.push(`<span class="sc-mini-chip warn">🩹 FERIMENTO PESSOAL (-${Math.round(dmgTakenPct)}%)</span>`);
+    } else if (isHeal) {
+      badges.push('<span class="sc-mini-chip ok">💚 PILOTO A CURAR</span>');
+    }
     if (sh.taking_vehicle_damage) badges.push('<span class="sc-mini-chip alert">💥 DANO NO VEÍCULO!</span>');
     const warnLabels = {
       missile_lock: '🚀 MÍSSIL TRAVADO',
@@ -6371,17 +6404,15 @@ function applyScTelemetryUpdate(payload) {
     warnRow.innerHTML = badges.length ? badges.join('') : '<span class="sc-mini-chip ok">✅ Sem alertas ativos</span>';
   }
 
-  // Player Vitals
-  const pl = t.player || {};
-  _setBar('bar-telem-health', 'val-telem-health', pl.health_pct ?? 100, 'green');
-  _setBar('bar-telem-oxygen', 'val-telem-oxygen', pl.oxygen_pct ?? 100, 'cyan');
+  _setBar('bar-telem-health', 'val-telem-health', hpVal, 'green');
+  _setBar('bar-telem-oxygen', 'val-telem-oxygen', o2Val, 'cyan');
   _setBar('bar-telem-hunger', 'val-telem-hunger', pl.hunger_pct ?? 100, 'amber');
   _setBar('bar-telem-thirst', 'val-telem-thirst', pl.thirst_pct ?? 100, 'cyan');
   const locMap = { ON_FOOT: '🚶 A PÉ', EVA: '👨‍🚀 EVA', SEATED: '🪑 SENTADO' };
   const locTxt = pl.crew_role ? `✈️ ${pl.crew_role}` : (locMap[pl.locomotion] || `🚶 ${pl.locomotion || 'A PÉ'}`);
   setText('telem-locomotion', locTxt);
-  setText('telem-heart-rate', `💓 ${Math.round(Number(pl.heart_rate_bpm ?? 60))} BPM`);
-  setText('telem-body-temp', `🌡️ ${Number(pl.body_temp_c ?? 36.5).toFixed(1)} °C`);
+  setText('telem-heart-rate', `💓 ${Math.round(hrBpm)} BPM`);
+  setText('telem-body-temp', `🌡️ ${bodyTemp.toFixed(1)} °C`);
   setText('telem-balance', `${Number(pl.balance_auec || 0).toLocaleString('pt-PT')} aUEC`);
 
   const rawPre = document.getElementById('sc-grpc-raw-pre');
@@ -6390,27 +6421,46 @@ function applyScTelemetryUpdate(payload) {
   }
 
   const pState = document.getElementById('telem-player-state');
-  const hpVal = Math.max(0, Math.min(100, Number(pl.health_pct ?? 100)));
-  const o2Val = Math.max(0, Math.min(100, Number(pl.oxygen_pct ?? 100)));
-  const bodyTemp = Number(pl.body_temp_c ?? 36.5);
-  const hrBpm = Math.max(30, Math.min(200, Number(pl.heart_rate_bpm ?? 60)));
-  const intoxVal = Math.max(0, Math.min(100, Number(pl.intoxication_level ?? 0)));
-  const isDmg = !!(pl.taking_player_damage || pl.bleeding);
-  const isHeal = !!pl.healing;
-
   if (pState) {
     if (isDmg) {
-      pState.textContent = '🩸 DANO PESSOAL!';
+      pState.textContent = `🩸 DANO PESSOAL (-${Math.round(dmgTakenPct)}%)!`;
       pState.style.color = '#ff5b77';
     } else if (isHeal) {
       pState.textContent = '💚 A CURAR';
       pState.style.color = 'var(--mil-green)';
     } else if (hpVal <= 40) {
-      pState.textContent = '⚠️ CRÍTICO';
+      pState.textContent = `⚠️ CRÍTICO (-${Math.round(dmgTakenPct)}%)`;
+      pState.style.color = '#ff5b77';
+    } else if (isInjured) {
+      pState.textContent = `🩹 FERIDO (-${Math.round(dmgTakenPct)}%)`;
       pState.style.color = 'var(--mil-amber)';
     } else {
       pState.textContent = 'NOMINAL';
       pState.style.color = '#6ef3ff';
+    }
+  }
+
+  // Barra dedicada de Dano Pessoal no topo do mobiGlas HEALTH
+  const dmgBanner = document.getElementById('mg-player-damage-banner');
+  const dmgText = document.getElementById('mg-player-damage-text');
+  const dmgPctEl = document.getElementById('mg-player-damage-pct');
+  if (dmgBanner && dmgText && dmgPctEl) {
+    dmgPctEl.textContent = `DANO: -${Math.round(dmgTakenPct)}% • HP ${Math.round(hpVal)}%`;
+    if (isDmg) {
+      dmgBanner.className = 'mg-damage-banner danger';
+      dmgText.textContent = pl.bleeding ? '🩸 A RECEBER DANO / HEMORRAGIA!' : '🩸 A RECEBER DANO PESSOAL!';
+    } else if (isHeal) {
+      dmgBanner.className = 'mg-damage-banner heal';
+      dmgText.textContent = '💚 EM RECUPERAÇÃO / CURA (LUZES DANO OFF)';
+    } else if (hpVal <= 40) {
+      dmgBanner.className = 'mg-damage-banner danger';
+      dmgText.textContent = '⚠️ TRAUMA CRÍTICO DO PILOTO';
+    } else if (isInjured) {
+      dmgBanner.className = 'mg-damage-banner warn';
+      dmgText.textContent = '🩹 FERIMENTO PESSOAL DETETADO';
+    } else {
+      dmgBanner.className = 'mg-damage-banner ok';
+      dmgText.textContent = '✅ PILOTO SEM DANOS PESSOAIS';
     }
   }
 
@@ -6465,13 +6515,16 @@ function applyScTelemetryUpdate(payload) {
     holoStage.classList.remove('state-damage', 'state-healing', 'state-low');
     if (isDmg) {
       holoStage.classList.add('state-damage');
-      if (holoStatus) holoStatus.textContent = 'STATUS: TRAUMA / DANO';
+      if (holoStatus) holoStatus.textContent = `STATUS: DANO -${Math.round(dmgTakenPct)}%`;
     } else if (isHeal) {
       holoStage.classList.add('state-healing');
       if (holoStatus) holoStatus.textContent = 'STATUS: REGENERAÇÃO';
     } else if (hpVal <= 40) {
+      holoStage.classList.add('state-damage');
+      if (holoStatus) holoStatus.textContent = `STATUS: CRÍTICO (-${Math.round(dmgTakenPct)}%)`;
+    } else if (isInjured) {
       holoStage.classList.add('state-low');
-      if (holoStatus) holoStatus.textContent = 'STATUS: SAÚDE BAIXA';
+      if (holoStatus) holoStatus.textContent = `STATUS: FERIDO (-${Math.round(dmgTakenPct)}%)`;
     } else {
       if (holoStatus) holoStatus.textContent = 'STATUS: NOMINAL';
     }
@@ -6691,7 +6744,7 @@ function sendRazerSettings(immediate = false, logEvent = false) {
   const payload = {
     type: 'set_razer_settings',
     enabled: !!document.getElementById('chk-razer-enabled')?.checked,
-    mode: document.getElementById('sel-razer-mode')?.value || 'auto',
+    mode: document.getElementById('sel-razer-mode')?.value || 'razer_usb',
     sync_other_devices: !!document.getElementById('chk-razer-sync-all')?.checked,
     style: document.getElementById('sel-razer-style')?.value || 'health_bar_fkeys',
     color: (document.getElementById('inp-razer-color')?.value || '#00D2FF').toUpperCase(),
