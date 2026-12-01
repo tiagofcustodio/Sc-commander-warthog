@@ -729,6 +729,7 @@ class X56RGBController:
         self._live_preview_hex: str = self.throttle_color
         self._last_ui_emit_ts: float = 0.0
         self._anim_t0: float = time.perf_counter()
+        self.on_usb_write: Optional[Callable[[], None]] = None
 
         # Worker assíncrono + motor de animação suave (~11.8 FPS apenas quando efeito != 'solid')
         self._hw_cond = threading.Condition()
@@ -1270,6 +1271,11 @@ class X56RGBController:
                     if ok:
                         self._last_pushed_rgb[rgb_key] = rgb_val
                         sent_do += 1
+                        if self.on_usb_write:
+                            try:
+                                self.on_usb_write()
+                            except Exception:
+                                pass
                     elif err:
                         errors.append(err)
 
@@ -1293,6 +1299,11 @@ class X56RGBController:
                     if ok:
                         self._last_pushed_rgb[rgb_key] = rgb_val
                         sent_hid += 1
+                        if self.on_usb_write:
+                            try:
+                                self.on_usb_write()
+                            except Exception:
+                                pass
                     else:
                         failed_hid = True
                         if err:

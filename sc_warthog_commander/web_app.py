@@ -709,11 +709,21 @@ def on_profile_select_requested(profile_id: str):
     })
 
 
+def on_x56_ghost_blocked(reason: str):
+    broadcast_threadsafe({
+        "type": "log",
+        "timestamp": time.strftime("%H:%M:%S"),
+        "text": f"Escudo Anti-Ghost X56: {reason}",
+        "key_hit": f"🛡️ GHOST BLOQUEADO ({watcher.x56_ghosts_blocked})",
+    })
+
+
 watcher.on_button_change = on_hardware_button
 watcher.on_hat_change = on_hardware_hat
 watcher.on_axis_change = on_hardware_axis
 watcher.on_cutoff_change = on_cutoff_change
 watcher.on_device_status_change = on_device_status
+watcher.on_ghost_blocked = on_x56_ghost_blocked
 engine.on_action_triggered = on_action_triggered
 engine.on_shift_change = on_shift_change
 engine.on_afterburner_change = on_afterburner_change
@@ -722,6 +732,7 @@ engine.on_profile_select_requested = on_profile_select_requested
 engine.on_loops_changed = on_loops_changed
 led_controller.on_state_change = on_led_state_change
 x56_rgb.on_state_change = on_x56_rgb_change
+x56_rgb.on_usb_write = watcher.notify_x56_usb_transient
 razer_chroma.on_status_change = on_razer_status_change
 philips_ambilight.on_status_change = on_ambilight_status_change
 reactive_lighting.on_state_change = on_reactive_lighting_change

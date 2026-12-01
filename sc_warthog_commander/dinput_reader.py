@@ -68,6 +68,20 @@ _IGNORED_PERIPHERAL_KEYWORDS = (
     "spacemouse", "stream deck", "touchscreen", "virtual keyboard",
 )
 
+# Pares fisicamente impossíveis na Manete Logitech G / Saitek X56 Rhino:
+# Se ambos os bits aparecerem a 1 no mesmo frame USB, trata-se 100% de um pacote corrompido / ghost input do X56!
+_X56_THROTTLE_MUTEX_PAIRS = (
+    (6, 7), (8, 9), (10, 11),                # SW 1-6 (toggles 2 posições opostas)
+    (12, 13), (14, 15), (16, 17), (18, 19),  # TGL 1-4 (toggles 2 posições opostas)
+    (20, 22), (21, 23),                      # H3 Hat (Cima/Baixo, Dir/Esq)
+    (24, 26), (25, 27),                      # H4 Hat (Cima/Baixo, Dir/Esq)
+    (28, 29),                                # K1 Rocker (Cima/Baixo)
+    (30, 31),                                # Scroll Wheel (Frente/Trás)
+    (34, 35), (34, 36), (35, 36),            # Seletor Rotativo MODE M1/M2/S1
+)
+_X56_THROTTLE_BASE_TOGGLES = frozenset(range(6, 20)) | frozenset((33,))
+_X56_THROTTLE_MODE_BUTTONS = frozenset((34, 35, 36))
+
 
 class JOYINFOEX(ctypes.Structure):
     _fields_ = [
@@ -198,13 +212,17 @@ class WarthogDeviceWatcher:
         self.prev_stick_pov = "CENTER"
         self.prev_throttle_pov = "CENTER"
 
-        # Filtro Anti-Ghosting / Debounce de hardware (essencial para Logitech X56 Rhino e switches Warthog!)
-        self.debounce_ms: int = 25
+        # Filtro Anti-Ghosting / Escudo X56 (5 camadas: mutex, burst, debounce base 55ms, pós-RGB, release-debounce)
+        self.debounce_ms: int = 45
         self._pending_stick_press: dict[int, float] = {}
         self._pending_throttle_press: dict[int, float] = {}
         self._pending_throttle_release: dict[int, float] = {}
         self._last_throttle_snap_off_ts: float = 0.0
         self._last_throttle_snap_off_btn: int = 0
+        self._x56_quarantine_until: float = 0.0
+        self._x56_rgb_transient_until: float = 0.0
+        self._x56_last_ghost_log_ts: float = 0.0
+        self.x56_ghosts_blocked: int = 0
 
         # Estado do Detentor Físico IDLE CUTOFF (Apenas Warthog: Botões 29 e 30 da Manete)
         self.cutoff_left = False
@@ -229,6 +247,7 @@ class WarthogDeviceWatcher:
         self.on_axis_change: Optional[Callable[[str, str, int], None]] = None
         self.on_device_status_change: Optional[Callable[[bool, bool], None]] = None
         self.on_cutoff_change: Optional[Callable[[bool, bool], None]] = None
+        self.on_ghost_blocked: Optional[Callable[[str], None]] = None
         self.on_log: Optional[Callable[[str], None]] = None
 
     def log(self, message: str):
@@ -455,12 +474,27 @@ class WarthogDeviceWatcher:
             self._di_throttle_dev = None
 
     def set_debounce_ms(self, ms: int) -> int:
-        """Define o tempo mínimo (ms) de estabilidade de um botão antes de disparar (anti-ghosting X56: 0..100ms)."""
+        """Define o tempo mínimo (ms) de estabilidade de um botão antes de disparar (anti-ghosting X56: 0..200ms)."""
         try:
-            self.debounce_ms = max(0, min(100, int(ms)))
+            self.debounce_ms = max(0, min(200, int(ms)))
         except (TypeError, ValueError):
-            self.debounce_ms = 25
+            self.debounce_ms = 45
         return self.debounce_ms
+
+    def notify_x56_usb_transient(self, duration_ms: int = 95):
+        """Chamado quando o controlador X56 RGB escreve LEDs por USB — ativa guarda anti-queda de tensão 5V."""
+        until = time.perf_counter() + max(0.02, duration_ms / 1000.0)
+        if until > self._x56_rgb_transient_until:
+            self._x56_rgb_transient_until = until
+
+    def _emit_ghost_blocked(self, reason: str, now_perf: float):
+        self.x56_ghosts_blocked += 1
+        if self.on_ghost_blocked and (now_perf - self._x56_last_ghost_log_ts) >= 2.5:
+            self._x56_last_ghost_log_ts = now_perf
+            try:
+                self.on_ghost_blocked(reason)
+            except Exception:
+                pass
 
     def _process_button_mask(
         self,
@@ -473,18 +507,54 @@ class WarthogDeviceWatcher:
         exempt_buttons: tuple[int, ...] = (),
         latching_buttons: tuple[int, ...] = (),
         pending_release_map: Optional[dict[int, float]] = None,
+        is_x56_throttle: bool = False,
     ) -> int:
         """
-        Processa transições de botões com filtro anti-ghosting (debounce) e proteção anti-crosstalk:
-        - Picos elétricos rápidos (< debounce_ms) na manete X56/Warthog são descartados antes de gerar tecla/macro!
-        - Interruptores latching/metálicos (ex.: BTN 16, 17, 18, 19, 20, 24, 25...) também aplicam debounce
-          simétrico na queda (OFF) + guarda pós-snap de 55ms para impedir que o estalido mecânico de um
-          interruptor a passar para OFF ative botões vizinhos por crosstalk elétrico na matriz USB!
-        - Botões momentâneos (gatilho, hats, space brake, boost) mantêm libertação imediata (0ms).
-        - Scroll wheel (X56 BTN 30/31) fica isento para manter resposta instantânea.
+        Processa transições de botões com Escudo Anti-Ghost de 5 camadas (X56 & Warthog):
+        1. Pares fisicamente impossíveis no X56 (ex: SW1+SW2, TGL ▲+▼, H3/H4 opostos) -> descarta frame + quarentena 180ms.
+        2. Rajadas simultâneas (ghost bursts do X56: >=2 toggles da base ou >=3 botões em <45ms) -> bloqueio + quarentena 180ms.
+        3. Debounce inteligente: base toggles X56 (SW1-6 / TGL1-4) têm mínimo de 55ms; pós-escrita RGB exige 85ms.
+        4. Release-debounce simétrico + guarda pós-snap de 55ms nos switches metálicos latching (evita crosstalk ao passar a OFF).
+        5. Scroll wheel X56 (BTN 30/31) protegido contra picos de 1 frame (<20ms), pares impossíveis e quarentena.
         """
         db_sec = self.debounce_ms / 1000.0
         new_prev = prev_buttons
+
+        # CAMADA 1 (X56): Deteção de pares fisicamente impossíveis no mesmo pacote USB (shift-register corrompido!)
+        if is_x56_throttle and db_sec > 0.0:
+            for a, b in _X56_THROTTLE_MUTEX_PAIRS:
+                if (curr_buttons & (1 << (a - 1))) and (curr_buttons & (1 << (b - 1))):
+                    pending_map.clear()
+                    self._x56_quarantine_until = max(self._x56_quarantine_until, now_perf + 0.180)
+                    self._emit_ghost_blocked(
+                        f"Pacote USB X56 corrompido (BTN {a}+{b} impossíveis em simultâneo) — bloqueado",
+                        now_perf,
+                    )
+                    return new_prev
+
+        # CAMADA 2 (X56): Deteção de rajadas multi-botão (ghost burst clássico de queda de tensão 5V no X56 Throttle!)
+        in_x56_quarantine = is_x56_throttle and db_sec > 0.0 and (now_perf < self._x56_quarantine_until)
+        if is_x56_throttle and db_sec > 0.0 and not in_x56_quarantine:
+            rising_mask = curr_buttons & (~prev_buttons)
+            if rising_mask:
+                burst_btns = set()
+                for b_idx in range(1, max_btn + 1):
+                    if b_idx in _X56_THROTTLE_MODE_BUTTONS:
+                        continue
+                    if rising_mask & (1 << (b_idx - 1)):
+                        burst_btns.add(b_idx)
+                for pb, first_ts in list(pending_map.items()):
+                    if pb not in _X56_THROTTLE_MODE_BUTTONS and (now_perf - first_ts) <= 0.045:
+                        burst_btns.add(pb)
+                base_burst = sum(1 for b_idx in burst_btns if b_idx in _X56_THROTTLE_BASE_TOGGLES)
+                if base_burst >= 2 or len(burst_btns) >= 3:
+                    pending_map.clear()
+                    self._x56_quarantine_until = max(self._x56_quarantine_until, now_perf + 0.180)
+                    self._emit_ghost_blocked(
+                        f"Rajada Ghost X56 bloqueada ({len(burst_btns)} botões simultâneos na manete)",
+                        now_perf,
+                    )
+                    in_x56_quarantine = True
 
         # 1. Verifica subidas/descidas em todos os botões alterados ou em espera de confirmação
         check_mask = (curr_buttons ^ prev_buttons)
@@ -504,6 +574,7 @@ class WarthogDeviceWatcher:
             and db_sec > 0.0
             and (now_perf - self._last_throttle_snap_off_ts) < 0.050
         )
+        x56_rgb_guard = is_x56_throttle and db_sec > 0.0 and (now_perf < self._x56_rgb_transient_until)
 
         for b in range(1, max_btn + 1):
             mask = 1 << (b - 1)
@@ -518,13 +589,29 @@ class WarthogDeviceWatcher:
                     pending_release_map.pop(b, None)
 
                 if not was_confirmed_down:
+                    # Durante quarentena ghost do X56, ignora novas subidas (exceto botões já confirmados)
+                    if in_x56_quarantine:
+                        pending_map.pop(b, None)
+                        continue
                     if db_sec <= 0.0 or b in exempt_buttons:
                         pending_map.pop(b, None)
                         new_prev |= mask
                         if self.on_button_change:
                             self.on_button_change(device, b, True)
                     else:
-                        req_db = max(db_sec, 0.055) if (crosstalk_active and b != self._last_throttle_snap_off_btn) else db_sec
+                        req_db = db_sec
+                        if is_x56_throttle:
+                            if b in (30, 31):
+                                # Scroll wheel X56: micro-debounce (20ms ou db_sec) — rápido mas bloqueia picos de 1 frame!
+                                req_db = min(db_sec, 0.020) if db_sec < 0.060 else min(db_sec, 0.035)
+                            elif b in _X56_THROTTLE_BASE_TOGGLES and db_sec >= 0.020:
+                                # Toggles metálicos SW1-6 / TGL1-4 / SLD são a fonte nº1 de ghosts no X56: piso de 55ms!
+                                req_db = max(req_db, 0.055)
+                            if x56_rgb_guard:
+                                req_db = max(req_db, 0.085)
+                        if crosstalk_active and b != self._last_throttle_snap_off_btn:
+                            req_db = max(req_db, 0.055)
+
                         first_ts = pending_map.get(b)
                         if first_ts is None:
                             pending_map[b] = now_perf
@@ -541,7 +628,7 @@ class WarthogDeviceWatcher:
                         first_rel = pending_release_map.get(b)
                         if first_rel is None:
                             pending_release_map[b] = now_perf
-                        elif (now_perf - first_rel) >= db_sec:
+                        elif (now_perf - first_rel) >= min(db_sec, 0.035):
                             pending_release_map.pop(b, None)
                             new_prev &= ~mask
                             if device == "throttle":
@@ -573,10 +660,12 @@ class WarthogDeviceWatcher:
             if new_stick is not None and self._di_stick_info:
                 self._di_stick_dev = self._di8.open_device(self._di_stick_info)
                 if self._di_stick_dev:
+                    self._di_stick_dev.poll()
                     self.prev_stick_buttons = self._di_stick_dev.get_buttons_mask()
             if new_throttle is not None and self._di_throttle_info:
                 self._di_throttle_dev = self._di8.open_device(self._di_throttle_info)
                 if self._di_throttle_dev:
+                    self._di_throttle_dev.poll()
                     self.prev_throttle_buttons = self._di_throttle_dev.get_buttons_mask()
         else:
             jie = JOYINFOEX()
@@ -688,6 +777,7 @@ class WarthogDeviceWatcher:
                         if self._backend_mode == "dinput8" and self._di_stick_info:
                             self._di_stick_dev = self._di8.open_device(self._di_stick_info)
                             if self._di_stick_dev:
+                                self._di_stick_dev.poll()
                                 self.prev_stick_buttons = self._di_stick_dev.get_buttons_mask()
                         self.log(f"Manche detetado ({self._backend_mode}): {self.stick_name}")
 
@@ -698,6 +788,7 @@ class WarthogDeviceWatcher:
                         if self._backend_mode == "dinput8" and self._di_throttle_info:
                             self._di_throttle_dev = self._di8.open_device(self._di_throttle_info)
                             if self._di_throttle_dev:
+                                self._di_throttle_dev.poll()
                                 init_mask = self._di_throttle_dev.get_buttons_mask()
                                 self.prev_throttle_buttons = init_mask
                                 if self.detected_throttle_kit == "warthog":
@@ -769,19 +860,20 @@ class WarthogDeviceWatcher:
                         if self.on_cutoff_change:
                             self.on_cutoff_change(cut_l, cut_r)
 
-                    # Lê até 40 botões com anti-ghosting + release-debounce nos switches latching (protege BTN 16/17/18/19!)
-                    exempt_thr = (30, 31) if self.detected_throttle_kit == "saitek_x56" else ()
+                    # Lê até 40 botões com Escudo Anti-Ghost 5 camadas (X56 mutex + burst + debounce + release-debounce)
+                    is_x56_thr = (self.detected_throttle_kit == "saitek_x56")
                     latching_thr = (
                         (6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 33, 34, 35, 36)
-                        if self.detected_throttle_kit == "saitek_x56"
+                        if is_x56_thr
                         else (7, 9, 10, 13, 14, 16, 17, 18, 19, 20, 22, 23, 24, 25, 27, 28, 29, 30, 31, 32)
                     )
                     self.prev_throttle_buttons = self._process_button_mask(
                         "throttle", curr_buttons, self.prev_throttle_buttons,
                         self._pending_throttle_press, 40, now_perf,
-                        exempt_buttons=exempt_thr,
+                        exempt_buttons=(),
                         latching_buttons=latching_thr,
                         pending_release_map=self._pending_throttle_release,
+                        is_x56_throttle=is_x56_thr,
                     )
 
                     pov_dir = _pov_to_dir(pov_raw, self.prev_throttle_pov)

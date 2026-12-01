@@ -5599,7 +5599,7 @@ function setInputSendMode(mode) {
 function setButtonDebounceMs(ms) {
   initAudio();
   playCockpitSound('click');
-  const val = Math.max(0, Math.min(100, parseInt(ms, 10) || 0));
+  const val = Math.max(0, Math.min(200, parseInt(ms, 10) || 0));
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'set_debounce_ms', debounce_ms: val }));
   }
