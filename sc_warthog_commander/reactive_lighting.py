@@ -301,12 +301,20 @@ class ReactiveLightingEngine:
         in_qt = bool(flight.get("quantum_active")) or float(flight.get("speed_ms", 0.0)) > 5000.0
 
         if rid == "player_damage_hit":
+            if player.get("healing"):
+                return False
             return bool(player.get("taking_player_damage") or player.get("bleeding"))
         if rid == "player_low_health":
+            if player.get("healing"):
+                return False
             return float(player.get("health_pct", 100.0)) <= thr
         if rid == "vehicle_damage_hit":
+            if ship.get("repairing"):
+                return False
             return in_veh and bool(ship.get("taking_vehicle_damage"))
         if rid == "vehicle_low_hull":
+            if ship.get("repairing"):
+                return False
             return in_veh and (float(ship.get("hull_hp_pct", 100.0)) <= thr or "hull_damage" in warnings)
         if rid == "missile_warning":
             # Nunca dispara alerta de míssil durante Salto Quântico nem por master_warning de armas/escudos em NAV!

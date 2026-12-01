@@ -56,7 +56,7 @@ def detect_rgb_conflicts() -> list[dict]:
         (("wallpaper64.exe", "wallpaper32.exe", "wallpaperservice64.exe"),
          "Wallpaper Engine", "razer",
          "Desativa o plugin LED (Definições ➔ Plugins ➔ iCUE & Chroma SDK) ou coloca 'SC HOTAS Commander PRO' no topo em Razer Synapse ➔ Connect ➔ Apps."),
-        (("mystic_light_service.exe", "msi.centralserver.exe"),
+        (("mystic_light_service.exe", "lightkeeperservice.exe", "msi.centralserver.exe"),
          "MSI Mystic Light", "razer",
          "Em MSI Center ➔ Mystic Light desativa 'Sincronizar com Razer Chroma / Terceiros'."),
         (("evnia precision center.exe", "evniaserve.exe"),
@@ -119,12 +119,32 @@ ROWS = 6
 COLS = 22
 
 RAZER_MODES = {
-    "auto": "Auto (Synapse 3/4 ➔ USB LampArray ➔ Razer USB ➔ OpenRGB)",
+    "auto": "Auto (Synapse Ativo ➔ USB Direto Razer 90-byte Per-Key ➔ LampArray ➔ OpenRGB)",
+    "razer_usb": "USB HID Direto Razer 90-byte (Per-Key + Keypad + Tapete — Sem Synapse!)",
     "synapse": "Razer Synapse 3/4 Chroma SDK (localhost:54235)",
-    "hid_lamparray": "USB HID LampArray Direto (Sem Synapse)",
-    "razer_usb": "USB HID Direto Razer 90-byte (Legacy/Universal)",
+    "hid_lamparray": "USB HID Direto (Razer 90-byte + LampArray Universal)",
     "openrgb": "OpenRGB SDK Local (127.0.0.1:6742)",
 }
+
+
+def _is_synapse_running() -> bool:
+    """Verifica se o Razer Synapse 3/4 está realmente aberto (evita usar o serviço RzSDKServer quando SynapseOnline=0)."""
+    if psutil is None:
+        return True
+    targets = {
+        "razerappengine.exe",
+        "razer synapse 3.exe",
+        "razer synapse service process.exe",
+        "razer synapse.exe",
+    }
+    try:
+        for p in psutil.process_iter(["name"]):
+            nm = (p.info.get("name") or "").strip().lower()
+            if nm in targets:
+                return True
+    except Exception:
+        return True
+    return False
 
 RAZER_LIGHT_STYLES = {
     "solid": "Cor Fixa (Sólida)",
@@ -717,9 +737,12 @@ def detect_razer_devices() -> dict:
             result["keyboards"].append(summary)
         elif rec["vid"] == RAZER_VID:
             result["peripherals"].append({
+                "vid_hex": f"{rec['vid']:04X}",
                 "pid_hex": rec["pid_hex"],
                 "name": rec["name"],
+                "layout": "peripheral",
                 "has_lamparray": rec["has_lamparray"],
+                "_feature90_path": rec["feature90_path"],
             })
 
     # Prioriza teclados completos/TKL/60% antes de keypads (Orbweaver/Tartarus)
@@ -728,7 +751,7 @@ def detect_razer_devices() -> dict:
 
 
 class _RazerHIDLampArrayWriter:
-    """Controlador direto HID LampArray (UP 0x59) para teclados Razer modernos sem Synapse."""
+    """Controlador direto HID LampArray (UP 0x59) com RID=4 (LampMultiUpdate) + fallback RID=5."""
 
     def __init__(self):
         self.handle = None
@@ -746,11 +769,16 @@ class _RazerHIDLampArrayWriter:
             _WIN32_HID.FILE_SHARE_READ | _WIN32_HID.FILE_SHARE_WRITE, None, _WIN32_HID.OPEN_EXISTING, 0, None
         )
         if not h or h == _WIN32_HID.INVALID_HANDLE:
+            h = _WIN32_HID.kernel32.CreateFileW(
+                path, 0,
+                _WIN32_HID.FILE_SHARE_READ | _WIN32_HID.FILE_SHARE_WRITE, None, _WIN32_HID.OPEN_EXISTING, 0, None
+            )
+        if not h or h == _WIN32_HID.INVALID_HANDLE:
             return False
         self.handle = h
-        self.flen = max(16, int(kb_info.get("_lamparray_flen", 64) or 64))
+        self.flen = max(51, int(kb_info.get("_lamparray_flen", 64) or 64))
         self.lamp_count = max(1, int(kb_info.get("lamp_count", 88) or 88))
-        self.name = kb_info.get("name", "Razer HID LampArray")
+        self.name = kb_info.get("name", "USB HID LampArray")
         self._set_autonomous(False)
         return True
 
@@ -770,14 +798,41 @@ class _RazerHIDLampArrayWriter:
             return False
         nz = len(rgb_zones)
         per = max(1, self.lamp_count // nz)
+        # Usa RID=4 (LampMultiUpdate, lotes de 8 LEDs) — padrão oficial Windows Dynamic Lighting
         ok = True
+        total = min(self.lamp_count, 256)
+        for start in range(0, total, 8):
+            cnt = min(8, total - start)
+            is_last = (start + cnt >= total)
+            pkt = bytearray(self.flen)
+            pkt[0] = 4
+            pkt[1] = cnt
+            pkt[2] = 1 if is_last else 0
+            for i in range(cnt):
+                lid = start + i
+                z_idx = min(nz - 1, lid // per)
+                r, g, b = rgb_zones[z_idx]
+                struct.pack_into("<H", pkt, 3 + i * 2, lid)
+                pkt[19 + i * 4:19 + i * 4 + 4] = bytes([
+                    max(0, min(255, int(r))),
+                    max(0, min(255, int(g))),
+                    max(0, min(255, int(b))),
+                    255,
+                ])
+            if not self._send_feature(bytes(pkt)):
+                ok = False
+                break
+        if ok:
+            return True
+        # Fallback RID=5 (LampRangeUpdate)
+        ok5 = True
         for i, (r, g, b) in enumerate(rgb_zones):
             start_id = i * per
             end_id = (self.lamp_count - 1) if i == nz - 1 else min(self.lamp_count - 1, start_id + per - 1)
             flags = 1 if i == nz - 1 else 0
             pkt = struct.pack("<BBHHBBBB", 5, flags, start_id, end_id, max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))), 255)
-            ok = self._send_feature(pkt) and ok
-        return ok
+            ok5 = self._send_feature(pkt) and ok5
+        return ok5
 
     def close(self):
         if self.handle:
@@ -793,26 +848,24 @@ class _RazerHIDLampArrayWriter:
 
 
 class _RazerDirect90ByteWriter:
-    """Fallback OpenRazer-style 90-byte Feature Report para teclados Razer sem Synapse nem LampArray."""
+    """
+    Controlador USB HID 90-byte Nativo Razer (estilo OpenRazer — funciona SEM Razer Synapse!):
+    - Abre com dwDesiredAccess=0 (obrigatório no Windows para interfaces HID de rato/teclado MI_02!).
+    - Auto-deteta tx_id (0x1F/0x3F/0xFF) e protocolo exato via firmware reply (status == 0x02):
+      * 'ext_perkey':  Teclados modernos (BlackWidow V2/V3/V4, Huntsman, Ornata, Cynosa V2, DeathStalker V2) -> Matriz Per-Key 6x18/6x22 + Static!
+      * 'ext_static_5': Extended Matrix Static em LED 0x05 (Backlight)
+      * 'ext_static_0': Extended Matrix Static em LED 0x00 (Tapetes Goliathus Extended Chroma, Bases, etc.)
+      * 'legacy':       Protocolo Legacy 0x03/0x0A (Orbweaver, BlackWidow V1, DeathStalker Chroma)
+    """
 
     def __init__(self):
         self.handle = None
         self.name = ""
-
-    def connect(self, kb_info: dict) -> bool:
-        self.close()
-        path = kb_info.get("_feature90_path", "")
-        if not path or not _WIN32_HID.ok:
-            return False
-        h = _WIN32_HID.kernel32.CreateFileW(
-            path, _WIN32_HID.GENERIC_READ | _WIN32_HID.GENERIC_WRITE,
-            _WIN32_HID.FILE_SHARE_READ | _WIN32_HID.FILE_SHARE_WRITE, None, _WIN32_HID.OPEN_EXISTING, 0, None
-        )
-        if not h or h == _WIN32_HID.INVALID_HANDLE:
-            return False
-        self.handle = h
-        self.name = kb_info.get("name", "Razer USB HID")
-        return True
+        self.layout = "full"
+        self.is_peripheral = False
+        self.tx_id = 0x1F
+        self.proto = "ext_static_5"
+        self.matrix_cols = 22
 
     @staticmethod
     def _build_razer_pkt(tx_id: int, cmd_class: int, cmd_id: int, args: bytes) -> bytes:
@@ -833,22 +886,122 @@ class _RazerDirect90ByteWriter:
         pkt[90] = 0x00
         return bytes(pkt)
 
+    def _xfer(self, tx_id: int, cmd_class: int, cmd_id: int, args: bytes, wait_reply: bool = True) -> tuple[bool, int]:
+        if not self.handle:
+            return False, 0
+        raw = self._build_razer_pkt(tx_id, cmd_class, cmd_id, args)
+        cbuf = ctypes.create_string_buffer(raw, 91)
+        if not _WIN32_HID.hid.HidD_SetFeature(self.handle, cbuf, 91):
+            return False, 0
+        if not wait_reply:
+            return True, 0x02
+        time.sleep(0.018)
+        rbuf = ctypes.create_string_buffer(91)
+        if not _WIN32_HID.hid.HidD_GetFeature(self.handle, rbuf, 91):
+            return True, 0
+        return True, int(rbuf[1][0]) if isinstance(rbuf[1], bytes) else int(rbuf[1])
+
+    def connect(self, dev_info: dict) -> bool:
+        self.close()
+        path = dev_info.get("_feature90_path", "")
+        if not path or not _WIN32_HID.ok:
+            return False
+        # CRÍTICO NO WINDOWS: interfaces HID de teclado/rato (MI_02) exigem dwDesiredAccess = 0 para HidD_SetFeature!
+        h = _WIN32_HID.kernel32.CreateFileW(
+            path, 0,
+            _WIN32_HID.FILE_SHARE_READ | _WIN32_HID.FILE_SHARE_WRITE, None, _WIN32_HID.OPEN_EXISTING, 0, None
+        )
+        if not h or h == _WIN32_HID.INVALID_HANDLE:
+            h = _WIN32_HID.kernel32.CreateFileW(
+                path, _WIN32_HID.GENERIC_READ | _WIN32_HID.GENERIC_WRITE,
+                _WIN32_HID.FILE_SHARE_READ | _WIN32_HID.FILE_SHARE_WRITE, None, _WIN32_HID.OPEN_EXISTING, 0, None
+            )
+        if not h or h == _WIN32_HID.INVALID_HANDLE:
+            return False
+
+        self.handle = h
+        self.name = dev_info.get("name", "Razer USB HID")
+        self.layout = str(dev_info.get("layout", "full") or "full")
+        self.is_peripheral = (self.layout == "peripheral")
+        self.matrix_cols = 15 if self.layout in ("60pct", "65pct") else (18 if self.layout in ("tkl", "75pct") else 22)
+
+        # Auto-probe do tx_id + protocolo exato do firmware (status 0x02 = aceite!)
+        detected_tx = None
+        for tx in (0x1F, 0x3F, 0xFF):
+            ok, st = self._xfer(tx, 0x00, 0x81, bytes([0x00, 0x00]), wait_reply=True)
+            if ok and st == 0x02:
+                detected_tx = tx
+                break
+        if detected_tx is not None:
+            self.tx_id = detected_tx
+            # 1. Testa Extended Matrix LED 0x05 (Teclados modernos: BlackWidow V2/V3/V4, Huntsman, Ornata, Cynosa)
+            _, st_ext5 = self._xfer(self.tx_id, 0x0F, 0x84, bytes([0x01, 0x05, 0x00]), wait_reply=True)
+            if st_ext5 == 0x02:
+                if not self.is_peripheral and self.layout not in ("keypad", "single_zone"):
+                    # Testa suporte Per-Key Custom Row (0x0F, 0x03)
+                    probe_row = bytes([0x00, 0x00, 0, 0, self.matrix_cols - 1]) + bytes([0, 0, 0] * self.matrix_cols)
+                    _, st_pk = self._xfer(self.tx_id, 0x0F, 0x03, probe_row, wait_reply=True)
+                    if st_pk == 0x02:
+                        self.proto = "ext_perkey"
+                    else:
+                        self.proto = "ext_static_5"
+                else:
+                    self.proto = "ext_static_5"
+                return True
+
+            # 2. Testa Extended Matrix LED 0x00 (Tapetes Goliathus Extended Chroma, Firefly, Bases)
+            _, st_ext0 = self._xfer(self.tx_id, 0x0F, 0x02, bytes([0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0, 210, 255]), wait_reply=True)
+            if st_ext0 == 0x02:
+                self.proto = "ext_static_0"
+                return True
+
+            # 3. Testa Legacy 0x03 (Orbweaver, BlackWidow Chroma V1, DeathStalker Chroma)
+            _, st_leg = self._xfer(self.tx_id, 0x03, 0x83, bytes([0x01, 0x05, 0x00]), wait_reply=True)
+            if st_leg == 0x02:
+                self.proto = "legacy"
+                return True
+
+        self.proto = "ext_static_0" if self.is_peripheral else "ext_static_5"
+        return True
+
     def push_solid(self, r: int, g: int, b: int) -> bool:
         if not self.handle:
             return False
         rc, gc, bc = max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b)))
-        # 1. Extended Matrix Static (BlackWidow V2/V3/V4, Huntsman, Ornata, Cynosa)
-        ext_args = bytes([0x01, 0x05, 0x01, 0x00, 0x00, 0x01, rc, gc, bc])
-        # 2. Legacy Standard Static (BlackWidow Chroma V1, Orbweaver, DeathStalker Chroma)
-        leg_args = bytes([0x06, rc, gc, bc])
-        sent = False
-        for tx, ccls, cid, a in ((0x1F, 0x0F, 0x02, ext_args), (0x3F, 0x0F, 0x02, ext_args), (0xFF, 0x03, 0x0A, leg_args)):
-            raw = self._build_razer_pkt(tx, ccls, cid, a)
-            cbuf = ctypes.create_string_buffer(raw, 91)
-            if _WIN32_HID.hid.HidD_SetFeature(self.handle, cbuf, 91):
-                sent = True
-                break
-        return sent
+        # Usa VARSTORE=0x00 (NOSTORE / RAM volátil) para nunca desgastar a memória flash do teclado!
+        if self.proto in ("ext_perkey", "ext_static_5"):
+            ok, _ = self._xfer(self.tx_id, 0x0F, 0x02, bytes([0x00, 0x05, 0x01, 0x00, 0x00, 0x01, rc, gc, bc]), wait_reply=False)
+            return ok
+        if self.proto == "ext_static_0":
+            ok, _ = self._xfer(self.tx_id, 0x0F, 0x02, bytes([0x00, 0x00, 0x01, 0x00, 0x00, 0x01, rc, gc, bc]), wait_reply=False)
+            return ok
+        if self.proto == "legacy":
+            ok, _ = self._xfer(self.tx_id, 0x03, 0x0A, bytes([0x06, rc, gc, bc]), wait_reply=False)
+            return ok
+        ok, _ = self._xfer(self.tx_id, 0x0F, 0x02, bytes([0x00, 0x05, 0x01, 0x00, 0x00, 0x01, rc, gc, bc]), wait_reply=False)
+        return ok
+
+    def push_matrix(self, mat_bgr: list[list[int]]) -> bool:
+        """Envia matriz Per-Key completa (6 linhas x 18/22 colunas) diretamente por USB 90-byte sem Synapse!"""
+        if not self.handle or self.proto != "ext_perkey":
+            return False
+        n_cols = self.matrix_cols
+        for r_idx in range(min(ROWS, len(mat_bgr))):
+            row = mat_bgr[r_idx]
+            rgb_bytes = bytearray(n_cols * 3)
+            for c_idx in range(n_cols):
+                bgr = int(row[c_idx]) if c_idx < len(row) else 0
+                rgb_bytes[c_idx * 3] = bgr & 0xFF
+                rgb_bytes[c_idx * 3 + 1] = (bgr >> 8) & 0xFF
+                rgb_bytes[c_idx * 3 + 2] = (bgr >> 16) & 0xFF
+            args = bytes([0x00, 0x00, r_idx, 0, n_cols - 1]) + bytes(rgb_bytes)
+            ok, _ = self._xfer(self.tx_id, 0x0F, 0x03, args, wait_reply=False)
+            if not ok:
+                return False
+            time.sleep(0.0025)
+        # Ativa Custom Frame (0x08) em RAM volátil (NOSTORE)
+        ok, _ = self._xfer(self.tx_id, 0x0F, 0x02, bytes([0x00, 0x05, 0x08]), wait_reply=False)
+        return ok
 
     def close(self):
         if self.handle:
@@ -941,6 +1094,7 @@ class RazerChromaController:
         self._openrgb_client = _RazerOpenRGBClient()
         self._last_push_ts: float = 0.0
         self._last_auto_reassert_ts: float = 0.0
+        self._last_synapse_check_ts: float = 0.0
         self._rgb_conflicts: list[dict] = []
 
         self._detected_keyboards: list[dict] = []
@@ -1020,22 +1174,72 @@ class RazerChromaController:
                 continue
         return False
 
+    def _open_razer90_writers(self, kbs: list[dict], periphs: list[dict]) -> tuple[list[_RazerDirect90ByteWriter], list[str]]:
+        writers90: list[_RazerDirect90ByteWriter] = []
+        names90: list[str] = []
+        targets = list(kbs) + list(periphs)
+        for dev in targets:
+            if dev.get("_feature90_path"):
+                w90 = _RazerDirect90ByteWriter()
+                if w90.connect(dev):
+                    writers90.append(w90)
+                    tag = "Per-Key" if w90.proto == "ext_perkey" else ("Legacy" if w90.proto == "legacy" else "USB")
+                    names90.append(f"{dev['name']} [{tag}]")
+        return writers90, names90
+
     def _connect_session(self) -> bool:
         self._disconnect_session(notify=False)
         self._refresh_detected_hardware()
         mode = self.mode
         kbs = list(self._detected_keyboards)
+        periphs = list(self._detected_peripherals)
+        synapse_alive = _is_synapse_running()
 
-        # 1. Razer Synapse 3 / 4 Chroma SDK (suporta 100% dos teclados Chroma + periféricos!)
-        if mode in ("auto", "synapse"):
+        # 1. Razer Synapse 3 / 4 Chroma SDK — APENAS se o Razer Synapse estiver realmente aberto (evita SynapseOnline=0!)
+        if mode == "synapse":
+            if not synapse_alive:
+                self._status_msg = "Razer Synapse está fechado (SynapseOnline=0). Abre o Razer Synapse OU muda o protocolo para 'USB Direto Razer 90-byte' / 'Auto'!"
+                self._notify_status()
+                return False
             if self._connect_synapse():
                 return True
-            if mode == "synapse":
-                self._status_msg = "Razer Synapse Chroma SDK não detetado (porta 54235 offline — ativa Chroma Connect no Synapse ou usa modo Auto)."
+            self._status_msg = "Razer Synapse Chroma SDK não detetado (porta 54235 offline — ativa Chroma Connect no Synapse ou usa modo Auto)."
+            self._notify_status()
+            return False
+
+        if mode == "auto" and synapse_alive:
+            if self._connect_synapse():
+                return True
+
+        # 2. Protocolo USB HID 90-byte Nativo Razer (Per-Key 6x18/6x22 + Keypad Orbweaver + Tapete Goliathus — funciona 100% SEM Synapse!)
+        #    Nota: Também ativado automaticamente quando mode=='hid_lamparray' num teclado Razer, pois BlackWidow V3 ignora LampArray com WDL desligado!
+        if mode in ("auto", "razer_usb", "hid_lamparray"):
+            writers90, names90 = self._open_razer90_writers(kbs, periphs)
+            # Para teclados NÃO-Razer com LampArray (ex.: Keychron/Logitech/Corsair WDL), abre também LampArray
+            non_razer_la: list[_RazerHIDLampArrayWriter] = []
+            la_names: list[str] = []
+            for kb in kbs:
+                if kb.get("has_lamparray") and (kb.get("vid_hex") != f"{RAZER_VID:04X}" or not kb.get("_feature90_path")):
+                    w = _RazerHIDLampArrayWriter()
+                    if w.connect(kb):
+                        non_razer_la.append(w)
+                        la_names.append(f"{kb['name']} ({kb.get('lamp_count', 88)} LEDs)")
+            if writers90 or non_razer_la:
+                self._razer90_writers = writers90
+                self._lamparray_writers = non_razer_la
+                self._active_backend = "razer_usb" if writers90 else "hid_lamparray"
+                self._connected = True
+                all_names = names90 + la_names
+                self._status_msg = f"USB Direto Ativo (Sem Synapse): {', '.join(all_names)}"
+                self._dirty = True
+                self._notify_status()
+                return True
+            if mode == "razer_usb":
+                self._status_msg = "Interface USB HID 90-byte Razer indisponível."
                 self._notify_status()
                 return False
 
-        # 2. USB HID LampArray Direto — controla TODOS os teclados LampArray ligados simultaneamente (contorna Synapse & Wallpaper Engine!)
+        # 3. USB HID LampArray puro (fallback caso algum teclado Razer futuro só exponha UP 0x59)
         if mode in ("auto", "hid_lamparray"):
             writers = []
             names = []
@@ -1049,35 +1253,12 @@ class RazerChromaController:
                 self._lamparray_writers = writers
                 self._active_backend = "hid_lamparray"
                 self._connected = True
-                self._status_msg = f"USB HID LampArray Direto ativo: {', '.join(names)} (ignora Synapse/Wallpaper Engine)"
+                self._status_msg = f"USB HID LampArray Direto ativo: {', '.join(names)}"
                 self._dirty = True
                 self._notify_status()
                 return True
             if mode == "hid_lamparray":
                 self._status_msg = "Nenhum teclado com USB HID LampArray (UP 0x59) encontrado."
-                self._notify_status()
-                return False
-
-        # 3. Protocolo USB HID 90-byte Direto Razer — controla TODOS os teclados Razer USB ligados
-        if mode in ("auto", "razer_usb"):
-            writers90 = []
-            names90 = []
-            for kb in kbs:
-                if kb.get("_feature90_path"):
-                    w90 = _RazerDirect90ByteWriter()
-                    if w90.connect(kb):
-                        writers90.append(w90)
-                        names90.append(kb["name"])
-            if writers90:
-                self._razer90_writers = writers90
-                self._active_backend = "razer_usb"
-                self._connected = True
-                self._status_msg = f"Razer USB HID Direto ativo: {', '.join(names90)} (modo universal 90-byte)"
-                self._dirty = True
-                self._notify_status()
-                return True
-            if mode == "razer_usb":
-                self._status_msg = "Interface USB HID 90-byte Razer indisponível."
                 self._notify_status()
                 return False
 
@@ -1092,7 +1273,7 @@ class RazerChromaController:
                 return True
 
         kb_hint = f" ({self._active_kb_name} detetado via USB)" if self._active_kb_name else ""
-        self._status_msg = f"Nenhum controlador Razer ativo{kb_hint}. Abre Razer Synapse (Chroma Connect) ou desativa Windows Dynamic Lighting."
+        self._status_msg = f"Nenhum controlador Razer ativo{kb_hint}. Liga o teclado por USB ou abre Razer Synapse."
         self._notify_status()
         return False
 
@@ -1230,6 +1411,14 @@ class RazerChromaController:
                 }
                 for k in self._detected_keyboards
             ]
+            periphs_public = [
+                {
+                    "pid_hex": p["pid_hex"],
+                    "name": p["name"],
+                    "has_lamparray": p.get("has_lamparray", False),
+                }
+                for p in self._detected_peripherals
+            ]
             return {
                 "enabled": self.enabled,
                 "connected": self._connected,
@@ -1240,7 +1429,7 @@ class RazerChromaController:
                 "active_keyboard_name": self._active_kb_name,
                 "keyboard_layout": self._active_kb_layout,
                 "detected_keyboards": kbs_public,
-                "detected_peripherals": list(self._detected_peripherals),
+                "detected_peripherals": periphs_public,
                 "rgb_conflicts": list(self._rgb_conflicts),
                 "style": self._active_style,
                 "manual_style": self.manual_style,
@@ -1303,29 +1492,30 @@ class RazerChromaController:
                         except Exception:
                             pass
 
-            elif backend == "hid_lamparray":
-                c1 = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
-                c2 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.35, spd, bars)
-                c3 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.70, spd, bars)
-                c4 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 1.05, spd, bars)
-                reassert = (t - self._last_auto_reassert_ts >= 2.0)
-                if reassert:
-                    self._last_auto_reassert_ts = t
+            elif backend in ("razer_usb", "hid_lamparray"):
+                rep_rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
                 any_ok = False
-                for w in self._lamparray_writers:
-                    if reassert:
-                        w._set_autonomous(False)
-                    if w.push_zones([c1, c2, c3, c4]):
-                        any_ok = True
-                if not any_ok:
-                    self._disconnect_session()
-
-            elif backend == "razer_usb":
-                rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
-                any_ok = False
-                for w90 in self._razer90_writers:
-                    if w90.push_solid(*rgb):
-                        any_ok = True
+                if self._razer90_writers:
+                    mat = None
+                    if style != "solid":
+                        mat = render_razer_keyboard_matrix(style, p_rgb, s_rgb, br, t, spd, bars, layout=layout)
+                    for w90 in self._razer90_writers:
+                        if w90.is_peripheral and not sync_other:
+                            continue
+                        if mat is not None and w90.proto == "ext_perkey":
+                            if w90.push_matrix(mat):
+                                any_ok = True
+                        else:
+                            if w90.push_solid(*rep_rgb):
+                                any_ok = True
+                if self._lamparray_writers:
+                    c1 = rep_rgb
+                    c2 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.35, spd, bars)
+                    c3 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.70, spd, bars)
+                    c4 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 1.05, spd, bars)
+                    for w in self._lamparray_writers:
+                        if w.push_zones([c1, c2, c3, c4]):
+                            any_ok = True
                 if not any_ok:
                     self._disconnect_session()
 
@@ -1347,27 +1537,35 @@ class RazerChromaController:
 
             now = time.time()
             if not self._connected:
-                if now - self._last_connect_try >= 5.0:
+                if now - self._last_connect_try >= 4.0:
                     self._last_connect_try = now
                     self._connect_session()
                 time.sleep(0.4)
                 continue
 
-            # Heartbeat obrigatório (<15s timeout no Razer Synapse Chroma SDK)
-            if self._active_backend == "synapse" and now - self._last_heartbeat_ts >= 1.2:
-                try:
-                    self._http_json("PUT", f"{self._session_uri}/heartbeat", {}, timeout=0.8)
-                    self._last_heartbeat_ts = now
-                except Exception:
-                    self._disconnect_session()
-                    continue
+            # Se estava em Synapse e o utilizador fechou o Synapse, muda logo para USB Direto 90-byte!
+            if self._active_backend == "synapse":
+                if now - self._last_synapse_check_ts >= 2.5:
+                    self._last_synapse_check_ts = now
+                    if not _is_synapse_running():
+                        self._disconnect_session()
+                        self._last_connect_try = 0.0
+                        continue
+                # Heartbeat obrigatório (<15s timeout no Razer Synapse Chroma SDK)
+                if now - self._last_heartbeat_ts >= 1.2:
+                    try:
+                        self._http_json("PUT", f"{self._session_uri}/heartbeat", {}, timeout=0.8)
+                        self._last_heartbeat_ts = now
+                    except Exception:
+                        self._disconnect_session()
+                        continue
 
             is_animated = self._active_style not in ("solid", "health_bar_fkeys")
-            # Refresh contínuo anti-sobreposição mesmo em modos estáticos/barra de vida (0.28s) para impedir Wallpaper Engine/Synapse Studio de roubar as luzes!
+            # Refresh contínuo anti-sobreposição (0.28s) para impedir Wallpaper Engine / outros serviços de roubar as luzes!
             need_keepalive_push = (now - self._last_push_ts >= 0.28)
             if self._dirty or is_animated or need_keepalive_push:
                 self._push_frame(now)
-                time.sleep(0.075 if is_animated else 0.14)
+                time.sleep(0.085 if is_animated else 0.14)
             else:
                 time.sleep(0.10)
 

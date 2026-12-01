@@ -182,6 +182,7 @@ def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
     config.update(imported)
 
     set_input_send_mode(config.get("input_send_mode", "sc_only"))
+    watcher.set_debounce_ms(config.get("button_debounce_ms", 25))
     single_mode = bool(config.get("single_mode_enabled", True))
     profile_mgr.reload_from_config(
         active_profile=config.get("active_profile", "combat"),
@@ -383,6 +384,7 @@ sc_monitor = StarCitizenProcessMonitor()
 active_profile_data = profile_mgr.get_active_profile()
 
 watcher = WarthogDeviceWatcher()
+watcher.set_debounce_ms(config.get("button_debounce_ms", 25))
 engine = SwitchEngine(
     active_profile_data.get("mappings", DEFAULT_SC_MAPPINGS),
     config.get("pulse_hold_ms", 60),
@@ -601,6 +603,9 @@ def _build_hotas_info_payload(auto_switch: bool = False) -> dict:
 
 
 def on_device_status(stick_conn: bool, throttle_conn: bool):
+    # Proteção anti-teclas presas: se o manche ou manete sofrer micro-corte/desconexão USB, liberta logo todos os holds!
+    if (not stick_conn) or (not throttle_conn):
+        engine.release_all_active_holds()
     if throttle_conn and (watcher.detected_throttle_kit == "warthog" or watcher.detected_kit == "warthog"):
         led_controller._push_state_to_hardware()
     x56_rgb.sync_di_devices(watcher.detected_devices)
@@ -725,15 +730,20 @@ sc_monitor.on_state_change = on_sc_process_change
 
 
 def start_focus_watcher():
-    """Monitoriza a janela ativa do Windows para atualizar o indicador 'Só no SC / Livre / Simulação'."""
+    """
+    Monitoriza a janela ativa do Windows para atualizar o indicador 'Só no SC / Livre / Simulação'
+    e liberta automaticamente todas as teclas em Hold quando fazes Alt+Tab para fora do Star Citizen!
+    """
     def _loop():
         prev = None
         while True:
             st = get_input_guard_status()
+            if prev is not None and prev.get("armed") and not st.get("armed"):
+                engine.release_all_active_holds()
             if st != prev:
                 prev = dict(st)
                 broadcast_threadsafe({"type": "input_mode_status", **st})
-            time.sleep(0.5)
+            time.sleep(0.15)
 
     threading.Thread(target=_loop, daemon=True).start()
 
@@ -941,6 +951,17 @@ async def websocket_endpoint(websocket: WebSocket):
                     "timestamp": time.strftime("%H:%M:%S"),
                     "text": f"Modo alterado para: {pdata['name']}",
                     "key_hit": f"{pdata['icon']} {pdata.get('highlights', '')}"
+                })
+
+            elif msg_type == "set_debounce_ms":
+                ms_val = watcher.set_debounce_ms(data.get("debounce_ms", 25))
+                config["button_debounce_ms"] = ms_val
+                save_config(config)
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Filtro Anti-Ghosting / Debounce definido para {ms_val}ms",
+                    "key_hit": f"🛡️ {ms_val}ms",
                 })
 
             elif msg_type == "set_input_send_mode":

@@ -2560,6 +2560,15 @@ function populateConfig(cfg) {
   if (cfg.input_send_mode) {
     applyInputModeStatus({ input_send_mode: cfg.input_send_mode });
   }
+  if (cfg.button_debounce_ms !== undefined) {
+    const selDeb = document.getElementById('sel-button-debounce');
+    if (selDeb) {
+      const valStr = String(cfg.button_debounce_ms);
+      if ([...selDeb.options].some(o => o.value === valStr)) {
+        selDeb.value = valStr;
+      }
+    }
+  }
 
   if (cfg.slew_deadzone_percent !== undefined) {
     const sDz = document.getElementById('slider-deadzone');
@@ -5583,6 +5592,15 @@ function setInputSendMode(mode) {
   }
 }
 
+function setButtonDebounceMs(ms) {
+  initAudio();
+  playCockpitSound('click');
+  const val = Math.max(0, Math.min(100, parseInt(ms, 10) || 0));
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'set_debounce_ms', debounce_ms: val }));
+  }
+}
+
 function applyInputModeStatus(st) {
   if (!st) return;
   const mode = st.input_send_mode || currentInputSendMode || 'sc_only';
@@ -6561,7 +6579,7 @@ function forceRazerDirectUsbMode() {
   initAudio();
   playCockpitSound('chirp');
   const sel = document.getElementById('sel-razer-mode');
-  if (sel) sel.value = 'hid_lamparray';
+  if (sel) sel.value = 'razer_usb';
   sendRazerSettings(true, true);
 }
 

@@ -234,14 +234,17 @@ MODIFIER_ALIASES = {
 }
 
 _input_lock = threading.Lock()
+# Serializa pulsos de teclas para impedir contaminação cruzada de modificadores (ex.: LALT vazar para a tecla seguinte!)
+_pulse_lock = threading.Lock()
 
 # Controlo de modo de envio:
 # - "sc_only":  Envia teclas reais APENAS quando StarCitizen.exe está em primeiro plano (seguro fora do jogo!)
 # - "anywhere": Envia teclas reais em qualquer janela focada (ex: Notepad para testes ou outros simuladores)
 # - "simulate": Modo simulação/teste puro — NUNCA envia teclas reais ao Windows
 _input_send_mode: str = "sc_only"
-_active_held_scancodes: set[tuple[int, bool]] = set()
-_active_held_mouse: set[str] = set()
+# Contadores de referência (refcount) impedem que soltar 1 botão liberte o LALT/LCTRL de outro botão ainda premido!
+_active_held_scancodes: dict[tuple[int, bool], int] = {}
+_active_held_mouse: dict[str, int] = {}
 
 # Tempo de estabilização dos modificadores (35ms > 1 frame completo de 30fps no Star Citizen!)
 MODIFIER_SETTLE_SEC = 0.035
@@ -405,12 +408,12 @@ def _send_mouse_button(key_upper: str, is_down: bool):
 
 
 def release_all_held_inputs():
-    """Liberta todas as teclas ou botões do rato mantidos ativos (segurança ao mudar modo/parar)."""
+    """Liberta todas as teclas ou botões do rato mantidos ativos (segurança ao mudar modo/Alt+Tab/desconexão USB)."""
     with _input_lock:
-        for mk in list(_active_held_mouse):
+        for mk in list(_active_held_mouse.keys()):
             _send_mouse_button(mk, False)
         _active_held_mouse.clear()
-        for sc, ext in list(_active_held_scancodes):
+        for sc, ext in list(_active_held_scancodes.keys()):
             flags = (KEYEVENTF_EXTENDEDKEY if ext else 0) | KEYEVENTF_KEYUP
             _send_key_event(sc, flags)
         _active_held_scancodes.clear()
@@ -467,53 +470,83 @@ def send_key_state(key: str, is_down: bool, modifiers: Optional[list[str]] = Non
                         _send_key_event(m_sc, (KEYEVENTF_EXTENDEDKEY if m_ext else 0) | KEYEVENTF_KEYUP)
             return True, reason
 
-        # 1. Pressiona modificadores primeiro e aguarda estabilização
-        pressed_mods = []
+        # 1. Pressiona modificadores primeiro (com refcount!) e aguarda estabilização se algum for novo
+        newly_pressed_mods = []
         if norm_mods:
             with _input_lock:
                 for mod in norm_mods:
                     m_sc, m_ext = key_to_scancode(mod)
                     if m_sc > 0:
-                        _send_key_event(m_sc, KEYEVENTF_EXTENDEDKEY if m_ext else 0)
-                        _active_held_scancodes.add((m_sc, m_ext))
-                        pressed_mods.append((m_sc, m_ext))
-            if pressed_mods:
+                        key_pair = (m_sc, m_ext)
+                        prev_cnt = _active_held_scancodes.get(key_pair, 0)
+                        _active_held_scancodes[key_pair] = prev_cnt + 1
+                        if prev_cnt == 0:
+                            _send_key_event(m_sc, KEYEVENTF_EXTENDEDKEY if m_ext else 0)
+                            newly_pressed_mods.append(key_pair)
+            if newly_pressed_mods:
                 _precise_sleep(MODIFIER_SETTLE_SEC)
 
         # 2. Pressiona tecla principal ou botão do rato
         if k in MOUSE_BUTTONS:
             with _input_lock:
-                _send_mouse_button(k, True)
-                _active_held_mouse.add(k)
+                prev_m = _active_held_mouse.get(k, 0)
+                _active_held_mouse[k] = prev_m + 1
+                if prev_m == 0:
+                    _send_mouse_button(k, True)
             return True, reason
 
         sc, ext = key_to_scancode(k)
         if sc <= 0:
+            # Reverte refcount dos modificadores caso a tecla seja inválida
+            if norm_mods:
+                with _input_lock:
+                    for mod in reversed(norm_mods):
+                        m_sc, m_ext = key_to_scancode(mod)
+                        kp = (m_sc, m_ext)
+                        cnt = _active_held_scancodes.get(kp, 0)
+                        if cnt <= 1:
+                            _active_held_scancodes.pop(kp, None)
+                            if cnt == 1:
+                                _send_key_event(m_sc, (KEYEVENTF_EXTENDEDKEY if m_ext else 0) | KEYEVENTF_KEYUP)
+                        else:
+                            _active_held_scancodes[kp] = cnt - 1
             return False, "unknown_key"
         with _input_lock:
-            _send_key_event(sc, KEYEVENTF_EXTENDEDKEY if ext else 0)
-            _active_held_scancodes.add((sc, ext))
+            kp = (sc, ext)
+            prev_k = _active_held_scancodes.get(kp, 0)
+            _active_held_scancodes[kp] = prev_k + 1
+            if prev_k == 0:
+                _send_key_event(sc, KEYEVENTF_EXTENDEDKEY if ext else 0)
         return True, reason
 
-    # is_down == False -> liberta tecla principal primeiro, depois modificadores na ordem inversa
+    # is_down == False -> liberta tecla principal primeiro, depois modificadores na ordem inversa (respeitando refcount!)
     if k in ("MWHEEL_UP", "MWHEEL_DOWN"):
         return True, "release"
 
     did_release = False
     if k in MOUSE_BUTTONS:
         with _input_lock:
-            if k in _active_held_mouse:
-                _send_mouse_button(k, False)
-                _active_held_mouse.discard(k)
-                did_release = True
+            cnt = _active_held_mouse.get(k, 0)
+            if cnt > 0:
+                if cnt <= 1:
+                    _active_held_mouse.pop(k, None)
+                    _send_mouse_button(k, False)
+                    did_release = True
+                else:
+                    _active_held_mouse[k] = cnt - 1
     else:
         sc, ext = key_to_scancode(k)
         if sc > 0:
+            kp = (sc, ext)
             with _input_lock:
-                if (sc, ext) in _active_held_scancodes:
-                    _send_key_event(sc, (KEYEVENTF_EXTENDEDKEY if ext else 0) | KEYEVENTF_KEYUP)
-                    _active_held_scancodes.discard((sc, ext))
-                    did_release = True
+                cnt = _active_held_scancodes.get(kp, 0)
+                if cnt > 0:
+                    if cnt <= 1:
+                        _active_held_scancodes.pop(kp, None)
+                        _send_key_event(sc, (KEYEVENTF_EXTENDEDKEY if ext else 0) | KEYEVENTF_KEYUP)
+                        did_release = True
+                    else:
+                        _active_held_scancodes[kp] = cnt - 1
 
     if norm_mods:
         if did_release:
@@ -521,9 +554,14 @@ def send_key_state(key: str, is_down: bool, modifiers: Optional[list[str]] = Non
         with _input_lock:
             for mod in reversed(norm_mods):
                 m_sc, m_ext = key_to_scancode(mod)
-                if m_sc > 0 and (m_sc, m_ext) in _active_held_scancodes:
-                    _send_key_event(m_sc, (KEYEVENTF_EXTENDEDKEY if m_ext else 0) | KEYEVENTF_KEYUP)
-                    _active_held_scancodes.discard((m_sc, m_ext))
+                kp = (m_sc, m_ext)
+                cnt = _active_held_scancodes.get(kp, 0)
+                if m_sc > 0 and cnt > 0:
+                    if cnt <= 1:
+                        _active_held_scancodes.pop(kp, None)
+                        _send_key_event(m_sc, (KEYEVENTF_EXTENDEDKEY if m_ext else 0) | KEYEVENTF_KEYUP)
+                    else:
+                        _active_held_scancodes[kp] = cnt - 1
     return did_release, "release"
 
 
@@ -553,50 +591,63 @@ def send_key_pulse(
     norm_mods = normalize_modifiers(modifiers)
 
     def _worker():
-        k_upper = key.strip().upper()
-        mod_scancodes = []
+        # Serializa pulsos sobrepostos para impedir contaminação cruzada de modificadores (ex.: LALT+N a contaminar K/C/Y!)
+        with _pulse_lock:
+            k_upper = key.strip().upper()
+            mod_scancodes = []
 
-        # 1. Pressiona modificadores (lock apenas no SendInput, nunca durante o sleep!)
-        if norm_mods:
-            with _input_lock:
-                for mod in norm_mods:
-                    m_sc, m_ext = key_to_scancode(mod)
-                    if m_sc > 0:
-                        flags = KEYEVENTF_EXTENDEDKEY if m_ext else 0
-                        _send_key_event(m_sc, flags)
-                        mod_scancodes.append((m_sc, flags))
-            if mod_scancodes:
-                _precise_sleep(MODIFIER_SETTLE_SEC)
-
-        sleep_time = hold_ms_int / 1000.0
-
-        # 2. Executa tecla principal / botão do rato / roda do rato
-        if k_upper in ("MWHEEL_UP", "MWHEEL_DOWN"):
-            with _input_lock:
-                _send_mouse_wheel(WHEEL_DELTA if k_upper == "MWHEEL_UP" else -WHEEL_DELTA)
-            _precise_sleep(sleep_time)
-        elif k_upper in MOUSE_BUTTONS:
-            with _input_lock:
-                _send_mouse_button(k_upper, True)
-            _precise_sleep(sleep_time)
-            with _input_lock:
-                _send_mouse_button(k_upper, False)
-        else:
-            main_sc, main_ext = key_to_scancode(k_upper)
-            if main_sc > 0:
-                down_flags = KEYEVENTF_EXTENDEDKEY if main_ext else 0
+            # 1. Pressiona modificadores (respeitando refcount caso outro botão já segure o mesmo modificador)
+            if norm_mods:
                 with _input_lock:
-                    _send_key_event(main_sc, down_flags)
+                    for mod in norm_mods:
+                        m_sc, m_ext = key_to_scancode(mod)
+                        if m_sc > 0:
+                            kp = (m_sc, m_ext)
+                            prev_c = _active_held_scancodes.get(kp, 0)
+                            _active_held_scancodes[kp] = prev_c + 1
+                            flags = KEYEVENTF_EXTENDEDKEY if m_ext else 0
+                            if prev_c == 0:
+                                _send_key_event(m_sc, flags)
+                            mod_scancodes.append((m_sc, m_ext, flags))
+                if mod_scancodes:
+                    _precise_sleep(MODIFIER_SETTLE_SEC)
+
+            sleep_time = hold_ms_int / 1000.0
+
+            # 2. Executa tecla principal / botão do rato / roda do rato
+            if k_upper in ("MWHEEL_UP", "MWHEEL_DOWN"):
+                with _input_lock:
+                    _send_mouse_wheel(WHEEL_DELTA if k_upper == "MWHEEL_UP" else -WHEEL_DELTA)
+                _precise_sleep(sleep_time)
+            elif k_upper in MOUSE_BUTTONS:
+                with _input_lock:
+                    _send_mouse_button(k_upper, True)
                 _precise_sleep(sleep_time)
                 with _input_lock:
-                    _send_key_event(main_sc, down_flags | KEYEVENTF_KEYUP)
+                    _send_mouse_button(k_upper, False)
+            else:
+                main_sc, main_ext = key_to_scancode(k_upper)
+                if main_sc > 0:
+                    down_flags = KEYEVENTF_EXTENDEDKEY if main_ext else 0
+                    with _input_lock:
+                        _send_key_event(main_sc, down_flags)
+                    _precise_sleep(sleep_time)
+                    with _input_lock:
+                        _send_key_event(main_sc, down_flags | KEYEVENTF_KEYUP)
 
-        # 3. Solta os modificadores na ordem inversa após estabilização
-        if mod_scancodes:
-            _precise_sleep(MODIFIER_SETTLE_SEC)
-            with _input_lock:
-                for m_sc, m_flags in reversed(mod_scancodes):
-                    _send_key_event(m_sc, m_flags | KEYEVENTF_KEYUP)
+            # 3. Solta os modificadores na ordem inversa após estabilização (respeitando refcount!)
+            if mod_scancodes:
+                _precise_sleep(MODIFIER_SETTLE_SEC)
+                with _input_lock:
+                    for m_sc, m_ext, m_flags in reversed(mod_scancodes):
+                        kp = (m_sc, m_ext)
+                        cnt = _active_held_scancodes.get(kp, 0)
+                        if cnt <= 1:
+                            _active_held_scancodes.pop(kp, None)
+                            if cnt == 1:
+                                _send_key_event(m_sc, m_flags | KEYEVENTF_KEYUP)
+                        else:
+                            _active_held_scancodes[kp] = cnt - 1
 
     if blocking:
         _worker()

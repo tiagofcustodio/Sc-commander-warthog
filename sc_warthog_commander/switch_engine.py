@@ -66,9 +66,11 @@ class SwitchEngine:
         self._hold_fired: dict[str, bool] = {}
         self._hold_lock = threading.Lock()
 
-        # Clique Contínuo (Hold ativo por botão)
+        # Clique Contínuo (Hold ativo por botão + temporizadores de release canceláveis)
         self._active_holds: dict[str, dict] = {}
+        self._release_timers: dict[str, threading.Timer] = {}
         self._active_holds_lock = threading.Lock()
+        self._shift_consumed_buttons: set[int] = set()
 
         # Macros em Loop
         self._active_loops: dict[str, dict] = {}
@@ -117,10 +119,30 @@ class SwitchEngine:
 
     def set_single_mode(self, enabled: bool):
         self.single_mode_enabled = bool(enabled)
+        self.cancel_all_hold_timers()
         if self.single_mode_enabled and self.shift_active:
             self.shift_active = False
             if self.on_shift_change:
                 self.on_shift_change(False)
+
+    def cancel_all_hold_timers(self):
+        """Cancela temporizadores pendentes de Pressão Longa e de libertação de Clique Contínuo."""
+        with self._hold_lock:
+            for t in self._hold_timers.values():
+                try:
+                    t.cancel()
+                except Exception:
+                    pass
+            self._hold_timers.clear()
+            self._hold_fired.clear()
+        with self._active_holds_lock:
+            for rt in self._release_timers.values():
+                try:
+                    rt.cancel()
+                except Exception:
+                    pass
+            self._release_timers.clear()
+        self._shift_consumed_buttons.clear()
 
     def update_mappings(self, new_mappings: dict, hold_ms: int, afterburner_enabled: bool = False):
         self.release_all_active_holds()
@@ -138,7 +160,8 @@ class SwitchEngine:
         self.afterburner_enabled = False
 
     def release_all_active_holds(self):
-        """Liberta todos os botões em clique contínuo e cores temporárias hold."""
+        """Liberta todos os botões em clique contínuo, cancela timers pendentes e limpa cores temporárias hold."""
+        self.cancel_all_hold_timers()
         with self._active_holds_lock:
             items = list(self._active_holds.values())
             self._active_holds.clear()
@@ -307,8 +330,14 @@ class SwitchEngine:
                     if self.on_shift_change:
                         self.on_shift_change(False)
 
+            # Se o botão foi premido na Camada Shift, consome também a libertação para não disparar ação normal!
+            if (not is_down) and (button in self._shift_consumed_buttons):
+                self._shift_consumed_buttons.discard(button)
+                return
+
             if self.shift_active and is_down:
                 if button == 3:
+                    self._shift_consumed_buttons.add(button)
                     if not self.single_mode_enabled and self.on_profile_cycle_requested:
                         self.on_profile_cycle_requested()
                     elif self.single_mode_enabled and self.on_action_triggered:
@@ -329,6 +358,7 @@ class SwitchEngine:
                     18: ("CMS_LEFT_SHIFT", "G", ["LALT"], "Reset Mísseis Armados (LAlt+G)"),
                 }
                 if button in shift_combos:
+                    self._shift_consumed_buttons.add(button)
                     act_id, default_key, default_mods, default_desc = shift_combos[button]
                     if act_id in self.mappings:
                         self._dispatch_action(act_id, f"[SHIFT] {default_desc}")
@@ -813,6 +843,19 @@ class SwitchEngine:
         desc = mapping.get("desc", fallback_desc)
 
         if is_down:
+            # Cancela qualquer timer de release pendente (<35ms) para evitar soltar um novo clique!
+            with self._active_holds_lock:
+                pending_rt = self._release_timers.pop(btn_key, None)
+                already_held = self._active_holds.get(btn_key)
+            if pending_rt is not None:
+                try:
+                    pending_rt.cancel()
+                except Exception:
+                    pass
+                # O botão físico voltou a carregar antes do KEYUP — liberta estado anterior limpo antes de reiniciar
+                if already_held is None:
+                    send_key_state(key, False, mods)
+
             inj, reason = send_key_state(key, True, mods)
             rgb_is_hold = self._trigger_mapping_rgb(action_id, mapping, is_continuous_hold=True)
             with self._active_holds_lock:
@@ -829,12 +872,20 @@ class SwitchEngine:
         else:
             with self._active_holds_lock:
                 held = self._active_holds.pop(btn_key, None)
+                old_rt = self._release_timers.pop(btn_key, None)
+            if old_rt is not None:
+                try:
+                    old_rt.cancel()
+                except Exception:
+                    pass
             if not held:
                 return
             elapsed = time.perf_counter() - held["down_ts"]
             rem = MIN_CONTINUOUS_HOLD_SEC - elapsed
 
             def _do_release():
+                with self._active_holds_lock:
+                    self._release_timers.pop(btn_key, None)
                 send_key_state(held["key"], False, held["modifiers"])
                 if held.get("rgb_hold") and self.x56_rgb:
                     self.x56_rgb.set_action_hold_color(held["action_id"], None)
@@ -842,6 +893,8 @@ class SwitchEngine:
             if rem > 0.002:
                 t = threading.Timer(rem, _do_release)
                 t.daemon = True
+                with self._active_holds_lock:
+                    self._release_timers[btn_key] = t
                 t.start()
             else:
                 _do_release()
@@ -928,6 +981,9 @@ class SwitchEngine:
                 self._hold_timers[btn_key] = t
                 t.start()
             else:
+                # Só dispara ação curta se houve um is_down=True válido registado (impede falso disparo ao soltar!)
+                if btn_key not in self._hold_fired:
+                    return
                 was_long = self._hold_fired.pop(btn_key, False)
                 if not was_long:
                     self._dispatch_action(action_id, f"[CURTO] {fallback_desc}")

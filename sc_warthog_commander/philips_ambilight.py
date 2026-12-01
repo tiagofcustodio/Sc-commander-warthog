@@ -270,8 +270,12 @@ class HIDLampArrayBackend:
         self.lamp_count: int = 30
         self.feature_len: int = 65
         self.output_len: int = 65
+        self.min_update_interval_sec: float = 0.025
+        self.lamp_zones: list[int] = []  # Mapa físico por LED: 0=Esquerda, 1=Topo, 2=Direita, 3=Baixo
         # Report IDs padrão USB-IF HID LampArray (auto-descobertos via HidP_GetValueCaps quando disponível!)
         self.rid_attrs: int = 1
+        self.rid_lamp_req: int = 2
+        self.rid_lamp_resp: int = 3
         self.rid_multi: int = 4
         self.rid_range: int = 5
         self.rid_control: int = 6
@@ -469,16 +473,50 @@ class HIDLampArrayBackend:
                 self._inspect_report_ids(preparsed, caps)
             self._hid.HidD_FreePreparsedData(preparsed)
 
-        # Lê LampCount do LampArrayAttributesReport
+        # Lê LampCount, BoundingBox e MinUpdateInterval do LampArrayAttributesReport (RID=1)
+        bb_x, bb_y = 0, 0
         try:
             fbuf = ctypes.create_string_buffer(self.feature_len)
             fbuf[0] = self.rid_attrs
             if self._hid.HidD_GetFeature(h, fbuf, self.feature_len):
-                lc = struct.unpack_from("<H", fbuf, 1)[0]
+                raw1 = bytes(fbuf[:24])
+                lc = struct.unpack_from("<H", raw1, 1)[0]
                 if 1 <= lc <= 1024:
                     self.lamp_count = lc
+                if len(raw1) >= 23:
+                    _, bb_x, bb_y, _bb_z, _kind, min_us = struct.unpack_from("<HIIIII", raw1, 1)
+                    if 1000 <= min_us <= 250000:
+                        self.min_update_interval_sec = max(0.020, min_us / 1_000_000.0)
         except Exception:
             pass
+
+        # Lê as posições espaciais reais (x, y) de cada LED via RID=2/3 para mapear Esquerda/Topo/Direita/Baixo com exatidão!
+        self.lamp_zones = []
+        if bb_x > 0 and bb_y > 0 and self.lamp_count <= 128:
+            try:
+                zones_map: list[int] = []
+                for lid in range(self.lamp_count):
+                    b_req = ctypes.create_string_buffer(self.feature_len)
+                    struct.pack_into("<BH", b_req, 0, self.rid_lamp_req, lid)
+                    if not self._hid.HidD_SetFeature(h, b_req, self.feature_len):
+                        break
+                    b_rsp = ctypes.create_string_buffer(self.feature_len)
+                    b_rsp[0] = self.rid_lamp_resp
+                    if not self._hid.HidD_GetFeature(h, b_rsp, self.feature_len):
+                        break
+                    px, py = struct.unpack_from("<II", bytes(b_rsp[:16]), 3)
+                    if px <= bb_x * 0.16:
+                        zones_map.append(0)  # Esquerda
+                    elif px >= bb_x * 0.84:
+                        zones_map.append(2)  # Direita
+                    elif py <= bb_y * 0.50:
+                        zones_map.append(1)  # Topo
+                    else:
+                        zones_map.append(3)  # Baixo
+                if len(zones_map) == self.lamp_count:
+                    self.lamp_zones = zones_map
+            except Exception:
+                self.lamp_zones = []
 
         # Desativa modo autónomo do firmware para assumir controlo RGB em tempo real
         self._set_autonomous_mode(False)
@@ -494,41 +532,87 @@ class HIDLampArrayBackend:
             if self._hid.HidD_SetFeature(self.handle, cbuf, self.feature_len):
                 return True
         # Fallback Output report via WriteFile
-        obuf = bytearray(self.output_len)
-        obuf[:len(payload)] = payload[:self.output_len]
-        written = wintypes.DWORD(0)
-        cbuf = ctypes.create_string_buffer(bytes(obuf), self.output_len)
-        return bool(self._kernel32.WriteFile(self.handle, cbuf, self.output_len, ctypes.byref(written), None))
+        if self.output_len > 0:
+            obuf = bytearray(self.output_len)
+            obuf[:len(payload)] = payload[:self.output_len]
+            written = wintypes.DWORD(0)
+            cbuf = ctypes.create_string_buffer(bytes(obuf), self.output_len)
+            return bool(self._kernel32.WriteFile(self.handle, cbuf, self.output_len, ctypes.byref(written), None))
+        return False
 
     def _set_autonomous_mode(self, autonomous: bool):
         pkt = struct.pack("<BB", self.rid_control, 1 if autonomous else 0)
         self._send_report(pkt, force_feature=True)
 
+    def _push_multi_lamp_colors(self, lamp_rgb_list: list[tuple[int, int, int]], intensity: int = 255) -> bool:
+        """
+        Envia cores por índice via RID=4 (LampMultiUpdateReport — lotes de 8 LEDs),
+        exatamente o protocolo nativo usado pelo Windows Dynamic Lighting e Razer WDL no Philips Evnia!
+        """
+        if not self.handle or not lamp_rgb_list or self.feature_len < 51:
+            return False
+        total = len(lamp_rgb_list)
+        inten = max(0, min(255, int(intensity)))
+        for start in range(0, total, 8):
+            batch = lamp_rgb_list[start:start + 8]
+            cnt = len(batch)
+            is_last = (start + cnt >= total)
+            pkt = bytearray(self.feature_len)
+            pkt[0] = self.rid_multi
+            pkt[1] = cnt
+            pkt[2] = 1 if is_last else 0  # LampUpdateComplete apenas no último lote!
+            for i, (r, g, b) in enumerate(batch):
+                struct.pack_into("<H", pkt, 3 + i * 2, start + i)
+                pkt[19 + i * 4:19 + i * 4 + 4] = bytes([
+                    max(0, min(255, int(r))),
+                    max(0, min(255, int(g))),
+                    max(0, min(255, int(b))),
+                    inten,
+                ])
+            if not self._send_report(bytes(pkt)):
+                return False
+        return True
+
     def push_solid(self, r: int, g: int, b: int, intensity: int = 255) -> bool:
         if not self.handle:
             return False
-        # LampRangeUpdateReport: [ReportID, Flags=1 (Complete), Start(u16), End(u16), R, G, B, I]
+        col = (max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b))))
+        if self._push_multi_lamp_colors([col] * self.lamp_count, intensity=intensity):
+            return True
+        # Fallback RID=5 (LampRangeUpdateReport)
         pkt = struct.pack(
             "<BBHHBBBB",
             self.rid_range,
             1,
             0,
             max(0, self.lamp_count - 1),
-            max(0, min(255, int(r))),
-            max(0, min(255, int(g))),
-            max(0, min(255, int(b))),
+            col[0], col[1], col[2],
             max(0, min(255, int(intensity))),
         )
         return self._send_report(pkt)
 
     def push_zones(self, zone_colors: list[tuple[int, int, int]]) -> bool:
-        """Aplica cores por zona (ex.: [esquerda, topo, direita, baixo]) distribuídas pelos LampCount LEDs."""
+        """Aplica cores por zona física [Esquerda, Topo, Direita, Baixo] via RID=4 (LampMultiUpdate) com fallback RID=5."""
         if not self.handle or not zone_colors:
             return False
         n_zones = len(zone_colors)
         if n_zones == 1:
             return self.push_solid(*zone_colors[0])
+
+        # Constrói cor exata para cada LED usando o mapa espacial (x, y) lido do monitor!
         per_zone = max(1, self.lamp_count // n_zones)
+        lamp_colors: list[tuple[int, int, int]] = []
+        for lid in range(self.lamp_count):
+            if self.lamp_zones and lid < len(self.lamp_zones):
+                z_idx = self.lamp_zones[lid] % n_zones
+            else:
+                z_idx = min(n_zones - 1, lid // per_zone)
+            lamp_colors.append(zone_colors[z_idx])
+
+        if self._push_multi_lamp_colors(lamp_colors, intensity=255):
+            return True
+
+        # Fallback RID=5 (LampRangeUpdateReport)
         ok = True
         for z_idx, (r, g, b) in enumerate(zone_colors):
             start_id = z_idx * per_zone
@@ -1201,11 +1285,10 @@ class PhilipsAmbilightController:
 
         try:
             if backend == "hid_lamparray":
-                if t - self._last_auto_reassert_ts >= 2.0:
-                    self._last_auto_reassert_ts = t
-                    self._hid_backend._set_autonomous_mode(False)
                 if not self._hid_backend.push_zones(zones):
-                    self._connected = False
+                    self._hid_backend._set_autonomous_mode(False)
+                    if not self._hid_backend.push_zones(zones):
+                        self._connected = False
             elif backend == "openrgb":
                 if not self._openrgb_backend.push_solid(*zones[0]):
                     self._connected = False

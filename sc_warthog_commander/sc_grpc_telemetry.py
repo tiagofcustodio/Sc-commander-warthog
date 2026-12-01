@@ -714,6 +714,8 @@ def create_default_telemetry_state() -> dict:
             "annunciators": {},
             "taking_vehicle_damage": False,
             "last_vehicle_damage_ts": 0.0,
+            "repairing": False,
+            "last_vehicle_heal_ts": 0.0,
         },
         # Vitais do Piloto / Personagem
         "player": {
@@ -731,6 +733,8 @@ def create_default_telemetry_state() -> dict:
             "bleeding": False,
             "taking_player_damage": False,
             "last_player_damage_ts": 0.0,
+            "healing": False,
+            "last_player_heal_ts": 0.0,
         },
         "raw_preview": {},
     }
@@ -1102,6 +1106,60 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
                 state["player"]["last_player_damage_ts"] = now
             elif et in ("ACTOR_SPAWN", "ACTOR_RESPAWN"):
                 state["player"]["bleeding"] = False
+                state["player"]["last_player_damage_ts"] = 0.0
+                state["player"]["taking_player_damage"] = False
+
+
+def _update_damage_and_healing_flags(
+    state: dict,
+    prev_player_hp: float,
+    prev_ship_hull: float,
+    prev_ship_shld: float,
+    now: float,
+):
+    """
+    Atualiza flags de dano vs recuperação (cura/reparação):
+    - Assim que a saúde do piloto começa a subir (MedPen/MedGun/regen), PARA imediatamente as luzes de dano e bleeding!
+    - Assim que o casco ou escudos da nave começam a subir (sem impacto ativo), PARA imediatamente as luzes de dano do veículo!
+    """
+    cur_hp = float(state["player"].get("health_pct", 100.0))
+    if cur_hp < prev_player_hp - 0.5:
+        state["player"]["last_player_damage_ts"] = now
+        state["player"]["last_player_heal_ts"] = 0.0
+    elif cur_hp > prev_player_hp + 0.1:
+        # Vida a subir -> parar imediatamente luzes de dano!
+        state["player"]["last_player_damage_ts"] = 0.0
+        state["player"]["bleeding"] = False
+        state["player"]["last_player_heal_ts"] = now
+
+    p_healing = (now - float(state["player"].get("last_player_heal_ts", 0.0))) < 2.5
+    state["player"]["healing"] = p_healing
+    state["player"]["taking_player_damage"] = (
+        (not p_healing)
+        and ((now - float(state["player"].get("last_player_damage_ts", 0.0))) < 2.5)
+    )
+
+    cur_hull = float(state["ship"].get("hull_hp_pct", 100.0))
+    cur_shld = float(state["ship"].get("shield_pct", 100.0))
+    ship_taking_new_hit = (
+        cur_hull < prev_ship_hull - 0.5
+        or cur_shld < prev_ship_shld - 2.5
+        or (float(state["ship"].get("last_vehicle_damage_ts", 0.0)) >= now - 0.01)
+    )
+    if ship_taking_new_hit:
+        state["ship"]["last_vehicle_damage_ts"] = now
+        state["ship"]["last_vehicle_heal_ts"] = 0.0
+    elif (cur_hull > prev_ship_hull + 0.1) or (cur_shld > prev_ship_shld + 0.25):
+        # Casco ou escudos a subir -> parar imediatamente luzes de dano do veículo!
+        state["ship"]["last_vehicle_damage_ts"] = 0.0
+        state["ship"]["last_vehicle_heal_ts"] = now
+
+    v_repairing = (now - float(state["ship"].get("last_vehicle_heal_ts", 0.0))) < 2.5
+    state["ship"]["repairing"] = v_repairing
+    state["ship"]["taking_vehicle_damage"] = (
+        (not v_repairing)
+        and ((now - float(state["ship"].get("last_vehicle_damage_ts", 0.0))) < 2.5)
+    )
 
 
 def merge_telemetry_payload(state: dict, payload_dict: dict, now_ts: Optional[float] = None) -> dict:
@@ -1119,10 +1177,7 @@ def merge_telemetry_payload(state: dict, payload_dict: dict, now_ts: Optional[fl
     # Caminho 1 (PRIORITÁRIO): Schema oficial sc.game.telemetry.v1.TelemetryStreamResponse
     if any(k in payload_dict for k in ("actor", "vehicle", "weapons", "events", "force_feedback", "turret")):
         _merge_official_sc_v1_payload(state, payload_dict, now)
-        if state["player"]["health_pct"] < prev_player_hp - 0.8:
-            state["player"]["last_player_damage_ts"] = now
-        state["player"]["taking_player_damage"] = (now - float(state["player"].get("last_player_damage_ts", 0.0))) < 2.8
-        state["ship"]["taking_vehicle_damage"] = (now - float(state["ship"].get("last_vehicle_damage_ts", 0.0))) < 2.8
+        _update_damage_and_healing_flags(state, prev_player_hp, prev_ship_hull, prev_ship_shld, now)
         state["last_update_ts"] = now
         return state
 
@@ -1261,17 +1316,8 @@ def merge_telemetry_payload(state: dict, payload_dict: dict, now_ts: Optional[fl
     if bleed is not None:
         state["player"]["bleeding"] = bleed
 
-    # Deteção automática de impacto / dano instantâneo (queda > 0.8% em saúde ou casco/escudos)
-    if state["player"]["health_pct"] < prev_player_hp - 0.8:
-        state["player"]["last_player_damage_ts"] = now
-    state["player"]["taking_player_damage"] = (now - float(state["player"].get("last_player_damage_ts", 0.0))) < 2.8
-
-    if (
-        state["ship"]["hull_hp_pct"] < prev_ship_hull - 0.8
-        or state["ship"]["shield_pct"] < prev_ship_shld - 3.0
-    ):
-        state["ship"]["last_vehicle_damage_ts"] = now
-    state["ship"]["taking_vehicle_damage"] = (now - float(state["ship"].get("last_vehicle_damage_ts", 0.0))) < 2.8
+    # Deteção automática de impacto / dano instantâneo e paragem imediata quando a vida/escudos sobem!
+    _update_damage_and_healing_flags(state, prev_player_hp, prev_ship_hull, prev_ship_shld, now)
 
     state["last_update_ts"] = now
     return state
@@ -1577,6 +1623,8 @@ class StarCitizenGRPCTelemetryClient:
             self.state["player"]["thirst_pct"] = 92.0
             self.state["player"]["bleeding"] = False
             self.state["player"]["last_player_damage_ts"] = 0.0
+            self.state["player"]["healing"] = False
+            self.state["player"]["last_player_heal_ts"] = 0.0
             self.state["ship"]["in_vehicle"] = True
             self.state["ship"]["vehicle_name"] = "Aegis Gladius"
             self.state["ship"]["hull_hp_pct"] = 100.0
@@ -1588,6 +1636,8 @@ class StarCitizenGRPCTelemetryClient:
             self.state["ship"]["landing_gear_down"] = False
             self.state["ship"]["warnings"] = []
             self.state["ship"]["last_vehicle_damage_ts"] = 0.0
+            self.state["ship"]["repairing"] = False
+            self.state["ship"]["last_vehicle_heal_ts"] = 0.0
             self.state["flight"]["speed_ms"] = 215.0
             self.state["flight"]["altitude_m"] = 1840.0
             self.state["flight"]["heading_deg"] = 142.0

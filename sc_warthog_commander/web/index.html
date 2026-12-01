@@ -106,6 +106,16 @@
           <div class="orb"></div>
           <span id="pod-throttle-text">MANETE HOTAS</span>
         </div>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 6px; border: 1px solid rgba(255,255,255,0.08); border-radius: 5px; background: rgba(0,0,0,0.22);" title="Filtro Anti-Ghosting / Debounce USB (protege o X56 contra cliques fantasma): 0ms = desligado, 25ms = recomendado">
+          <span style="font-size: 10px; color: var(--text-secondary); font-family: var(--font-mono);">🛡️ ANTI-GHOST</span>
+          <select id="sel-button-debounce" class="form-input" style="width: auto; padding: 1px 5px; font-size: 10px; height: auto;" onchange="setButtonDebounceMs(this.value)">
+            <option value="0">0ms (Off)</option>
+            <option value="15">15ms (Rápido)</option>
+            <option value="25" selected>25ms (Ideal)</option>
+            <option value="40">40ms (Forte)</option>
+            <option value="60">60ms (Máximo)</option>
+          </select>
+        </div>
         <div class="sidebar-footer-actions">
           <button id="btn-sound" class="sound-toggle" onclick="toggleAudio()">FX: ATIVO</button>
           <button class="btn-secondary" style="padding: 5px 9px; font-size: 11px;" onclick="rescanHardware()" title="Re-escanear USB/DirectInput">🔄</button>
@@ -1051,7 +1061,7 @@
             <div id="sc-rgb-conflicts-banner" class="sc-rgb-conflicts-banner hidden">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <strong style="color: var(--mil-amber); font-family: var(--font-mono); font-size: 11px;">⚠️ DETETADAS APPS QUE PODEM SOBREPOR AS LUZES DO SC COMMANDER:</strong>
-                <button type="button" class="btn-glow" style="padding: 3px 10px; font-size: 10.5px; border-color: var(--mil-amber);" onclick="forceRazerDirectUsbMode()" title="Usa USB HID LampArray direto no teclado, contornando Razer Synapse e Wallpaper Engine">🔌 Forçar USB HID Direto no Teclado</button>
+                <button type="button" class="btn-glow" style="padding: 3px 10px; font-size: 10.5px; border-color: var(--mil-amber);" onclick="forceRazerDirectUsbMode()" title="Usa protocolo USB HID 90-byte Direto Razer (Per-Key + Keypad + Tapete), contornando Razer Synapse e Wallpaper Engine!">🔌 Forçar USB Direto Razer (Sem Synapse)</button>
               </div>
               <div id="sc-rgb-conflicts-list" style="display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-primary);"></div>
             </div>
@@ -1092,10 +1102,10 @@
                 <div class="form-group" style="margin: 0;">
                   <label>Motor / Protocolo Razer (compatível com todos os teclados Razer):</label>
                   <select id="sel-razer-mode" class="form-input" style="font-size: 11px; padding: 4px 8px;" onchange="sendRazerSettings(true)">
-                    <option value="auto">🔄 Automático (Synapse 3/4 ➔ USB LampArray ➔ Razer USB ➔ OpenRGB)</option>
+                    <option value="auto">🔄 Automático (Synapse Ativo ➔ USB Direto Razer Per-Key ➔ LampArray ➔ OpenRGB)</option>
+                    <option value="razer_usb">🛠️ USB Direto Razer 90-byte (Per-Key + Keypad + Tapete — Sem Synapse!)</option>
                     <option value="synapse">⚡ Razer Synapse 3/4 Chroma SDK (Per-Key + Periféricos)</option>
-                    <option value="hid_lamparray">🔌 USB HID LampArray Direto (BlackWidow V3/V4, Huntsman, Ornata V3 — sem Synapse)</option>
-                    <option value="razer_usb">🛠️ USB HID Direto Razer 90-byte (Legacy / Universal)</option>
+                    <option value="hid_lamparray">🔌 USB HID Direto Universal (Razer 90-byte + LampArray)</option>
                     <option value="openrgb">🌈 OpenRGB SDK Local (127.0.0.1:6742)</option>
                   </select>
                 </div>

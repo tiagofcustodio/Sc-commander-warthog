@@ -141,19 +141,24 @@ def _is_ignored_peripheral(name: str, btns: int, axes: int) -> bool:
     return any(k in nl for k in _IGNORED_PERIPHERAL_KEYWORDS)
 
 
-def _pov_to_dir(pov: int) -> str:
-    """Converte valor de ângulo POV (centésimos de grau) em direção cardinal."""
-    if pov == 0xFFFF or pov > 36000:
+def _pov_to_dir(pov: int, prev_dir: str = "CENTER") -> str:
+    """
+    Converte valor de ângulo POV (centésimos de grau) em direção cardinal com histerese anti-diagonal:
+    - Direções cardinais puras (±22.5°) disparam UP / RIGHT / DOWN / LEFT.
+    - Diagonais (45°, 135°, 225°, 315°) mantêm a direção anterior (evita disparar 2 teclas ao inclinar o polegar num Hat 8-way!).
+    """
+    if pov < 0 or pov == 0xFFFF or pov > 36000:
         return "CENTER"
-    if pov >= 31500 or pov < 4500:
+    if pov >= 33750 or pov <= 2250:
         return "UP"
-    if 4500 <= pov < 13500:
+    if 6750 <= pov <= 11250:
         return "RIGHT"
-    if 13500 <= pov < 22500:
+    if 15750 <= pov <= 20250:
         return "DOWN"
-    if 22500 <= pov < 31500:
+    if 24750 <= pov <= 29250:
         return "LEFT"
-    return "CENTER"
+    # Zona diagonal intermédia (NE/SE/SW/NW): preserva direção ativa sem gerar falso disparo cruzado!
+    return prev_dir if prev_dir != "CENTER" else "CENTER"
 
 
 class WarthogDeviceWatcher:
@@ -192,6 +197,11 @@ class WarthogDeviceWatcher:
         self.prev_throttle_buttons = 0
         self.prev_stick_pov = "CENTER"
         self.prev_throttle_pov = "CENTER"
+
+        # Filtro Anti-Ghosting / Debounce de hardware (essencial para Logitech X56 Rhino!)
+        self.debounce_ms: int = 25
+        self._pending_stick_press: dict[int, float] = {}
+        self._pending_throttle_press: dict[int, float] = {}
 
         # Estado do Detentor Físico IDLE CUTOFF (Apenas Warthog: Botões 29 e 30 da Manete)
         self.cutoff_left = False
@@ -441,11 +451,80 @@ class WarthogDeviceWatcher:
             self._di_throttle_dev.close()
             self._di_throttle_dev = None
 
+    def set_debounce_ms(self, ms: int) -> int:
+        """Define o tempo mínimo (ms) de estabilidade de um botão antes de disparar (anti-ghosting X56: 0..100ms)."""
+        try:
+            self.debounce_ms = max(0, min(100, int(ms)))
+        except (TypeError, ValueError):
+            self.debounce_ms = 25
+        return self.debounce_ms
+
+    def _process_button_mask(
+        self,
+        device: str,
+        curr_buttons: int,
+        prev_buttons: int,
+        pending_map: dict[int, float],
+        max_btn: int,
+        now_perf: float,
+        exempt_buttons: tuple[int, ...] = (),
+    ) -> int:
+        """
+        Processa transições de botões com filtro anti-ghosting (debounce):
+        - Picos elétricos rápidos (< debounce_ms) na manete X56 são descartados antes de gerar tecla/macro!
+        - A libertação (is_down=False) é imediata (zero latência ao soltar).
+        - Scroll wheel (X56 BTN 30/31) fica isento para manter resposta instantânea.
+        """
+        db_sec = self.debounce_ms / 1000.0
+        new_prev = prev_buttons
+
+        # 1. Verifica subidas/descidas em todos os botões alterados ou em espera de confirmação
+        check_mask = (curr_buttons ^ prev_buttons)
+        for pb in list(pending_map.keys()):
+            check_mask |= (1 << (pb - 1))
+
+        if not check_mask:
+            return new_prev
+
+        for b in range(1, max_btn + 1):
+            mask = 1 << (b - 1)
+            if not (check_mask & mask):
+                continue
+            is_phys_down = bool(curr_buttons & mask)
+            was_confirmed_down = bool(prev_buttons & mask)
+
+            if is_phys_down and not was_confirmed_down:
+                if db_sec <= 0.0 or b in exempt_buttons:
+                    pending_map.pop(b, None)
+                    new_prev |= mask
+                    if self.on_button_change:
+                        self.on_button_change(device, b, True)
+                else:
+                    first_ts = pending_map.get(b)
+                    if first_ts is None:
+                        pending_map[b] = now_perf
+                    elif (now_perf - first_ts) >= db_sec:
+                        pending_map.pop(b, None)
+                        new_prev |= mask
+                        if self.on_button_change:
+                            self.on_button_change(device, b, True)
+            elif not is_phys_down:
+                # Se caiu antes do tempo de debounce -> falso positivo / ghost input filtrado silenciosamente!
+                pending_map.pop(b, None)
+                if was_confirmed_down:
+                    new_prev &= ~mask
+                    if self.on_button_change:
+                        self.on_button_change(device, b, False)
+
+        return new_prev
+
     def rescan_now(self):
         """Força re-scan imediato e reabre handles DirectInput8 (usado pelo botão Re-escanear USB)."""
         new_stick, new_throttle = self.scan_devices()
         self._close_di_stick()
         self._close_di_throttle()
+        self._pending_stick_press.clear()
+        self._pending_throttle_press.clear()
         self.stick_slot = new_stick
         self.throttle_slot = new_throttle
         if self._backend_mode == "dinput8":
@@ -457,6 +536,12 @@ class WarthogDeviceWatcher:
                 self._di_throttle_dev = self._di8.open_device(self._di_throttle_info)
                 if self._di_throttle_dev:
                     self.prev_throttle_buttons = self._di_throttle_dev.get_buttons_mask()
+        else:
+            jie = JOYINFOEX()
+            if isinstance(new_stick, int) and self._poll_winmm_slot(new_stick, jie):
+                self.prev_stick_buttons = jie.dwButtons
+            if isinstance(new_throttle, int) and self._poll_winmm_slot(new_throttle, jie):
+                self.prev_throttle_buttons = jie.dwButtons
         return new_stick, new_throttle
 
     def start(self):
@@ -586,23 +671,20 @@ class WarthogDeviceWatcher:
             stick_connected = False
             throttle_connected = False
 
+            now_perf = time.perf_counter()
+
             # 1. Leitura do Manche (Stick)
             if self.stick_slot is not None:
                 st = self._read_stick_state(jie_stick)
                 if st is not None:
                     stick_connected = True
                     curr_buttons, pov_raw, ax = st
-                    diff = curr_buttons ^ self.prev_stick_buttons
-                    if diff:
-                        for b in range(1, 33):
-                            mask = 1 << (b - 1)
-                            if diff & mask:
-                                is_down = bool(curr_buttons & mask)
-                                if self.on_button_change:
-                                    self.on_button_change("stick", b, is_down)
-                        self.prev_stick_buttons = curr_buttons
+                    self.prev_stick_buttons = self._process_button_mask(
+                        "stick", curr_buttons, self.prev_stick_buttons,
+                        self._pending_stick_press, 32, now_perf,
+                    )
 
-                    pov_dir = _pov_to_dir(pov_raw)
+                    pov_dir = _pov_to_dir(pov_raw, self.prev_stick_pov)
                     if pov_dir != self.prev_stick_pov:
                         self.prev_stick_pov = pov_dir
                         if self.on_hat_change:
@@ -619,6 +701,9 @@ class WarthogDeviceWatcher:
                         self.on_axis_change("stick", "rz", ax["rz"])
                 else:
                     self._close_di_stick()
+                    self._pending_stick_press.clear()
+                    self.prev_stick_buttons = 0
+                    self.prev_stick_pov = "CENTER"
                     self.stick_slot = None
                     self.stick_name = "Desconectado"
 
@@ -642,18 +727,15 @@ class WarthogDeviceWatcher:
                         if self.on_cutoff_change:
                             self.on_cutoff_change(cut_l, cut_r)
 
-                    diff = curr_buttons ^ self.prev_throttle_buttons
-                    if diff:
-                        # Lê até 40 botões (Logitech X56 Throttle possui até 36 botões incluindo M1/M2/S1!)
-                        for b in range(1, 41):
-                            mask = 1 << (b - 1)
-                            if diff & mask:
-                                is_down = bool(curr_buttons & mask)
-                                if self.on_button_change:
-                                    self.on_button_change("throttle", b, is_down)
-                        self.prev_throttle_buttons = curr_buttons
+                    # Lê até 40 botões com anti-ghosting (isenta Scroll Wheel X56 BTN 30/31 para resposta instantânea!)
+                    exempt_thr = (30, 31) if self.detected_throttle_kit == "saitek_x56" else ()
+                    self.prev_throttle_buttons = self._process_button_mask(
+                        "throttle", curr_buttons, self.prev_throttle_buttons,
+                        self._pending_throttle_press, 40, now_perf,
+                        exempt_buttons=exempt_thr,
+                    )
 
-                    pov_dir = _pov_to_dir(pov_raw)
+                    pov_dir = _pov_to_dir(pov_raw, self.prev_throttle_pov)
                     if pov_dir != self.prev_throttle_pov:
                         self.prev_throttle_pov = pov_dir
                         if self.on_hat_change:
@@ -691,6 +773,9 @@ class WarthogDeviceWatcher:
                         self.on_axis_change("throttle", "slider", self.throttle_axes["slider"])
                 else:
                     self._close_di_throttle()
+                    self._pending_throttle_press.clear()
+                    self.prev_throttle_buttons = 0
+                    self.prev_throttle_pov = "CENTER"
                     self.throttle_slot = None
                     self.throttle_name = "Desconectado"
 
@@ -701,5 +786,5 @@ class WarthogDeviceWatcher:
                 if self.on_device_status_change:
                     self.on_device_status_change(stick_connected, throttle_connected)
 
-            # Polling a 50Hz (~20ms)
-            time.sleep(0.02)
+            # Polling a 100Hz (~10ms) para precisão fina no filtro anti-ghosting (debounce)
+            time.sleep(0.01)

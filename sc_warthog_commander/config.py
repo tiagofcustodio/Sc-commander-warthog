@@ -185,6 +185,7 @@ DEFAULT_REACTIVE_LIGHTING = {
 DEFAULT_CONFIG = {
     "star_citizen_live_path": DEFAULT_SC_PATH,
     "pulse_hold_ms": 60,
+    "button_debounce_ms": 25,
     "slew_deadzone_percent": 12,
     "virtual_yaw_assist": False,
     "virtual_yaw_source": "slew_x",
