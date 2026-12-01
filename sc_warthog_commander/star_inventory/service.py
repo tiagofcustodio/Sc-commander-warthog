@@ -21,7 +21,15 @@ from .auto_scanner import AutoSweepWorker
 from .capture import ScreenCapturer, get_cursor_pos
 from .card_memory import AlignmentStatus, CardMemory
 from .hotkey import Win32GlobalHotkeys
-from .models import DetectedBox, InventoryItem, PanelRegions, Region, classify_item_category
+from .models import (
+    ALL_LOADOUT_SLOTS,
+    DetectedBox,
+    InventoryItem,
+    PanelRegions,
+    Region,
+    classify_item_category,
+    infer_loadout_slot,
+)
 from .ocr_engine import InventoryAnalyzer
 from .overlay_hud import StarInventoryOverlayHUD
 
@@ -125,9 +133,18 @@ class StarInventoryService:
 
     def _normalize_item_dict(self, raw: dict, idx: int = 0) -> dict:
         name = str(raw.get("name") or raw.get("item_name") or "Item").strip() or "Item"
-        zone_raw = str(raw.get("zone") or raw.get("location") or "WAREHOUSE").upper()
-        zone_map = {"LOCAL": "WAREHOUSE", "WAREHOUSE": "WAREHOUSE", "ELEVATOR": "ELEVATOR", "EQUIPPED": "EQUIPPED", "SHIP": "SHIP"}
-        zone = zone_map.get(zone_raw, "WAREHOUSE")
+        zone_raw = str(raw.get("zone") or raw.get("location") or "BACKPACK").upper()
+        zone_map = {
+            "LOCAL": "EXTERNAL",
+            "EXTERNAL": "EXTERNAL",
+            "WAREHOUSE": "WAREHOUSE",
+            "ELEVATOR": "ELEVATOR",
+            "EQUIPPED": "EQUIPPED",
+            "BACKPACK": "BACKPACK",
+            "PERSONAL": "BACKPACK",
+            "SHIP": "SHIP",
+        }
+        zone = zone_map.get(zone_raw, "BACKPACK")
         cat = str(raw.get("category") or "").strip().lower()
         if cat not in ("armor", "weapon", "ammo", "medical", "ship_part", "cargo"):
             cat = classify_item_category(name)
@@ -135,16 +152,23 @@ class StarInventoryService:
         thumb_url = ""
         if img_path and os.path.exists(img_path):
             thumb_url = f"/api/star-inventory/thumb?path={os.path.basename(img_path)}"
+        elif raw.get("thumb_url"):
+            thumb_url = str(raw.get("thumb_url"))
         details_list = list(raw.get("details") or []) if isinstance(raw.get("details"), list) else []
         description = str(raw.get("description") or "").strip()
         if not description and details_list:
             description = "\n".join(str(d).strip() for d in details_list if str(d).strip())
+        slot = str(raw.get("slot") or "").strip().lower()
+        if not slot or slot not in ALL_LOADOUT_SLOTS:
+            slot = infer_loadout_slot(name, description)
         return {
             "id": str(raw.get("id") or f"si_{int(time.time()*1000)}_{idx}"),
             "name": name,
             "description": description,
             "quantity": max(1, int(raw.get("quantity") or raw.get("qty") or 1)),
             "zone": zone,
+            "slot": slot,
+            "stat_badge": str(raw.get("stat_badge") or "").strip(),
             "category": cat,
             "value_auec": max(0, int(raw.get("value_auec") or raw.get("price") or 0)),
             "registered_to_you": bool(raw.get("registered_to_you", False)),
@@ -249,6 +273,7 @@ class StarInventoryService:
         norm = self._normalize_item_dict({**item_data, "source": "manual"}, len(self._items))
         with self._lock:
             self._items.insert(0, norm)
+            self._auto_place_loadout_unlocked(norm)
         self._save_state()
         self._notify()
         return norm
@@ -256,12 +281,107 @@ class StarInventoryService:
     def remove_item(self, item_id: str) -> None:
         with self._lock:
             self._items = [it for it in self._items if it.get("id") != item_id]
+            for sk, sv in list(self._loadout.items()):
+                if isinstance(sv, dict) and sv.get("id") == item_id:
+                    del self._loadout[sk]
         self._save_state()
         self._notify()
+
+    def update_item(self, item_id: str, updates: dict) -> bool:
+        if not item_id or not isinstance(updates, dict):
+            return False
+        updated_item = None
+        explicit_slot_present = "slot" in updates
+        explicit_slot = str(updates.get("slot") or "").strip().lower() if explicit_slot_present else ""
+        with self._lock:
+            for idx, it in enumerate(self._items):
+                if it.get("id") == item_id:
+                    merged = dict(it)
+                    for k in ("name", "description", "zone", "category", "quantity", "slot", "stat_badge"):
+                        if k in updates and updates[k] is not None:
+                            merged[k] = updates[k]
+                    norm = self._normalize_item_dict(merged, idx)
+                    norm["id"] = item_id
+                    if explicit_slot_present:
+                        norm["slot"] = explicit_slot if explicit_slot in ALL_LOADOUT_SLOTS else ""
+                    self._items[idx] = norm
+                    updated_item = norm
+                    # Remove de slots antigos se o slot mudou, foi limpo ou saiu de EQUIPPED
+                    for sk, sv in list(self._loadout.items()):
+                        if isinstance(sv, dict) and sv.get("id") == item_id:
+                            if norm.get("zone") != "EQUIPPED" or (explicit_slot_present and sk != norm.get("slot")):
+                                del self._loadout[sk]
+                            else:
+                                self._loadout[sk] = dict(norm, slot=sk)
+                    # Se foi atribuído a um slot válido, coloca-o automaticamente no loadout
+                    if explicit_slot_present and norm.get("slot") in ALL_LOADOUT_SLOTS:
+                        norm["zone"] = "EQUIPPED"
+                        self._items[idx] = norm
+                        self._loadout[norm["slot"]] = dict(norm)
+                    break
+        if updated_item:
+            self._save_state()
+            self._notify()
+            return True
+        return False
+
+    def assign_loadout_slot(self, slot_key: str, item_id: Optional[str]) -> bool:
+        sk = str(slot_key or "").strip().lower()
+        if sk not in ALL_LOADOUT_SLOTS:
+            return False
+        with self._lock:
+            if not item_id:
+                self._loadout.pop(sk, None)
+            else:
+                found = next((it for it in self._items if it.get("id") == item_id), None)
+                if not found:
+                    return False
+                # Evita duplicar o mesmo item em 2 slots simultâneos
+                for old_sk, old_sv in list(self._loadout.items()):
+                    if old_sk != sk and isinstance(old_sv, dict) and old_sv.get("id") == item_id:
+                        del self._loadout[old_sk]
+                found["slot"] = sk
+                found["zone"] = "EQUIPPED"
+                self._loadout[sk] = dict(found)
+        self._save_state()
+        self._notify()
+        return True
+
+    def _auto_place_loadout_unlocked(self, norm: dict) -> None:
+        """Coloca automaticamente itens equipados (Estilo 1 & Estilo 2) no slot livre adequado."""
+        if norm.get("zone") != "EQUIPPED":
+            return
+        base_slot = str(norm.get("slot") or "").strip().lower()
+        if not base_slot or base_slot not in ALL_LOADOUT_SLOTS:
+            return
+        # Multi-slots (primary1/2, mag1..4, consumable1..4, throwable1..2)
+        group_map = {
+            "primary1": ("primary1", "primary2"),
+            "mag1": ("mag1", "mag2", "mag3", "mag4"),
+            "consumable1": ("consumable1", "consumable2", "consumable3", "consumable4"),
+            "throwable1": ("throwable1", "throwable2"),
+        }
+        if base_slot in group_map:
+            candidates = group_map[base_slot]
+            # Se já existir com mesmo nome num slot do grupo, atualiza esse
+            for c in candidates:
+                ex = self._loadout.get(c)
+                if isinstance(ex, dict) and ex.get("name", "").lower() == norm.get("name", "").lower():
+                    self._loadout[c] = dict(norm, slot=c)
+                    return
+            # Senão preenche o primeiro slot livre do grupo
+            for c in candidates:
+                if c not in self._loadout or not self._loadout.get(c):
+                    self._loadout[c] = dict(norm, slot=c)
+                    return
+            self._loadout[candidates[0]] = dict(norm, slot=candidates[0])
+        else:
+            self._loadout[base_slot] = dict(norm, slot=base_slot)
 
     def clear_items(self) -> None:
         with self._lock:
             self._items = []
+            self._loadout = {}
             self._status_msg = "Lista de itens limpa. Pronto para novo varrimento."
         self._save_state()
         self._notify()
@@ -395,43 +515,60 @@ class StarInventoryService:
         self._sweep_worker.start()
         return True, self._status_msg
 
-    def _capture_hover_item_image(self, capturer: ScreenCapturer, cx: int, cy: int, item_name: str, card_memory: CardMemory) -> str:
-        """Captura a imagem (recorte limpo do cartão/ícone) exatamente debaixo do cursor do rato."""
+    def _capture_hover_item_image(
+        self,
+        capturer: ScreenCapturer,
+        cx: int,
+        cy: int,
+        item_name: str,
+        card_memory: CardMemory,
+        slot_hint: str = "",
+    ) -> str:
+        """Captura a imagem do item sob o cursor adaptada aos 2 estilos de inventário do Star Citizen."""
         bounds = capturer.screen_bounds
-        icon_size = max(124, min(200, int(bounds.width * 0.08)))
+        base_sz = max(120, min(192, int(bounds.width * 0.078)))
         self.images_dir.mkdir(parents=True, exist_ok=True)
 
-        # 1. Tenta detetar o cartão exato que contém o cursor usando CardMemory (se aplicável)
-        crop_bgr = None
-        try:
-            search_sz = max(360, icon_size * 3)
-            area_reg = capturer.clamp_region(Region(
-                left=cx - search_sz // 2,
-                top=cy - search_sz // 2,
-                width=search_sz,
-                height=search_sz,
-            ))
-            area_bgr = capturer.grab_region(area_reg)
-            if area_bgr is not None:
-                rel_x = cx - area_reg.left
-                rel_y = cy - area_reg.top
-                cards = card_memory.detect_cards(area_bgr, "WAREHOUSE")
-                for c in cards:
-                    if c.x <= rel_x <= c.x + c.w and c.y <= rel_y <= c.y + c.h:
-                        sub = area_bgr[c.y : c.y + c.h, c.x : c.x + c.w]
-                        if sub.size > 0:
-                            crop_bgr = sub
-                            break
-        except Exception:
-            crop_bgr = None
+        # Adapta proporção do recorte ao tipo de slot do Star Citizen (Estilo 1 & Estilo 2)
+        if slot_hint in ("primary1", "primary2", "sidearm"):
+            crop_w, crop_h = int(base_sz * 1.85), int(base_sz * 0.92)
+        elif slot_hint == "undersuit":
+            crop_w, crop_h = int(base_sz * 0.95), int(base_sz * 1.75)
+        else:
+            crop_w, crop_h = base_sz, base_sz
 
-        # 2. Fallback limpo: quadrado centrado diretamente sobre o item sob o cursor
+        # 1. Tenta detetar o cartão exato que contém o cursor usando CardMemory (cartões de grelha)
+        crop_bgr = None
+        if slot_hint not in ("primary1", "primary2", "sidearm", "undersuit"):
+            try:
+                search_sz = max(360, base_sz * 3)
+                area_reg = capturer.clamp_region(Region(
+                    left=cx - search_sz // 2,
+                    top=cy - search_sz // 2,
+                    width=search_sz,
+                    height=search_sz,
+                ))
+                area_bgr = capturer.grab_region(area_reg)
+                if area_bgr is not None:
+                    rel_x = cx - area_reg.left
+                    rel_y = cy - area_reg.top
+                    cards = card_memory.detect_cards(area_bgr, "WAREHOUSE")
+                    for c in cards:
+                        if c.x <= rel_x <= c.x + c.w and c.y <= rel_y <= c.y + c.h:
+                            sub = area_bgr[c.y : c.y + c.h, c.x : c.x + c.w]
+                            if sub.size > 0:
+                                crop_bgr = sub
+                                break
+            except Exception:
+                crop_bgr = None
+
+        # 2. Recorte centrado limpo com a proporção exata do slot do Star Citizen
         if crop_bgr is None:
             icon_reg = capturer.clamp_region(Region(
-                left=cx - icon_size // 2,
-                top=cy - icon_size // 2,
-                width=icon_size,
-                height=icon_size,
+                left=cx - crop_w // 2,
+                top=cy - crop_h // 2,
+                width=crop_w,
+                height=crop_h,
             ))
             crop_bgr = capturer.grab_region(icon_reg)
 
@@ -503,8 +640,11 @@ class StarInventoryService:
                             it = res.items[0]
                             key = it.name.strip().lower()
                             if key:
-                                img_path = self._capture_hover_item_image(capturer, cx, cy, it.name, card_memory)
-                                it.zone = "WAREHOUSE"
+                                slot_hint = it.slot or infer_loadout_slot(it.name, it.description)
+                                img_path = self._capture_hover_item_image(capturer, cx, cy, it.name, card_memory, slot_hint=slot_hint)
+                                if it.zone == "UNKNOWN":
+                                    # Se não leu cabeçalho, coloca em EQUIPPED se for armadura/arma clara, senão BACKPACK
+                                    it.zone = "EQUIPPED" if slot_hint in ("undersuit", "helmet", "core", "arms", "legs", "backpack", "primary1", "sidearm") else "BACKPACK"
                                 it.source = "hover"
                                 if img_path:
                                     it.image_path = img_path
@@ -513,17 +653,18 @@ class StarInventoryService:
                                     replaced = False
                                     for idx_ex, ex in enumerate(self._items):
                                         if ex.get("name", "").strip().lower() == key:
-                                            # Preserva descrição/imagem mais completa se já existir
                                             if not norm.get("description") and ex.get("description"):
                                                 norm["description"] = ex["description"]
                                             if not norm.get("image_path") and ex.get("image_path"):
                                                 norm["image_path"] = ex["image_path"]
                                                 norm["thumb_url"] = ex.get("thumb_url", "")
+                                            norm["id"] = ex.get("id", norm["id"])
                                             self._items[idx_ex] = norm
                                             replaced = True
                                             break
                                     if not replaced:
                                         self._items.insert(0, norm)
+                                    self._auto_place_loadout_unlocked(norm)
                                     self._source_label = f"Modo Rato OCR ({analyzer.acceleration_backend})"
                                 self._save_state()
                                 last_saved_key = key

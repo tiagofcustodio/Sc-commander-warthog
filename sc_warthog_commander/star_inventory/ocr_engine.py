@@ -26,22 +26,49 @@ except Exception:
     cv2 = None
 
 _UI_CHROME_WORDS = {
-    "personal inventory", "freight elevator", "elevator platform", "location",
-    "local", "external", "vehicle", "storage", "capacity", "search", "filter",
+    "personal inventory", "personal / backpack", "personal/backpack", "personal",
+    "external / all", "external/all", "external", "looting view", "equipment",
+    "weapons loadout", "magazine", "magazines", "throwables", "backpack",
+    "clear filters", "clear filter", "freight elevator", "elevator platform",
+    "location", "local", "vehicle", "storage", "capacity", "search", "filter",
     "sort", "all", "armor", "weapons", "attachments", "utilities", "consumables",
     "commodities", "flair", "other", "transfer", "move all", "drop", "equip",
-    "close", "scu",
+    "close", "scu", "warehouse", "elevator",
 }
 _UI_CHROME_NOSPACE = {w.replace(" ", "") for w in _UI_CHROME_WORDS}
 
-_QTY_PATTERN = re.compile(r"^[x×]\s*(\d+)$", re.IGNORECASE)
-_INLINE_QTY_PATTERN = re.compile(r"\b[x×]\s*(\d+)\b", re.IGNORECASE)
+# Suporta AMBOS os estilos do Star Citizen: "x 10" / "x1" (HUD Rápido) e "10x" / "3x" (Inventário Completo)!
+_QTY_PATTERN = re.compile(r"^(?:[x×]\s*(\d+)|(\d+)\s*[x×])$", re.IGNORECASE)
+_INLINE_QTY_PATTERN = re.compile(r"(?:\b[x×]\s*(\d+)\b|\b(\d+)\s*[x×]\b)", re.IGNORECASE)
 _REGISTERED_RE = re.compile(
     r"[\(\[]?[rfi]?[\)\]]?\s*reg[il1j]?stered\s*[tvl][o0]\s*(?:\S{1,3}\s+)?[yvfpkmb]?[o0u]+\b",
     re.IGNORECASE,
 )
 _MOVE_BTN_RE = re.compile(r"\bmove\s*t[o0]\s*(?:el\w*|ware\w*)\b", re.IGNORECASE)
-_RATIO_RE = re.compile(r"^\d+/\d+$")
+_RATIO_RE = re.compile(r"^\d+[kKmM]?\s*/\s*\d+[kKmM]?(?:\s*scu)?$", re.IGNORECASE)
+_PCT_RE = re.compile(r"^\d+\s*%$")
+_SERIAL_CODE_RE = re.compile(r"^\d{3}\s*\d{3}\s*//\s*\d{3}$")
+
+
+def _extract_qty_from_match(m: re.Match) -> int:
+    val = m.group(1) or m.group(2)
+    return max(1, int(val)) if val else 1
+
+
+def detect_zone_from_raw_texts(raw_texts: list[str]) -> str:
+    """Identifica a zona do Star Citizen (EQUIPPED / BACKPACK / EXTERNAL / WAREHOUSE / ELEVATOR) a partir dos cabeçalhos visíveis."""
+    joined = " | ".join(str(t or "").lower() for t in raw_texts)
+    if "external" in joined:
+        return "EXTERNAL"
+    if "freight elevator" in joined or ("elevator" in joined and "move" not in joined):
+        return "ELEVATOR"
+    if "warehouse" in joined and "move" not in joined:
+        return "WAREHOUSE"
+    if any(k in joined for k in ("weapons loadout", "equipment", "armor", "magazine", "consumables", "throwables")):
+        return "EQUIPPED"
+    if "backpack" in joined or "personal" in joined:
+        return "BACKPACK"
+    return ""
 
 _WINRT_OCR_PS = r"""
 $ErrorActionPreference = 'Stop'
@@ -119,11 +146,11 @@ def _is_ui_chrome(text: str) -> bool:
         return True
     if _MOVE_BTN_RE.search(cleaned):
         return True
-    if _RATIO_RE.match(cleaned.replace(" ", "")):
+    if _RATIO_RE.match(cleaned) or _PCT_RE.match(cleaned) or _SERIAL_CODE_RE.match(cleaned):
         return True
     if _QTY_PATTERN.match(cleaned):
         return True
-    if cleaned.replace(".", "").replace("%", "").isdigit():
+    if cleaned.replace(".", "").replace("%", "").replace(" ", "").isdigit():
         return True
     return False
 
@@ -335,7 +362,7 @@ class InventoryAnalyzer:
             qty = 1
             m = _INLINE_QTY_PATTERN.search(combined_text)
             if m:
-                qty = int(m.group(1))
+                qty = _extract_qty_from_match(m)
             boxes.append(DetectedBox(x=gx, y=gy, w=gw, h=gh, label=combined_text, confidence=avg_conf, source="ocr"))
             items.append(InventoryItem(
                 name=combined_text,
@@ -367,6 +394,7 @@ class InventoryAnalyzer:
         details: list[str] = []
         registered = False
         quantity = 1
+        stat_badge = ""
 
         for (ux, uy, uw, uh), text, conf in ocr_hits:
             x = int(ux / scale) + ox
@@ -387,7 +415,14 @@ class InventoryAnalyzer:
 
             qty_m = _QTY_PATTERN.match(text.strip())
             if qty_m:
-                quantity = int(qty_m.group(1))
+                quantity = _extract_qty_from_match(qty_m)
+                continue
+
+            # Guarda badges de munição/durabilidade (ex.: "25/25", "0/60", "100%") sem poluir o nome
+            st_clean = text.strip()
+            if _RATIO_RE.match(st_clean) or _PCT_RE.match(st_clean):
+                if not stat_badge and "001" not in st_clean and "002" not in st_clean and "k" not in st_clean.lower():
+                    stat_badge = st_clean.replace(" ", "")
                 continue
 
             if _is_ui_chrome(text):
@@ -433,11 +468,11 @@ class InventoryAnalyzer:
                     tx = min(tx, nx)
                     used_indices.add(title_idx + 1)
 
-            # Extrai quantidade inline (ex.: "P4-AR Rifle x2") se presente no nome
+            # Extrai quantidade inline (ex.: "P4-AR Rifle x2" ou "10x Cruz Lux") se presente no nome
             m_qty = _INLINE_QTY_PATTERN.search(main_name)
             if m_qty:
                 if quantity <= 1:
-                    quantity = max(1, int(m_qty.group(1)))
+                    quantity = _extract_qty_from_match(m_qty)
                 main_name = _INLINE_QTY_PATTERN.sub("", main_name).strip(" -|")
 
             # Todas as restantes linhas formam a DESCRIÇÃO completa do item
@@ -452,12 +487,15 @@ class InventoryAnalyzer:
                     desc_lines.append(d_extra)
 
             description_str = "\n".join(desc_lines).strip()
+            inferred_zone = detect_zone_from_raw_texts(raw_texts) or "UNKNOWN"
 
             if main_name and not _is_ui_chrome(main_name):
                 boxes.append(DetectedBox(x=tx, y=ty, w=tw, h=th, label=main_name, confidence=main_conf, source="hover"))
                 items.append(InventoryItem(
                     name=main_name,
                     quantity=quantity,
+                    zone=inferred_zone,  # type: ignore
+                    stat_badge=stat_badge,
                     registered_to_you=registered,
                     confidence=main_conf,
                     source="hover",

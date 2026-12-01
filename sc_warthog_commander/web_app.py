@@ -2078,6 +2078,18 @@ async def websocket_endpoint(websocket: WebSocket):
                 if item_id:
                     star_inventory.remove_item(item_id)
 
+            elif msg_type == "si_update_item":
+                item_id = str(data.get("id") or "")
+                updates = data.get("updates") or {}
+                if item_id and isinstance(updates, dict):
+                    star_inventory.update_item(item_id, updates)
+
+            elif msg_type == "si_assign_slot":
+                slot_key = str(data.get("slot") or "")
+                item_id = data.get("item_id")
+                if slot_key:
+                    star_inventory.assign_loadout_slot(slot_key, str(item_id) if item_id else None)
+
             elif msg_type == "si_clear_items":
                 star_inventory.clear_items()
 

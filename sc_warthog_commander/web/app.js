@@ -7724,26 +7724,57 @@ const SI_CAT_META = {
   cargo:     { icon: '📦', label: 'Carga / Loot' }
 };
 const SI_ZONE_LABELS = {
+  EQUIPPED:  '🧍 Equipado',
+  BACKPACK:  '🎒 Backpack',
+  EXTERNAL:  '📦 External',
   WAREHOUSE: '🏙️ Warehouse',
   ELEVATOR:  '🟨 Elevator',
-  EQUIPPED:  '🧍 Equipado',
   SHIP:      '🛸 Nave',
   UNKNOWN:   '📍 Local'
+};
+const SI_SLOT_META = {
+  undersuit:   { ph: 'UNDERSUIT',  icon: '🧍', label: 'Undersuit' },
+  helmet:      { ph: 'HELMET',     icon: '🪖', label: 'Helmet' },
+  visor:       { ph: 'VISOR',      icon: '🥽', label: 'Visor / Eyewear' },
+  core:        { ph: 'CORE',       icon: '🛡️', label: 'Core / Peito' },
+  arms:        { ph: 'ARMS',       icon: '💪', label: 'Arms' },
+  legs:        { ph: 'LEGS',       icon: '🦵', label: 'Legs' },
+  backpack:    { ph: 'BACKPACK',   icon: '🎒', label: 'Backpack' },
+  primary1:    { ph: 'PRIMARY 1',  icon: '🔫', label: 'Primary Weapon 1' },
+  primary2:    { ph: 'PRIMARY 2',  icon: '🔫', label: 'Primary Weapon 2' },
+  sidearm:     { ph: 'SIDEARM',    icon: '🔫', label: 'Sidearm / Pistol' },
+  multitool:   { ph: 'MULTI-TOOL', icon: '🔧', label: 'Multi-Tool' },
+  knife:       { ph: 'KNIFE',      icon: '🗡️', label: 'Knife / Melee' },
+  mag1:        { ph: 'MAG 1',      icon: 'M1', label: 'Magazine 1' },
+  mag2:        { ph: 'MAG 2',      icon: 'M2', label: 'Magazine 2' },
+  mag3:        { ph: 'MAG 3',      icon: 'M3', label: 'Magazine 3' },
+  mag4:        { ph: 'MAG 4',      icon: 'M4', label: 'Magazine 4' },
+  consumable1: { ph: 'MED 1',      icon: '💉', label: 'Consumable 1' },
+  consumable2: { ph: 'MED 2',      icon: '💉', label: 'Consumable 2' },
+  consumable3: { ph: 'MED 3',      icon: '💉', label: 'Consumable 3' },
+  consumable4: { ph: 'MED 4',      icon: '💉', label: 'Consumable 4' },
+  throwable1:  { ph: 'GRENADE 1',  icon: '💣', label: 'Throwable 1' },
+  throwable2:  { ph: 'GRENADE 2',  icon: '💣', label: 'Throwable 2' }
 };
 
 let starInventoryState = {
   items: [],
   loadout: {},
   category: 'all',
-  source_label: 'Star Inventory OCR',
+  source_label: 'Modo Rato OCR',
   scanning: false,
   hover_active: false,
   overlay_visible: false,
-  status_msg: 'Star Inventory OCR pronto.',
+  status_msg: 'Modo Rato pronto — compatível com os 2 estilos de inventário do Star Citizen.',
   ocr_backend: 'WinRT Nativo',
   overlay_hotkey: 'ctrl+f10',
   scan_hotkey: 'ctrl+f12',
-  maxRenderLimit: 120
+  maxRenderLimit: 120,
+  viewStyle: (function() { try { return localStorage.getItem('sc_si_view_style') === 'full' ? 'full' : 'quick'; } catch (_) { return 'quick'; } })(),
+  quickSub: (function() { try { return localStorage.getItem('sc_si_quick_sub') === 'weapons' ? 'weapons' : 'armor'; } catch (_) { return 'armor'; } })(),
+  quickBpPage: 0,
+  editingItemId: null,
+  editingSlotKey: null
 };
 
 function _sendSI(payload) {
@@ -7891,13 +7922,401 @@ function siShowMoreItems() {
   renderStarInventory();
 }
 
+function setStarInventoryViewStyle(style) {
+  const target = (style === 'full') ? 'full' : 'quick';
+  starInventoryState.viewStyle = target;
+  try { localStorage.setItem('sc_si_view_style', target); } catch (_) {}
+  initAudio();
+  playCockpitSound('click');
+  _applyStarInventoryViewChrome();
+  renderStarInventory();
+}
+
+function setStarInventoryQuickSub(sub) {
+  const target = (sub === 'weapons') ? 'weapons' : 'armor';
+  starInventoryState.quickSub = target;
+  starInventoryState.viewStyle = 'quick';
+  try {
+    localStorage.setItem('sc_si_quick_sub', target);
+    localStorage.setItem('sc_si_view_style', 'quick');
+  } catch (_) {}
+  initAudio();
+  playCockpitSound('click');
+  _applyStarInventoryViewChrome();
+}
+
+function _applyStarInventoryViewChrome() {
+  const isFull = starInventoryState.viewStyle === 'full';
+  const isWeapons = starInventoryState.quickSub === 'weapons';
+  const viewQuick = document.getElementById('si-view-quick');
+  const viewFull = document.getElementById('si-view-full');
+  const btnQuick = document.getElementById('btn-si-style-quick');
+  const btnFull = document.getElementById('btn-si-style-full');
+  const armorRow = document.getElementById('si-quick-armor-row');
+  const weaponsRow = document.getElementById('si-quick-weapons-row');
+  const railArmor = document.getElementById('si-rail-armor');
+  const railWeapons = document.getElementById('si-rail-weapons');
+
+  if (viewQuick) viewQuick.classList.toggle('hidden', isFull);
+  if (viewFull) viewFull.classList.toggle('hidden', !isFull);
+  if (btnQuick) btnQuick.classList.toggle('active', !isFull);
+  if (btnFull) btnFull.classList.toggle('active', isFull);
+  if (armorRow) armorRow.classList.toggle('hidden', isWeapons);
+  if (weaponsRow) weaponsRow.classList.toggle('hidden', !isWeapons);
+  if (railArmor) railArmor.classList.toggle('active', !isWeapons);
+  if (railWeapons) railWeapons.classList.toggle('active', isWeapons);
+}
+
+function _getQuickBackpackItems() {
+  const items = starInventoryState.items || [];
+  const explicitBp = items.filter(it => String(it.zone || 'BACKPACK').toUpperCase() === 'BACKPACK');
+  if (explicitBp.length > 0) return explicitBp;
+  // Fallback amigável caso só existam itens importados antigos sem zona BACKPACK
+  return items.filter(it => String(it.zone || '').toUpperCase() !== 'EQUIPPED');
+}
+
+function siQuickBpPage(delta) {
+  const bpItems = _getQuickBackpackItems();
+  const totalPages = Math.max(1, Math.ceil(bpItems.length / 6));
+  const cur = starInventoryState.quickBpPage || 0;
+  starInventoryState.quickBpPage = (cur + delta + totalPages) % totalPages;
+  initAudio();
+  playCockpitSound('click');
+  _renderQuickBackpackGrid(bpItems);
+}
+
+function _resolveLoadoutItem(slotKey) {
+  const lo = starInventoryState.loadout || {};
+  const raw = lo[slotKey];
+  if (raw && typeof raw === 'object' && raw.name) {
+    if (raw.id) {
+      const live = (starInventoryState.items || []).find(it => it.id === raw.id);
+      if (live) return live;
+    }
+    return raw;
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const low = raw.trim().toLowerCase();
+    const matched = (starInventoryState.items || []).find(it => String(it.name || '').toLowerCase() === low);
+    if (matched) return matched;
+    return { id: '', name: raw.trim(), thumb_url: '', stat_badge: '', category: 'armor', zone: 'EQUIPPED', slot: slotKey };
+  }
+  return (starInventoryState.items || []).find(
+    it => String(it.zone || '').toUpperCase() === 'EQUIPPED' && String(it.slot || '').toLowerCase() === slotKey
+  ) || null;
+}
+
+function _renderScLoadoutSlots() {
+  document.querySelectorAll('[data-sc-slot]').forEach(el => {
+    const slotKey = el.getAttribute('data-sc-slot');
+    const meta = SI_SLOT_META[slotKey] || { ph: slotKey.toUpperCase(), icon: '📦', label: slotKey };
+    const item = _resolveLoadoutItem(slotKey);
+    const isRing = el.classList.contains('sc-ring-slot');
+
+    if (isRing) {
+      if (item) {
+        const descSnip = item.description ? ` — ${String(item.description).slice(0, 120)}` : '';
+        el.title = `${meta.label}: ${item.name}${item.stat_badge ? ' (' + item.stat_badge + ')' : ''}${descSnip}`;
+        el.style.borderColor = '#2edcff';
+        el.style.boxShadow = '0 0 14px rgba(46, 220, 255, 0.45), inset 0 0 10px rgba(46, 220, 255, 0.22)';
+        if (item.thumb_url) {
+          el.innerHTML = `<img src="${_pdfEscapeHtml(item.thumb_url)}" alt="${_pdfEscapeHtml(item.name)}" onerror="this.parentElement.innerHTML='<span>${meta.icon}</span>'">`;
+        } else {
+          el.innerHTML = `<span style="font-size:8.5px;text-align:center;line-height:1.1;padding:3px;color:#e6f9ff;word-break:break-word;">${_pdfEscapeHtml(String(item.name).slice(0, 12))}</span>`;
+        }
+      } else {
+        el.title = `${meta.label} (vazio — clica para equipar ou usa Modo Rato)`;
+        el.style.borderColor = '';
+        el.style.boxShadow = '';
+        el.innerHTML = `<span>${meta.icon}</span>`;
+      }
+      return;
+    }
+
+    if (item) {
+      const cm = SI_CAT_META[item.category] || SI_CAT_META.cargo;
+      const descSnip = item.description ? `\n${String(item.description).slice(0, 220)}` : '';
+      el.title = `${meta.label}: ${item.name}${descSnip}`;
+      el.style.borderColor = 'rgba(46, 220, 255, 0.72)';
+      const imgHtml = item.thumb_url
+        ? `<img src="${_pdfEscapeHtml(item.thumb_url)}" alt="${_pdfEscapeHtml(item.name)}" onerror="this.remove()">`
+        : `<span style="font-size:20px;opacity:0.88;">${cm.icon}</span>`;
+      const qtyHtml = (Number(item.quantity) || 1) > 1
+        ? `<span class="sc-slot-qty">x ${item.quantity}</span>`
+        : '';
+      const statHtml = item.stat_badge
+        ? `<span class="sc-slot-stat" style="bottom:15px;">${_pdfEscapeHtml(item.stat_badge)}</span>`
+        : '';
+      const nameHtml = `<span class="sc-slot-namebar">${_pdfEscapeHtml(item.name)}</span>`;
+      el.innerHTML = `${imgHtml}${qtyHtml}${statHtml}${nameHtml}`;
+    } else {
+      el.title = `${meta.label} (vazio — clica para equipar ou passa o rato no jogo)`;
+      el.style.borderColor = '';
+      el.innerHTML = `<span class="sc-slot-ph">${meta.ph}</span>`;
+    }
+  });
+}
+
+function _renderQuickBackpackGrid(bpItems) {
+  const bpGrid = document.getElementById('si-quick-bp-grid');
+  if (!bpGrid) return;
+  const pageSize = 6;
+  const totalPages = Math.max(1, Math.ceil(bpItems.length / pageSize));
+  if (starInventoryState.quickBpPage >= totalPages) starInventoryState.quickBpPage = 0;
+  const page = starInventoryState.quickBpPage;
+  const slice = bpItems.slice(page * pageSize, page * pageSize + pageSize);
+
+  const pct = bpItems.length ? Math.min(100, Math.round((bpItems.length / 12) * 100)) : 0;
+  const barEl = document.getElementById('si-quick-bp-bar');
+  const pctEl = document.getElementById('si-quick-bp-pct');
+  const lblEl = document.getElementById('si-quick-bp-page-lbl');
+  if (barEl) barEl.style.width = `${Math.max(4, Math.round(pct * 0.44))}px`;
+  if (pctEl) pctEl.textContent = `${pct}%`;
+  if (lblEl) lblEl.textContent = `${String(page + 1).padStart(3, '0')} / ${String(totalPages).padStart(3, '0')}`;
+
+  let tilesHtml = '';
+  for (let i = 0; i < pageSize; i++) {
+    const it = slice[i];
+    if (!it) {
+      tilesHtml += `<div class="sc-slot-tile" style="opacity:0.42;cursor:default;"><span class="sc-slot-ph">—</span></div>`;
+      continue;
+    }
+    const cm = SI_CAT_META[it.category] || SI_CAT_META.cargo;
+    const imgHtml = it.thumb_url
+      ? `<img src="${_pdfEscapeHtml(it.thumb_url)}" loading="lazy" alt="${_pdfEscapeHtml(it.name)}" onerror="this.remove()">`
+      : `<span style="font-size:22px;">${cm.icon}</span>`;
+    const statHtml = it.stat_badge
+      ? `<span class="sc-slot-stat" style="bottom:16px;">${_pdfEscapeHtml(it.stat_badge)}</span>`
+      : '';
+    const tip = `${it.name}${it.description ? '\n' + String(it.description).slice(0, 220) : ''}`;
+    tilesHtml += `
+      <div class="sc-slot-tile" style="border-color:rgba(46,220,255,0.42);" title="${_pdfEscapeHtml(tip)}" onclick="openStarInventoryItemModal('${_pdfEscapeHtml(it.id)}')">
+        <span class="sc-slot-qty">x ${it.quantity || 1}</span>
+        ${imgHtml}
+        ${statHtml}
+        <span class="sc-slot-namebar">${_pdfEscapeHtml(it.name)}</span>
+      </div>`;
+  }
+  bpGrid.innerHTML = tilesHtml;
+}
+
+function _buildFullStyleTilesHtml(list, minSlots) {
+  let html = '';
+  const count = Math.max(minSlots, list.length);
+  for (let i = 0; i < count; i++) {
+    const it = list[i];
+    if (!it) {
+      html += `<div class="sc-slot-tile sm" style="min-height:66px;opacity:0.32;cursor:default;"></div>`;
+      continue;
+    }
+    const cm = SI_CAT_META[it.category] || SI_CAT_META.cargo;
+    const imgHtml = it.thumb_url
+      ? `<img src="${_pdfEscapeHtml(it.thumb_url)}" loading="lazy" alt="${_pdfEscapeHtml(it.name)}" onerror="this.remove()">`
+      : `<span style="font-size:20px;">${cm.icon}</span>`;
+    const qtyNum = Number(it.quantity) || 1;
+    // Estilo 2 (Imagem 3): sufixo '10x', '3x' no canto superior direito!
+    const qtyHtml = qtyNum > 1
+      ? `<span class="sc-slot-qty" style="left:auto;right:5px;color:#f0faff;">${qtyNum}x</span>`
+      : '';
+    const statHtml = it.stat_badge
+      ? `<span class="sc-slot-stat" style="bottom:15px;">${_pdfEscapeHtml(it.stat_badge)}</span>`
+      : '';
+    const tip = `${it.name}${it.description ? '\n' + String(it.description).slice(0, 220) : ''}`;
+    html += `
+      <div class="sc-slot-tile sm" style="min-height:66px;border-color:rgba(110,210,240,0.4);" title="${_pdfEscapeHtml(tip)}" onclick="openStarInventoryItemModal('${_pdfEscapeHtml(it.id)}')">
+        ${qtyHtml}
+        ${imgHtml}
+        ${statHtml}
+        <span class="sc-slot-namebar">${_pdfEscapeHtml(it.name)}</span>
+      </div>`;
+  }
+  return html;
+}
+
+function _renderFullInventoryGrids() {
+  const pGrid = document.getElementById('si-full-personal-grid');
+  const eGrid = document.getElementById('si-full-external-grid');
+  if (!pGrid && !eGrid) return;
+  const items = starInventoryState.items || [];
+  const personalItems = items.filter(it => String(it.zone || 'BACKPACK').toUpperCase() === 'BACKPACK');
+  const externalItems = items.filter(it => {
+    const z = String(it.zone || '').toUpperCase();
+    return z === 'EXTERNAL' || z === 'WAREHOUSE' || z === 'ELEVATOR' || z === 'SHIP' || z === 'UNKNOWN';
+  });
+
+  const pCap = document.getElementById('si-full-personal-cap');
+  const eCap = document.getElementById('si-full-ext-cap');
+  if (pCap) pCap.textContent = `${personalItems.length} ITENS`;
+  if (eCap) eCap.textContent = `${externalItems.length} ITENS`;
+
+  if (pGrid) pGrid.innerHTML = _buildFullStyleTilesHtml(personalItems, 8);
+  if (eGrid) eGrid.innerHTML = _buildFullStyleTilesHtml(externalItems, 12);
+}
+
+function openStarInventoryItemModal(itemId) {
+  const modal = document.getElementById('si-item-modal');
+  if (!modal) return;
+  const item = (starInventoryState.items || []).find(it => it.id === itemId);
+  if (!item) return;
+
+  initAudio();
+  playCockpitSound('click');
+  starInventoryState.editingItemId = item.id;
+  starInventoryState.editingSlotKey = null;
+
+  // Descobre se está equipado em algum slot do loadout
+  let activeSlot = '';
+  const lo = starInventoryState.loadout || {};
+  for (const [sk, sv] of Object.entries(lo)) {
+    if (sv && typeof sv === 'object' && sv.id === item.id) {
+      activeSlot = sk;
+      break;
+    }
+  }
+  if (!activeSlot && String(item.zone || '').toUpperCase() === 'EQUIPPED' && item.slot) {
+    activeSlot = String(item.slot);
+  }
+
+  const cm = SI_CAT_META[item.category] || SI_CAT_META.cargo;
+  const heading = document.getElementById('si-modal-heading');
+  const sub = document.getElementById('si-modal-sub');
+  const imgBox = document.getElementById('si-modal-img-box');
+  const delBtn = modal.querySelector('button[onclick="deleteModalStarInventoryItem()"]');
+
+  if (heading) heading.textContent = item.name || 'Detalhes do Item';
+  if (sub) sub.textContent = `STAR INVENTORY // ${String(item.zone || 'BACKPACK').toUpperCase()}${activeSlot ? ' • SLOT: ' + activeSlot.toUpperCase() : ''}`;
+  if (imgBox) {
+    imgBox.innerHTML = item.thumb_url
+      ? `<img src="${_pdfEscapeHtml(item.thumb_url)}" alt="${_pdfEscapeHtml(item.name)}" onerror="this.parentElement.textContent='${cm.icon}'">`
+      : cm.icon;
+  }
+  if (delBtn) delBtn.style.display = '';
+
+  const nameEl = document.getElementById('si-modal-name');
+  const zoneEl = document.getElementById('si-modal-zone');
+  const qtyEl = document.getElementById('si-modal-qty');
+  const badgeEl = document.getElementById('si-modal-badge');
+  const slotEl = document.getElementById('si-modal-slot');
+  const descEl = document.getElementById('si-modal-desc');
+
+  if (nameEl) nameEl.value = item.name || '';
+  if (zoneEl) zoneEl.value = String(item.zone || 'BACKPACK').toUpperCase();
+  if (qtyEl) qtyEl.value = Math.max(1, Number(item.quantity) || 1);
+  if (badgeEl) badgeEl.value = item.stat_badge || '';
+  if (slotEl) slotEl.value = activeSlot;
+  if (descEl) descEl.value = item.description || (Array.isArray(item.details) ? item.details.join('\n') : '');
+
+  modal.classList.add('active');
+}
+
+function openSlotOrItemModal(slotKey) {
+  const existing = _resolveLoadoutItem(slotKey);
+  if (existing && existing.id) {
+    openStarInventoryItemModal(existing.id);
+    const slotEl = document.getElementById('si-modal-slot');
+    if (slotEl) slotEl.value = slotKey;
+    return;
+  }
+
+  const modal = document.getElementById('si-item-modal');
+  if (!modal) return;
+  initAudio();
+  playCockpitSound('click');
+  const meta = SI_SLOT_META[slotKey] || { ph: slotKey.toUpperCase(), icon: '📦', label: slotKey };
+  starInventoryState.editingItemId = null;
+  starInventoryState.editingSlotKey = slotKey;
+
+  const heading = document.getElementById('si-modal-heading');
+  const sub = document.getElementById('si-modal-sub');
+  const imgBox = document.getElementById('si-modal-img-box');
+  const delBtn = modal.querySelector('button[onclick="deleteModalStarInventoryItem()"]');
+
+  if (heading) heading.textContent = `Equipar Slot: ${meta.label}`;
+  if (sub) sub.textContent = 'ADICIONAR MANUALMENTE OU PASSAR O RATO NO JOGO (CTRL+F12)';
+  if (imgBox) imgBox.innerHTML = meta.icon;
+  if (delBtn) delBtn.style.display = 'none';
+
+  const nameEl = document.getElementById('si-modal-name');
+  const zoneEl = document.getElementById('si-modal-zone');
+  const qtyEl = document.getElementById('si-modal-qty');
+  const badgeEl = document.getElementById('si-modal-badge');
+  const slotEl = document.getElementById('si-modal-slot');
+  const descEl = document.getElementById('si-modal-desc');
+
+  if (nameEl) nameEl.value = existing ? (existing.name || '') : '';
+  if (zoneEl) zoneEl.value = 'EQUIPPED';
+  if (qtyEl) qtyEl.value = 1;
+  if (badgeEl) badgeEl.value = '';
+  if (slotEl) slotEl.value = slotKey;
+  if (descEl) descEl.value = '';
+
+  modal.classList.add('active');
+  if (nameEl) setTimeout(() => nameEl.focus(), 40);
+}
+
+function closeStarInventoryModal() {
+  const modal = document.getElementById('si-item-modal');
+  if (modal) modal.classList.remove('active');
+  starInventoryState.editingItemId = null;
+  starInventoryState.editingSlotKey = null;
+}
+
+function saveStarInventoryModal() {
+  const name = (document.getElementById('si-modal-name')?.value || '').trim();
+  if (!name) {
+    alert('Introduz o nome do item.');
+    return;
+  }
+  const slot = (document.getElementById('si-modal-slot')?.value || '').trim().toLowerCase();
+  const rawZone = (document.getElementById('si-modal-zone')?.value || 'BACKPACK').trim().toUpperCase();
+  const zone = slot ? 'EQUIPPED' : rawZone;
+  const quantity = Math.max(1, parseInt(document.getElementById('si-modal-qty')?.value || '1', 10) || 1);
+  const stat_badge = (document.getElementById('si-modal-badge')?.value || '').trim();
+  const description = (document.getElementById('si-modal-desc')?.value || '').trim();
+
+  if (starInventoryState.editingItemId) {
+    _sendSI({
+      type: 'si_update_item',
+      id: starInventoryState.editingItemId,
+      updates: { name, zone, quantity, stat_badge, slot, description }
+    });
+  } else {
+    _sendSI({
+      type: 'si_add_item',
+      item: {
+        name,
+        description,
+        details: description ? description.split('\n').filter(Boolean) : [],
+        zone,
+        slot,
+        stat_badge,
+        quantity
+      }
+    });
+  }
+
+  initAudio();
+  playCockpitSound('chirp');
+  closeStarInventoryModal();
+}
+
+function deleteModalStarInventoryItem() {
+  const id = starInventoryState.editingItemId;
+  if (!id) return;
+  _sendSI({ type: 'si_remove_item', id });
+  initAudio();
+  playCockpitSound('click');
+  closeStarInventoryModal();
+}
+
 function renderStarInventory() {
   const grid = document.getElementById('si-items-grid');
   if (!grid) return;
 
+  _applyStarInventoryViewChrome();
+
   // Atualiza barra de controlo e estado do scanner OCR
   const isBusy = starInventoryState.scanning || starInventoryState.hover_active;
-  const btnSweep = document.getElementById('btn-si-autosweep');
   const btnHover = document.getElementById('btn-si-hover');
   const btnStop = document.getElementById('btn-si-stop');
   const btnOv = document.getElementById('btn-si-overlay');
@@ -7918,33 +8337,26 @@ function renderStarInventory() {
     banner.classList.remove('scanning', 'ok');
     if (isBusy) banner.classList.add('scanning');
     else if (starInventoryState.items.length > 0) banner.classList.add('ok');
-    banner.textContent = starInventoryState.status_msg || 'Modo Rato pronto — passa o rato sobre um item para guardar imagem, nome e descrição.';
+    banner.textContent = starInventoryState.status_msg || 'Modo Rato pronto — compatível com os 2 estilos de inventário do Star Citizen.';
   }
+
+  // Renderiza ambos os estilos oficiais Star Citizen (HUD Rápido + Inventário Completo)
+  _renderScLoadoutSlots();
+  _renderQuickBackpackGrid(_getQuickBackpackItems());
+  _renderFullInventoryGrids();
 
   const q = (document.getElementById('si-search-input')?.value || '').trim().toLowerCase();
   const zoneFilter = document.getElementById('si-location-filter')?.value || 'all';
   const onlyReg = !!document.getElementById('si-only-registered')?.checked;
   const catFilter = starInventoryState.category || 'all';
 
-  document.querySelectorAll('#si-loadout-slots [data-slot]').forEach(el => {
-    const slotKey = el.getAttribute('data-slot');
-    const val = starInventoryState.loadout?.[slotKey];
-    if (val) {
-      el.textContent = String(val);
-      el.classList.remove('empty');
-    } else {
-      el.textContent = '—';
-      el.classList.add('empty');
-    }
-  });
-
   const filtered = starInventoryState.items.filter(it => {
-    const z = String(it.zone || 'WAREHOUSE').toUpperCase();
+    const z = String(it.zone || 'BACKPACK').toUpperCase();
     if (catFilter !== 'all' && it.category !== catFilter) return false;
     if (zoneFilter !== 'all' && z !== zoneFilter) return false;
     if (onlyReg && !it.registered_to_you) return false;
     const descTxt = it.description || (it.details || []).join(' ');
-    if (q && !`${it.name} ${descTxt} ${z} ${it.category}`.toLowerCase().includes(q)) return false;
+    if (q && !`${it.name} ${descTxt} ${z} ${it.category} ${it.slot || ''}`.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -7963,10 +8375,10 @@ function renderStarInventory() {
         <div style="font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: #e6f7ff;">
           ${starInventoryState.items.length ? 'Nenhum item corresponde ao filtro atual' : 'Nenhum item capturado ainda'}
         </div>
-        <div style="font-size: 11px; color: var(--text-secondary); max-width: 460px; line-height: 1.45;">
+        <div style="font-size: 11px; color: var(--text-secondary); max-width: 480px; line-height: 1.45;">
           ${starInventoryState.items.length
             ? 'Altera a pesquisa ou limpa o filtro de zona/categoria para ver os restantes itens.'
-            : 'Clica em <strong>🖱️ Modo Rato (CTRL+F12)</strong>, coloca o cursor sobre qualquer item no inventário do Star Citizen (~0.3s) e o programa guarda automaticamente a <strong>imagem</strong>, o <strong>nome</strong> e a <strong>descrição</strong>.'}
+            : 'Clica em <strong>🖱️ Modo Rato (CTRL+F12)</strong>, pousa o cursor sobre qualquer item no <strong>HUD Rápido</strong> ou no <strong>Inventário Completo</strong> do Star Citizen (~0.3s) para guardar automaticamente <strong>imagem</strong>, <strong>nome</strong> e <strong>descrição</strong>.'}
         </div>
       </div>`;
     return;
@@ -7976,13 +8388,17 @@ function renderStarInventory() {
   const visible = filtered.slice(0, limit);
   let html = visible.map(it => {
     const cm = SI_CAT_META[it.category] || SI_CAT_META.cargo;
-    const z = String(it.zone || 'WAREHOUSE').toUpperCase();
+    const z = String(it.zone || 'BACKPACK').toUpperCase();
     const zCls = z.toLowerCase();
     const zLbl = SI_ZONE_LABELS[z] || z;
     const thumbHtml = it.thumb_url
       ? `<img src="${_pdfEscapeHtml(it.thumb_url)}" loading="lazy" alt="${_pdfEscapeHtml(it.name)}" onerror="this.parentElement.textContent='${cm.icon}'">`
       : cm.icon;
     const regHtml = it.registered_to_you ? `<span class="si-reg-badge" title="Registered To You">[R]</span>` : '';
+    const statHtml = it.stat_badge ? `<span class="si-reg-badge" style="color:#b8f1ff;border-color:rgba(46,220,255,0.45);background:rgba(46,220,255,0.12);">${_pdfEscapeHtml(it.stat_badge)}</span>` : '';
+    const slotTag = (z === 'EQUIPPED' && it.slot && SI_SLOT_META[it.slot])
+      ? `<span class="si-reg-badge" style="color:#facc15;border-color:rgba(250,204,21,0.45);background:rgba(250,204,21,0.1);">${SI_SLOT_META[it.slot].ph}</span>`
+      : '';
     const confPct = it.confidence ? `${Math.round(it.confidence * 100)}%` : '';
     const descRaw = String(it.description || (Array.isArray(it.details) ? it.details.join(' • ') : '') || '').trim();
     const descClean = descRaw.replace(/\n+/g, ' • ');
@@ -7990,16 +8406,18 @@ function renderStarInventory() {
       ? `<div class="si-item-desc" title="${_pdfEscapeHtml(descClean)}">${_pdfEscapeHtml(descClean)}</div>`
       : '';
     return `
-      <div class="si-item-card">
+      <div class="si-item-card" style="cursor:pointer;" onclick="openStarInventoryItemModal('${_pdfEscapeHtml(it.id)}')" title="Clica para inspecionar, editar descrição ou equipar num slot">
         <div style="display:flex; gap:10px; align-items:flex-start;">
           <div class="si-item-thumb-wrap">${thumbHtml}</div>
           <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
               <strong style="font-size: 12px; color: #f2fbff; line-height: 1.25; word-break: break-word;">${_pdfEscapeHtml(it.name)}</strong>
-              <button type="button" class="btn-secondary" style="padding:0 5px; font-size:9px; flex-shrink:0;" onclick="removeStarInventoryItem('${_pdfEscapeHtml(it.id)}')" title="Remover item">✕</button>
+              <button type="button" class="btn-secondary" style="padding:0 5px; font-size:9px; flex-shrink:0;" onclick="event.stopPropagation(); removeStarInventoryItem('${_pdfEscapeHtml(it.id)}')" title="Remover item">✕</button>
             </div>
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
               <span class="si-zone-pill ${zCls}">${zLbl}</span>
+              ${slotTag}
+              ${statHtml}
               ${regHtml}
               <strong style="margin-left:auto; font-family:var(--font-mono); font-size:11px; color:var(--sc-cyan);">x${it.quantity || 1}</strong>
             </div>
@@ -8037,4 +8455,16 @@ window.StarInventoryBridge = {
 
 window.addEventListener('DOMContentLoaded', () => {
   renderStarInventory();
+  const siModal = document.getElementById('si-item-modal');
+  if (siModal) {
+    siModal.addEventListener('click', (e) => {
+      if (e.target === siModal) closeStarInventoryModal();
+    });
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      const m = document.getElementById('si-item-modal');
+      if (m && m.classList.contains('active')) closeStarInventoryModal();
+    }
+  });
 });

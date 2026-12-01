@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.5.1</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.1">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.1">
+  <title>SC COMMANDER v6.5.2</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.2">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.2">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.5.1">
+  <link rel="stylesheet" href="style.css?v=6.5.2">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.5.1</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.5.2</span>
         </div>
       </div>
 
@@ -1339,9 +1339,9 @@
               </div>
             </div>
 
-            <!-- MÓDULO INTEGRADO: STAR INVENTORY (OCR 60FPS + FREIGHT MANAGER AUTO-SWEEP) -->
+            <!-- MÓDULO INTEGRADO: STAR INVENTORY (2 ESTILOS OFICIAIS STAR CITIZEN + MODO RATO OCR) -->
             <div id="si-inventory-section" class="si-shell" style="padding-bottom: 0; margin-top: 4px;">
-              <!-- CABEÇALHO MOBIGLAS STAR INVENTORY -->
+              <!-- CABEÇALHO MOBIGLAS STAR INVENTORY + SELETOR DOS 2 ESTILOS -->
               <div class="mg-glass-panel">
                 <div class="mg-header-bar">
                   <div class="mg-header-pill">
@@ -1349,10 +1349,15 @@
                       <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" stroke-linejoin="round"/>
                       <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
                     </svg>
-                    <span class="mg-header-title">STAR INVENTORY // OCR</span>
-                    <span id="si-bridge-status" class="mg-header-sub">🟢 INTEGRADO (EAC SAFE)</span>
+                    <span class="mg-header-title">STAR INVENTORY</span>
+                    <span id="si-bridge-status" class="mg-header-sub">🟢 MODO RATO PRONTO</span>
                   </div>
-                  <span id="si-ocr-backend-badge" class="mil-stamp" style="font-size: 10px;">OCR: WinRT Nativo</span>
+                  <!-- SELETOR DOS 2 ESTILOS DO STAR CITIZEN -->
+                  <div class="si-style-switcher" title="Alternar entre os 2 estilos oficiais de inventário do Star Citizen">
+                    <button type="button" id="btn-si-style-quick" class="si-style-btn active" onclick="setStarInventoryViewStyle('quick')">🟦 HUD Rápido</button>
+                    <button type="button" id="btn-si-style-full" class="si-style-btn" onclick="setStarInventoryViewStyle('full')">👤 Inventário Completo</button>
+                  </div>
+                  <span id="si-ocr-backend-badge" class="mil-stamp" style="font-size: 10px;">OCR: WinRT</span>
                   <span id="si-total-count" class="mil-stamp" style="font-size: 10.5px;">0 ITENS</span>
                   <span id="si-total-value" class="mil-stamp" style="font-size: 10.5px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">0 UNID.</span>
                 </div>
@@ -1361,15 +1366,15 @@
                 <div class="si-scanner-control-bar">
                   <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
                     <button type="button" id="btn-si-autosweep" style="display: none;" aria-hidden="true" onclick="siStartAutoSweep()">Auto-Sweep</button>
-                    <button type="button" id="btn-si-hover" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="siStartHoverScan()" title="Ativa o Modo Rato: coloca o cursor sobre qualquer item no inventário do Star Citizen e o programa guarda automaticamente a imagem, o nome e a descrição (Atalho: Ctrl+F12)">🖱️ Modo Rato (<span id="si-scan-hk-lbl">CTRL+F12</span>)</button>
+                    <button type="button" id="btn-si-hover" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="siStartHoverScan()" title="Ativa o Modo Rato: coloca o cursor sobre qualquer item nos 2 estilos de inventário do Star Citizen e o programa guarda automaticamente a imagem, o nome e a descrição (Atalho: Ctrl+F12)">🖱️ Modo Rato (<span id="si-scan-hk-lbl">CTRL+F12</span>)</button>
                     <button type="button" id="btn-si-stop" class="btn-secondary hidden" style="padding: 6px 11px; font-size: 11px; border-color: rgba(255,59,92,0.75); color: #ff8fa3;" onclick="siStopScan()">⏹️ Parar Modo Rato</button>
                     <button type="button" id="btn-si-overlay" class="btn-secondary" style="padding: 6px 10px; font-size: 11px;" onclick="siToggleOverlay()" title="Mostra/oculta a barra HUD transparente por cima do Star Citizen em Borderless (Atalho: Ctrl+F10)">🪟 HUD (<span id="si-ov-hk-lbl">CTRL+F10</span>)</button>
                   </div>
                   <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                    <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 10.5px; border-color: rgba(56,226,157,0.5); color: #6ee7b7;" onclick="siImportExternalFolder()" title="Importar o último scan diretamente da pasta Downloads\star inventory\exports">📂 Sincronizar Pasta</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 10.5px; border-color: rgba(56,226,157,0.5); color: #6ee7b7;" onclick="siImportExternalFolder()" title="Importar da pasta Downloads\star inventory\exports">📂 Sincronizar</button>
                     <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="toggleStarInventoryAddForm()">➕ Manual</button>
-                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="document.getElementById('si-import-file').click()" title="Importar ficheiro JSON de inventário">📥 JSON</button>
-                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="exportStarInventoryJson()" title="Exportar inventário atual em JSON">📤 Exportar</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="document.getElementById('si-import-file').click()">📥 JSON</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="exportStarInventoryJson()">📤 Exportar</button>
                     <button type="button" class="btn-secondary" style="padding: 5px 8px; font-size: 10.5px; color: var(--neon-red);" onclick="siClearAllItems()" title="Limpar lista de itens">🗑️</button>
                     <input type="file" id="si-import-file" accept=".json" style="display:none;" onchange="importStarInventoryJson(this)">
                   </div>
@@ -1377,53 +1382,58 @@
 
                 <!-- BANNER DE ESTADO MODO RATO -->
                 <div id="si-scanner-status-banner" class="si-scanner-status-banner">
-                  🖱️ <strong>Modo Rato (Star Inventory):</strong> ativa o Modo Rato (ou prime <strong>CTRL+F12</strong>), coloca o rato sobre qualquer item no inventário do Star Citizen e o programa guarda automaticamente a <strong>imagem</strong>, o <strong>nome</strong> e a <strong>descrição</strong>.
+                  🖱️ <strong>Modo Rato (Compatível com os 2 Estilos de Inventário SC):</strong> ativa o Modo Rato (<strong>CTRL+F12</strong>), pousa o cursor sobre qualquer item (~0.3s) e o programa guarda <strong>imagem + nome + descrição</strong> automaticamente.
                 </div>
 
-                <div class="si-toolbar" style="margin-top: 10px;">
+                <!-- PESQUISA & FILTROS -->
+                <div class="si-toolbar" style="margin-top: 9px;">
                   <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 240px; flex-wrap: wrap;">
-                    <input type="text" id="si-search-input" class="form-input" placeholder="🔍 Pesquisar item, armadura, arma, envelope, zona..." style="flex: 1; min-width: 200px; font-size: 11.5px; padding: 6px 10px;" oninput="renderStarInventory()">
+                    <input type="text" id="si-search-input" class="form-input" placeholder="🔍 Pesquisar nome, descrição, armadura, arma, consumível..." style="flex: 1; min-width: 200px; font-size: 11.5px; padding: 6px 10px;" oninput="renderStarInventory()">
                     <select id="si-location-filter" class="form-input" style="width: auto; font-size: 11px; padding: 6px 8px;" onchange="renderStarInventory()">
                       <option value="all">📍 Todas as Zonas</option>
-                      <option value="WAREHOUSE">🏙️ Warehouse (Armazém)</option>
+                      <option value="EQUIPPED">🧍 Equipado (Armor/Weapons)</option>
+                      <option value="BACKPACK">🎒 Backpack / Personal</option>
+                      <option value="EXTERNAL">📦 External / All</option>
+                      <option value="WAREHOUSE">🏙️ Warehouse</option>
                       <option value="ELEVATOR">🟨 Freight Elevator</option>
-                      <option value="EQUIPPED">🧍 Equipado / Mochila</option>
                       <option value="SHIP">🛸 Carga da Nave</option>
                     </select>
                     <label class="sc-inline-toggle" style="font-size: 10.5px; padding: 4px 8px; background: rgba(6,15,24,0.7); border: 1px solid rgba(56,226,157,0.3); border-radius: 5px;">
                       <input type="checkbox" id="si-only-registered" onchange="renderStarInventory()">
-                      <span>Só [R] Registados</span>
+                      <span>Só [R]</span>
                     </label>
                   </div>
                 </div>
 
                 <!-- FILTROS DE CATEGORIA -->
-                <div class="si-cat-pills" id="si-cat-pills" style="margin-top: 9px;">
+                <div class="si-cat-pills" id="si-cat-pills" style="margin-top: 8px;">
                   <button type="button" class="si-cat-pill active" onclick="setStarInventoryCategory('all', this)">Todos</button>
                   <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('armor', this)">🛡️ Armaduras</button>
-                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('weapon', this)">🔫 Armas FPS</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('weapon', this)">🔫 Armas</button>
                   <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ammo', this)">🎯 Munições</button>
-                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('medical', this)">💉 Médico / Consumíveis</button>
-                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ship_part', this)">⚙️ Componentes Nave</button>
-                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('cargo', this)">📦 Carga / Flair / Loot</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('medical', this)">💉 Consumíveis</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ship_part', this)">⚙️ Nave</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('cargo', this)">📦 Carga / Loot</button>
                 </div>
 
-                <!-- FORMULÁRIO RÁPIDO PARA REGISTAR ITEM MANUALMENTE -->
+                <!-- FORMULÁRIO RÁPIDO MANUAL -->
                 <div id="si-add-form" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(6, 15, 24, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); display: none; grid-template-columns: 1.3fr 1.6fr 0.9fr 0.9fr 66px auto; gap: 8px; align-items: center;">
-                  <input type="text" id="si-new-name" class="form-input" placeholder="Nome do item (ex: P4-AR, MedPen, ADP Core...)" style="font-size: 11px; padding: 5px 8px;">
+                  <input type="text" id="si-new-name" class="form-input" placeholder="Nome do item (ex: P4-AR, Cruz Lux, ADP Core...)" style="font-size: 11px; padding: 5px 8px;">
                   <input type="text" id="si-new-desc" class="form-input" placeholder="Descrição do item (opcional)..." style="font-size: 11px; padding: 5px 8px;">
                   <select id="si-new-cat" class="form-input" style="font-size: 11px; padding: 5px 8px;">
                     <option value="armor">🛡️ Armadura</option>
-                    <option value="weapon">🔫 Arma FPS</option>
+                    <option value="weapon">🔫 Arma</option>
                     <option value="ammo">🎯 Munição</option>
-                    <option value="medical">💉 Médico</option>
+                    <option value="medical">💉 Consumível</option>
                     <option value="ship_part">⚙️ Comp. Nave</option>
                     <option value="cargo">📦 Carga / Loot</option>
                   </select>
                   <select id="si-new-loc" class="form-input" style="font-size: 11px; padding: 5px 8px;">
+                    <option value="BACKPACK">🎒 Backpack</option>
+                    <option value="EQUIPPED">🧍 Equipado</option>
+                    <option value="EXTERNAL">📦 External</option>
                     <option value="WAREHOUSE">🏙️ Warehouse</option>
                     <option value="ELEVATOR">🟨 Elevator</option>
-                    <option value="EQUIPPED">🧍 Equipado</option>
                     <option value="SHIP">🛸 Nave</option>
                   </select>
                   <input type="number" id="si-new-qty" class="form-input" value="1" min="1" placeholder="Qtd" style="font-size: 11px; padding: 5px 8px;" title="Quantidade">
@@ -1431,44 +1441,219 @@
                 </div>
               </div>
 
-              <!-- CORPO PRINCIPAL: SLOTS DO PILOTO + INFO SCANNER (ESQ) + GALERIA DE ITENS STAR INVENTORY (DIR) -->
-              <div class="si-main-grid">
-                <!-- EQUIPAMENTO DO PILOTO / SLOTS & ATALHOS -->
-                <div class="mg-glass-panel">
-                  <div class="mg-header-bar">
-                    <div class="mg-header-pill">
-                      <span class="mg-header-title" style="font-size: 12px;">LOADOUT &amp; CONTROLO</span>
+              <!-- ============================================================ -->
+              <!-- ESTILO 1: STAR CITIZEN QUICK HUD (ARMOR / WEAPONS / BACKPACK) -->
+              <!-- ============================================================ -->
+              <div id="si-view-quick" class="sc-quick-hud-wrap">
+                <div class="sc-quick-panels-area">
+
+                  <!-- SUB-MODO A: ARMOR + BACKPACK EQUIPADO (IMAGEM 1) -->
+                  <div id="si-quick-armor-row" class="sc-quick-row">
+                    <!-- PAINEL ARMOR -->
+                    <div class="sc-cyan-frame sc-quick-armor-box">
+                      <div class="sc-cyan-hdr"><span class="sc-dots">⋮</span><span>ARMOR</span></div>
+                      <div class="sc-armor-grid">
+                        <div class="sc-slot-tile tall" data-sc-slot="undersuit" onclick="openSlotOrItemModal('undersuit')">
+                          <span class="sc-slot-ph">UNDERSUIT</span>
+                        </div>
+                        <div class="sc-slot-tile" data-sc-slot="core" onclick="openSlotOrItemModal('core')">
+                          <span class="sc-slot-ph">CORE</span>
+                        </div>
+                        <div class="sc-slot-tile" data-sc-slot="arms" onclick="openSlotOrItemModal('arms')">
+                          <span class="sc-slot-ph">ARMS</span>
+                        </div>
+                        <div class="sc-slot-tile" data-sc-slot="helmet" onclick="openSlotOrItemModal('helmet')">
+                          <span class="sc-slot-ph">HELMET</span>
+                        </div>
+                        <div class="sc-slot-tile" data-sc-slot="legs" onclick="openSlotOrItemModal('legs')">
+                          <span class="sc-slot-ph">LEGS</span>
+                        </div>
+                      </div>
+                      <span class="sc-frame-serial">025 887 // 639</span>
+                    </div>
+
+                    <!-- PAINEL BACKPACK EQUIPADO -->
+                    <div class="sc-cyan-frame sc-quick-bp-equip">
+                      <div class="sc-cyan-hdr"><span class="sc-dots">⋮</span><span>BACKPACK</span></div>
+                      <div class="sc-slot-tile bp-main" data-sc-slot="backpack" onclick="openSlotOrItemModal('backpack')">
+                        <span class="sc-slot-ph">BACKPACK</span>
+                      </div>
+                      <span class="sc-frame-serial">025 887 // 639</span>
                     </div>
                   </div>
-                  <div class="si-slots-list" id="si-loadout-slots">
-                    <div class="si-slot-card"><span class="si-slot-label">Capacete</span><span class="si-slot-item empty" data-slot="helmet">—</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Core / Peito</span><span class="si-slot-item empty" data-slot="core">—</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Braços</span><span class="si-slot-item empty" data-slot="arms">—</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Pernas</span><span class="si-slot-item empty" data-slot="legs">—</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Mochila</span><span class="si-slot-item empty" data-slot="backpack">—</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Arma Primária 1</span><span class="si-slot-item empty" data-slot="primary1">—</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Arma Primária 2</span><span class="si-slot-item empty" data-slot="primary2">—</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Pistola / Multi-Tool</span><span class="si-slot-item empty" data-slot="sidearm">—</span></div>
+
+                  <!-- SUB-MODO B: WEAPONS LOADOUT + MAGAZINE + CONSUMABLES / THROWABLES (IMAGEM 2) -->
+                  <div id="si-quick-weapons-row" class="sc-quick-row hidden">
+                    <!-- WEAPONS LOADOUT -->
+                    <div class="sc-cyan-frame sc-quick-weapons-box">
+                      <div class="sc-cyan-hdr"><span class="sc-dots">⋮</span><span>WEAPONS LOADOUT</span></div>
+                      <div class="sc-weapons-stack">
+                        <div class="sc-weapon-row">
+                          <div class="sc-att-pips"><i></i><i></i><i></i></div>
+                          <div class="sc-slot-tile wide" data-sc-slot="primary1" onclick="openSlotOrItemModal('primary1')"><span class="sc-slot-ph">PRIMARY 1</span></div>
+                        </div>
+                        <div class="sc-weapon-row">
+                          <div class="sc-att-pips"><i></i><i></i><i></i></div>
+                          <div class="sc-slot-tile wide" data-sc-slot="primary2" onclick="openSlotOrItemModal('primary2')"><span class="sc-slot-ph">PRIMARY 2</span></div>
+                        </div>
+                        <div class="sc-weapon-row">
+                          <div class="sc-att-pips"><i></i><i></i><i></i></div>
+                          <div class="sc-slot-tile wide" data-sc-slot="sidearm" onclick="openSlotOrItemModal('sidearm')"><span class="sc-slot-ph">SIDEARM</span></div>
+                        </div>
+                        <div class="sc-weapon-row split">
+                          <div class="sc-att-pips"><i></i><i></i></div>
+                          <div class="sc-slot-tile half" data-sc-slot="multitool" onclick="openSlotOrItemModal('multitool')"><span class="sc-slot-ph">MULTI-TOOL</span></div>
+                          <div class="sc-slot-tile half" data-sc-slot="knife" onclick="openSlotOrItemModal('knife')"><span class="sc-slot-ph">KNIFE</span></div>
+                        </div>
+                      </div>
+                      <span class="sc-frame-serial">025 887 // 639</span>
+                    </div>
+
+                    <!-- MAGAZINE -->
+                    <div class="sc-cyan-frame sc-quick-mag-box">
+                      <div class="sc-cyan-hdr"><span class="sc-dots">⋮</span><span>MAGAZINE</span></div>
+                      <div class="sc-mag-grid">
+                        <div class="sc-slot-tile sm" data-sc-slot="mag1" onclick="openSlotOrItemModal('mag1')"><span class="sc-slot-ph">MAG 1</span></div>
+                        <div class="sc-slot-tile sm" data-sc-slot="mag2" onclick="openSlotOrItemModal('mag2')"><span class="sc-slot-ph">MAG 2</span></div>
+                        <div class="sc-slot-tile sm" data-sc-slot="mag3" onclick="openSlotOrItemModal('mag3')"><span class="sc-slot-ph">MAG 3</span></div>
+                        <div class="sc-slot-tile sm" data-sc-slot="mag4" onclick="openSlotOrItemModal('mag4')"><span class="sc-slot-ph">MAG 4</span></div>
+                      </div>
+                      <span class="sc-frame-serial">025 887 // 639</span>
+                    </div>
+
+                    <!-- CONSUMABLES & THROWABLES -->
+                    <div class="sc-cyan-frame sc-quick-cons-box">
+                      <div class="sc-cyan-hdr"><span class="sc-dots">⋮</span><span>CONSUMABLES</span></div>
+                      <div class="sc-cons-row">
+                        <div class="sc-slot-tile sm" data-sc-slot="consumable1" onclick="openSlotOrItemModal('consumable1')"><span class="sc-slot-ph">MED 1</span></div>
+                        <div class="sc-slot-tile sm" data-sc-slot="consumable2" onclick="openSlotOrItemModal('consumable2')"><span class="sc-slot-ph">MED 2</span></div>
+                        <div class="sc-slot-tile sm" data-sc-slot="consumable3" onclick="openSlotOrItemModal('consumable3')"><span class="sc-slot-ph">MED 3</span></div>
+                        <div class="sc-slot-tile sm" data-sc-slot="consumable4" onclick="openSlotOrItemModal('consumable4')"><span class="sc-slot-ph">MED 4</span></div>
+                      </div>
+                      <div class="sc-cyan-hdr" style="margin-top: 8px;"><span class="sc-dots">⋮</span><span>THROWABLES</span></div>
+                      <div class="sc-throw-row">
+                        <div class="sc-slot-tile sm" data-sc-slot="throwable1" onclick="openSlotOrItemModal('throwable1')"><span class="sc-slot-ph">GRENADE 1</span></div>
+                        <div class="sc-slot-tile sm" data-sc-slot="throwable2" onclick="openSlotOrItemModal('throwable2')"><span class="sc-slot-ph">GRENADE 2</span></div>
+                      </div>
+                      <span class="sc-frame-serial">025 887 // 639</span>
+                    </div>
                   </div>
-                  <div style="margin-top: 10px; padding: 9px 11px; border-radius: 8px; background: rgba(72, 220, 255, 0.06); border: 1px solid rgba(72, 220, 255, 0.22); font-size: 10.5px; color: var(--text-secondary); line-height: 1.5;">
-                    <div style="color: var(--sc-cyan); font-weight: 700; margin-bottom: 4px;">🖱️ Como usar o Modo Rato:</div>
-                    • <strong>Borderless Windowed</strong> no Star Citizen<br>
-                    • <strong>CTRL+F12</strong> (ou botão Modo Rato): Ativar / Parar captura<br>
-                    • Coloca o rato sobre o item (~0.3s) ➔ guarda <strong>Imagem + Nome + Descrição</strong><br>
-                    • <strong>CTRL+F10</strong>: Mostrar / Ocultar barra HUD sobre o jogo
+
+                  <!-- PAINEL BACKPACK 3x2 PAGINADO (COMUM A ARMOR & WEAPONS — IMAGENS 1 & 2) -->
+                  <div class="sc-cyan-frame sc-quick-bp-grid-box">
+                    <div class="sc-cyan-hdr">
+                      <div style="display:flex;align-items:center;gap:6px;"><span class="sc-dots">⋮</span><span>BACKPACK</span></div>
+                      <div class="sc-bp-cap-bar"><span id="si-quick-bp-bar" class="sc-bp-cap-fill" style="width: 40%;"></span><strong id="si-quick-bp-pct">0%</strong></div>
+                    </div>
+                    <div id="si-quick-bp-grid" class="sc-quick-bp-grid"></div>
+                    <div class="sc-quick-pager">
+                      <button type="button" class="sc-pager-arrow" onclick="siQuickBpPage(-1)" title="Página anterior">◀</button>
+                      <span id="si-quick-bp-page-lbl">001 / 001</span>
+                      <button type="button" class="sc-pager-arrow" onclick="siQuickBpPage(1)" title="Página seguinte">▶</button>
+                    </div>
+                    <span class="sc-frame-serial">025 887 // 639</span>
+                  </div>
+
+                </div>
+
+                <!-- BARRA VERTICAL DIREITA DE ÍCONES STAR CITIZEN (IMAGENS 1 & 2) -->
+                <div class="sc-quick-icon-rail">
+                  <button type="button" id="si-rail-armor" class="sc-rail-btn active" onclick="setStarInventoryQuickSub('armor')" title="Armor &amp; Backpack (Estilo 1A)">🛡️</button>
+                  <button type="button" id="si-rail-weapons" class="sc-rail-btn" onclick="setStarInventoryQuickSub('weapons')" title="Weapons Loadout, Magazine &amp; Consumables (Estilo 1B)">🔫</button>
+                  <button type="button" class="sc-rail-btn" onclick="setStarInventoryViewStyle('full')" title="Mudar para Inventário Completo (Personal / Piloto / External)">👤</button>
+                  <button type="button" class="sc-rail-btn" onclick="siStartHoverScan()" title="Ativar Modo Rato (Ctrl+F12)">🖱️</button>
+                </div>
+              </div>
+
+              <!-- ============================================================ -->
+              <!-- ESTILO 2: INVENTÁRIO COMPLETO (PERSONAL / PILOTO / EXTERNAL) -->
+              <!-- ============================================================ -->
+              <div id="si-view-full" class="sc-full-inv-grid hidden">
+                <!-- COLUNA ESQUERDA: PERSONAL / BACKPACK + EQUIPMENT -->
+                <div class="sc-full-col">
+                  <div class="sc-full-panel">
+                    <div class="sc-full-hdr">
+                      <span>PERSONAL / BACKPACK</span>
+                      <span id="si-full-personal-cap" class="sc-full-cap-txt">0 ITENS</span>
+                    </div>
+                    <div id="si-full-personal-grid" class="sc-full-tile-grid"></div>
+                  </div>
+                  <div class="sc-full-panel">
+                    <div class="sc-full-hdr">
+                      <span>EQUIPMENT</span>
+                      <span class="sc-full-cap-txt">WEAPONS &amp; ATTACHMENTS</span>
+                    </div>
+                    <div class="sc-full-equip-rows">
+                      <div class="sc-full-equip-row">
+                        <div class="sc-slot-tile wide sm-eq" data-sc-slot="primary1" onclick="openSlotOrItemModal('primary1')"><span class="sc-slot-ph">PRIMARY 1</span></div>
+                        <div class="sc-att-box" title="Optic">◎</div><div class="sc-att-box" title="Barrel">▭</div><div class="sc-att-box" title="Underbarrel">⊥</div>
+                      </div>
+                      <div class="sc-full-equip-row">
+                        <div class="sc-slot-tile wide sm-eq" data-sc-slot="primary2" onclick="openSlotOrItemModal('primary2')"><span class="sc-slot-ph">PRIMARY 2</span></div>
+                        <div class="sc-att-box">◎</div><div class="sc-att-box">▭</div><div class="sc-att-box">⊥</div>
+                      </div>
+                      <div class="sc-full-equip-row">
+                        <div class="sc-slot-tile wide sm-eq" data-sc-slot="sidearm" onclick="openSlotOrItemModal('sidearm')"><span class="sc-slot-ph">SIDEARM</span></div>
+                        <div class="sc-att-box">◎</div><div class="sc-att-box">▭</div><div class="sc-att-box">⊥</div>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <!-- GALERIA DE ITENS & ARMAZÉNS (COM MINIATURAS OCR) -->
-                <div class="mg-glass-panel">
-                  <div class="mg-header-bar">
-                    <div class="mg-header-pill">
-                      <span class="mg-header-title" style="font-size: 12px;">ITENS &amp; ARMAZÉM</span>
-                      <span id="si-filter-summary" class="mg-header-sub">TODAS AS ZONAS</span>
+                <!-- COLUNA CENTRO: PILOTO COM ANÉIS CIRCULARES DE LOADOUT (IMAGEM 3) -->
+                <div class="sc-full-pilot-stage">
+                  <div class="sc-pilot-ring-col left">
+                    <div class="sc-ring-slot lg" data-sc-slot="backpack" onclick="openSlotOrItemModal('backpack')" title="Backpack"><span>🎒</span></div>
+                    <div class="sc-ring-cluster">
+                      <div class="sc-ring-slot sm" data-sc-slot="mag1" onclick="openSlotOrItemModal('mag1')" title="Magazine 1"><span>M1</span></div>
+                      <div class="sc-ring-slot sm" data-sc-slot="mag2" onclick="openSlotOrItemModal('mag2')" title="Magazine 2"><span>M2</span></div>
+                      <div class="sc-ring-slot sm" data-sc-slot="mag3" onclick="openSlotOrItemModal('mag3')" title="Magazine 3"><span>M3</span></div>
+                      <div class="sc-ring-slot sm" data-sc-slot="mag4" onclick="openSlotOrItemModal('mag4')" title="Magazine 4"><span>M4</span></div>
+                    </div>
+                    <div class="sc-ring-cluster cons">
+                      <div class="sc-ring-slot sm" data-sc-slot="consumable1" onclick="openSlotOrItemModal('consumable1')" title="Consumable 1"><span>💉</span></div>
+                      <div class="sc-ring-slot sm" data-sc-slot="consumable2" onclick="openSlotOrItemModal('consumable2')" title="Consumable 2"><span>💉</span></div>
+                      <div class="sc-ring-slot sm" data-sc-slot="consumable3" onclick="openSlotOrItemModal('consumable3')" title="Consumable 3"><span>💉</span></div>
+                      <div class="sc-ring-slot sm" data-sc-slot="consumable4" onclick="openSlotOrItemModal('consumable4')" title="Consumable 4"><span>💉</span></div>
                     </div>
                   </div>
-                  <div id="si-items-grid" class="si-items-grid"></div>
+
+                  <div class="sc-pilot-figure-wrap">
+                    <img src="/static/mobiglas_health_skeleton.jpg" alt="Star Citizen Pilot Loadout" class="sc-pilot-figure-img">
+                    <div class="sc-pilot-caption">LOOTING VIEW // PILOT</div>
+                  </div>
+
+                  <div class="sc-pilot-ring-col right">
+                    <div class="sc-ring-slot" data-sc-slot="helmet" onclick="openSlotOrItemModal('helmet')" title="Helmet"><span>🪖</span></div>
+                    <div class="sc-ring-slot" data-sc-slot="visor" onclick="openSlotOrItemModal('visor')" title="Visor / Eyewear"><span>🥽</span></div>
+                    <div class="sc-ring-slot" data-sc-slot="core" onclick="openSlotOrItemModal('core')" title="Core / Chest"><span>🛡️</span></div>
+                    <div class="sc-ring-slot" data-sc-slot="undersuit" onclick="openSlotOrItemModal('undersuit')" title="Undersuit"><span>🧍</span></div>
+                    <div class="sc-ring-slot" data-sc-slot="arms" onclick="openSlotOrItemModal('arms')" title="Arms"><span>💪</span></div>
+                    <div class="sc-ring-slot" data-sc-slot="legs" onclick="openSlotOrItemModal('legs')" title="Legs"><span>🦵</span></div>
+                  </div>
                 </div>
+
+                <!-- COLUNA DIREITA: EXTERNAL / ALL (WAREHOUSE / LOOT / ELEVATOR) -->
+                <div class="sc-full-col">
+                  <div class="sc-full-panel" style="height: 100%;">
+                    <div class="sc-full-hdr">
+                      <span>EXTERNAL / ALL</span>
+                      <span id="si-full-ext-cap" class="sc-full-cap-txt">0 ITENS</span>
+                    </div>
+                    <div id="si-full-external-grid" class="sc-full-tile-grid ext"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- CATÁLOGO DETALHADO (IMAGEM + NOME + DESCRIÇÃO COMPLETA DE TODOS OS ITENS CAPTURADOS) -->
+              <div class="mg-glass-panel" style="margin-top: 2px;">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 12px;">CATÁLOGO CAPTURADO (IMAGEM • NOME • DESCRIÇÃO)</span>
+                    <span id="si-filter-summary" class="mg-header-sub">TODAS AS ZONAS</span>
+                  </div>
+                </div>
+                <div id="si-items-grid" class="si-items-grid"></div>
               </div>
             </div>
 
@@ -2064,7 +2249,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.1</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.2</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -2087,9 +2272,97 @@
     </div>
   </div>
 
+  <!-- ================= STAR INVENTORY ITEM INSPECTOR MODAL (v6.5.2) ================= -->
+  <div id="si-item-modal" class="modal-overlay">
+    <div class="modal-window hud-brackets" style="max-width: 560px; border-color: rgba(46, 220, 255, 0.72);">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 20px;">🎒</span>
+          <div>
+            <div class="modal-title" id="si-modal-heading">Detalhes do Item</div>
+            <div id="si-modal-sub" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan);">STAR INVENTORY // INSPETOR</div>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="closeStarInventoryModal()" title="Fechar">&times;</button>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 150px 1fr; gap: 14px; align-items: start;">
+        <div id="si-modal-img-box" class="si-modal-img-box">📦</div>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <div class="form-group" style="margin: 0;">
+            <label>Nome do Item:</label>
+            <input type="text" id="si-modal-name" class="form-input" placeholder="Nome do item">
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 78px 90px; gap: 6px;">
+            <div class="form-group" style="margin: 0;">
+              <label>Zona:</label>
+              <select id="si-modal-zone" class="form-input" style="font-size: 11px;">
+                <option value="EQUIPPED">🧍 Equipado</option>
+                <option value="BACKPACK">🎒 Backpack</option>
+                <option value="EXTERNAL">📦 External</option>
+                <option value="WAREHOUSE">🏙️ Warehouse</option>
+                <option value="ELEVATOR">🟨 Elevator</option>
+                <option value="SHIP">🛸 Nave</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label>Qtd:</label>
+              <input type="number" id="si-modal-qty" class="form-input" min="1" value="1">
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label>Estado/Ammo:</label>
+              <input type="text" id="si-modal-badge" class="form-input" placeholder="100% / 25/25">
+            </div>
+          </div>
+          <div class="form-group" style="margin: 0;">
+            <label>Equipar no Slot do Piloto:</label>
+            <select id="si-modal-slot" class="form-input" style="font-size: 11px;">
+              <option value="">— Nenhum slot equipado —</option>
+              <option value="undersuit">🧍 Undersuit</option>
+              <option value="helmet">🪖 Helmet</option>
+              <option value="visor">🥽 Visor</option>
+              <option value="core">🛡️ Core / Peito</option>
+              <option value="arms">💪 Arms</option>
+              <option value="legs">🦵 Legs</option>
+              <option value="backpack">🎒 Backpack</option>
+              <option value="primary1">🔫 Primary Weapon 1</option>
+              <option value="primary2">🔫 Primary Weapon 2</option>
+              <option value="sidearm">🔫 Sidearm / Pistol</option>
+              <option value="multitool">🔧 Multi-Tool</option>
+              <option value="knife">🗡️ Knife / Melee</option>
+              <option value="mag1">🎯 Magazine 1</option>
+              <option value="mag2">🎯 Magazine 2</option>
+              <option value="mag3">🎯 Magazine 3</option>
+              <option value="mag4">🎯 Magazine 4</option>
+              <option value="consumable1">💉 Consumable 1</option>
+              <option value="consumable2">💉 Consumable 2</option>
+              <option value="consumable3">💉 Consumable 3</option>
+              <option value="consumable4">💉 Consumable 4</option>
+              <option value="throwable1">💣 Throwable 1</option>
+              <option value="throwable2">💣 Throwable 2</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-group" style="margin: 4px 0 0 0;">
+        <label>Descrição Completa (OCR / Notas):</label>
+        <textarea id="si-modal-desc" class="form-input" rows="4" style="resize: vertical; font-size: 11.5px; line-height: 1.45;" placeholder="Descrição capturada do tooltip do Star Citizen..."></textarea>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);">
+        <button type="button" class="btn-secondary" style="border-color: rgba(255,59,92,0.55); color: #ff8fa3;" onclick="deleteModalStarInventoryItem()">🗑️ Remover</button>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-secondary" onclick="closeStarInventoryModal()">Cancelar</button>
+          <button type="button" class="btn-glow" style="padding: 7px 16px;" onclick="saveStarInventoryModal()">💾 Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.5.1"></script>
+  <script src="app.js?v=6.5.2"></script>
 </body>
 </html>

@@ -4549,6 +4549,8 @@ input[type="range"] {
 .si-zone-pill.warehouse { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(56, 226, 157, 0.45); }
 .si-zone-pill.elevator  { background: rgba(240, 164, 38, 0.2); color: #ffd57a; border: 1px solid rgba(240, 164, 38, 0.5); }
 .si-zone-pill.equipped  { background: rgba(72, 220, 255, 0.2); color: #7dd3fc; border: 1px solid rgba(72, 220, 255, 0.5); }
+.si-zone-pill.backpack  { background: rgba(45, 212, 191, 0.2); color: #5eead4; border: 1px solid rgba(45, 212, 191, 0.5); }
+.si-zone-pill.external  { background: rgba(148, 163, 184, 0.22); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.48); }
 .si-zone-pill.ship      { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.5); }
 .si-reg-badge {
   font-family: var(--font-mono);
@@ -4567,6 +4569,514 @@ input[type="range"] {
     grid-template-columns: 1fr;
   }
   .axes-controls-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ==========================================================================
+   v6.5.2 DUAL STAR CITIZEN INVENTORY STYLES (QUICK HUD + FULL LOOTING VIEW)
+   ========================================================================== */
+.si-style-switcher {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(4, 12, 22, 0.85);
+  border: 1px solid rgba(46, 220, 255, 0.35);
+}
+.si-style-btn {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.si-style-btn:hover {
+  color: #fff;
+}
+.si-style-btn.active {
+  background: rgba(46, 220, 255, 0.24);
+  border-color: #2edcff;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(46, 220, 255, 0.32);
+}
+
+/* ESTILO 1: STAR CITIZEN QUICK HUD (CYAN NEON GLASS FRAMES — IMAGENS 1 & 2) */
+.sc-quick-hud-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 10px;
+  align-items: stretch;
+}
+.sc-quick-hud-wrap.hidden {
+  display: none;
+}
+.sc-quick-panels-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(260px, 0.95fr);
+  gap: 12px;
+  align-items: stretch;
+}
+.sc-quick-row {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+}
+.sc-quick-row.hidden {
+  display: none;
+}
+
+.sc-cyan-frame {
+  position: relative;
+  border-radius: 12px;
+  padding: 10px 14px 12px 12px;
+  background: linear-gradient(155deg, rgba(16, 40, 56, 0.72), rgba(7, 20, 31, 0.86));
+  border: 1.5px solid rgba(46, 220, 255, 0.78);
+  box-shadow: 0 0 20px rgba(46, 220, 255, 0.16), inset 0 0 22px rgba(20, 95, 130, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.sc-cyan-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(75, 165, 205, 0.32), rgba(20, 55, 78, 0.12));
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #e6f8ff;
+}
+.sc-dots {
+  color: #2edcff;
+  font-weight: 900;
+  margin-right: 3px;
+}
+.sc-frame-serial {
+  position: absolute;
+  right: 3px;
+  bottom: 24px;
+  writing-mode: vertical-rl;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  letter-spacing: 1px;
+  color: rgba(46, 220, 255, 0.6);
+  pointer-events: none;
+}
+
+/* Armor 5-slot asymmetric grid (Undersuit tall left + Core/Arms + Helmet/Legs) */
+.sc-quick-armor-box { flex: 1.45; }
+.sc-quick-bp-equip  { flex: 0.62; }
+.sc-armor-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 7px;
+  flex: 1;
+  min-height: 215px;
+}
+.sc-slot-tile {
+  position: relative;
+  border-radius: 6px;
+  background: radial-gradient(circle at 50% 45%, rgba(40, 72, 95, 0.35), rgba(8, 18, 28, 0.85));
+  border: 1px solid rgba(110, 210, 245, 0.25);
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 82px;
+  transition: border-color 0.16s, box-shadow 0.16s, transform 0.12s;
+}
+.sc-slot-tile:hover {
+  border-color: #2edcff;
+  box-shadow: 0 0 12px rgba(46, 220, 255, 0.32);
+}
+.sc-slot-tile.tall {
+  grid-row: 1 / span 2;
+}
+.sc-slot-tile.bp-main {
+  flex: 1;
+  min-height: 155px;
+}
+.sc-slot-tile.wide {
+  min-height: 52px;
+  flex: 1;
+}
+.sc-slot-tile.half {
+  min-height: 52px;
+  flex: 1;
+}
+.sc-slot-tile.sm {
+  min-height: 76px;
+}
+.sc-slot-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 4px;
+}
+.sc-slot-ph {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.8px;
+  color: rgba(165, 215, 240, 0.42);
+  text-transform: uppercase;
+  text-align: center;
+  padding: 4px;
+}
+.sc-slot-qty {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #e6f9ff;
+  text-shadow: 0 1px 4px #000;
+}
+.sc-slot-stat {
+  position: absolute;
+  bottom: 4px;
+  left: 5px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #b8f1ff;
+  text-shadow: 0 1px 4px #000;
+}
+.sc-slot-namebar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 2px 5px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #f0faff;
+  background: linear-gradient(180deg, rgba(4,12,20,0), rgba(4,12,20,0.88));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Weapons Loadout + Magazine + Consumables / Throwables (Imagem 2) */
+.sc-quick-weapons-box { flex: 1.15; }
+.sc-quick-mag-box     { flex: 0.85; }
+.sc-quick-cons-box    { flex: 1.05; }
+.sc-weapons-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+.sc-weapon-row {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+}
+.sc-att-pips {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 10px;
+}
+.sc-att-pips i {
+  display: block;
+  height: 12px;
+  border-radius: 2px;
+  border: 1px solid rgba(46, 220, 255, 0.5);
+  background: rgba(12, 34, 52, 0.65);
+}
+.sc-mag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  flex: 1;
+}
+.sc-cons-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+.sc-throw-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+/* Backpack 3x2 Paginated Grid */
+.sc-bp-cap-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: #2edcff;
+}
+.sc-bp-cap-fill {
+  display: inline-block;
+  width: 38px;
+  height: 7px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #00b8ff, #39f3ff);
+  box-shadow: 0 0 8px rgba(46, 220, 255, 0.5);
+}
+.sc-quick-bp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(84px, 1fr));
+  gap: 6px;
+  flex: 1;
+}
+.sc-quick-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #e6f9ff;
+  padding-top: 2px;
+}
+.sc-pager-arrow {
+  background: transparent;
+  border: none;
+  color: #2edcff;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+.sc-pager-arrow:hover {
+  color: #fff;
+  text-shadow: 0 0 8px #2edcff;
+}
+
+/* Right Vertical Cyan Icon Rail */
+.sc-quick-icon-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  justify-content: flex-start;
+}
+.sc-rail-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 9px;
+  background: rgba(10, 26, 40, 0.85);
+  border: 1.5px solid rgba(46, 220, 255, 0.45);
+  color: #d8f4ff;
+  font-size: 18px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.16s;
+}
+.sc-rail-btn:hover,
+.sc-rail-btn.active {
+  background: rgba(46, 220, 255, 0.25);
+  border-color: #2edcff;
+  box-shadow: 0 0 14px rgba(46, 220, 255, 0.4);
+}
+
+/* ESTILO 2: FULL PERSONAL / PILOT PAPERDOLL / EXTERNAL (IMAGEM 3) */
+.sc-full-inv-grid {
+  display: grid;
+  grid-template-columns: minmax(275px, 1fr) minmax(290px, 1.05fr) minmax(275px, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+.sc-full-inv-grid.hidden {
+  display: none;
+}
+.sc-full-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.sc-full-panel {
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: linear-gradient(160deg, rgba(12, 26, 36, 0.88), rgba(6, 14, 22, 0.92));
+  border: 1px solid rgba(110, 210, 240, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sc-full-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(90, 155, 185, 0.18);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  color: #e2f5ff;
+}
+.sc-full-cap-txt {
+  font-size: 9.5px;
+  color: #5eead4;
+}
+.sc-full-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 225px;
+  overflow-y: auto;
+}
+.sc-full-tile-grid.ext {
+  max-height: 410px;
+}
+.sc-full-equip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sc-full-equip-row {
+  display: grid;
+  grid-template-columns: 1.8fr repeat(3, 40px);
+  gap: 5px;
+  align-items: stretch;
+}
+.sc-slot-tile.sm-eq {
+  min-height: 44px;
+}
+.sc-att-box {
+  border-radius: 5px;
+  border: 1px solid rgba(110, 210, 240, 0.24);
+  background: rgba(6, 16, 26, 0.8);
+  color: rgba(150, 210, 235, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+
+/* Center Pilot Paperdoll + Circular Loadout Rings */
+.sc-full-pilot-stage {
+  border-radius: 12px;
+  padding: 12px 10px;
+  background: radial-gradient(circle at 50% 45%, rgba(25, 70, 95, 0.34), rgba(5, 14, 24, 0.92));
+  border: 1px solid rgba(72, 220, 255, 0.32);
+  display: grid;
+  grid-template-columns: 88px 1fr 64px;
+  gap: 8px;
+  align-items: center;
+  min-height: 420px;
+}
+.sc-pilot-ring-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.sc-ring-cluster {
+  display: grid;
+  grid-template-columns: repeat(2, 38px);
+  gap: 6px;
+}
+.sc-ring-slot {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(8, 22, 34, 0.9);
+  border: 2px solid rgba(110, 225, 255, 0.58);
+  box-shadow: 0 0 12px rgba(46, 220, 255, 0.18), inset 0 0 10px rgba(46, 220, 255, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+  font-size: 16px;
+  color: rgba(200, 238, 255, 0.72);
+  transition: transform 0.14s, border-color 0.16s, box-shadow 0.16s;
+}
+.sc-ring-slot:hover {
+  transform: scale(1.07);
+  border-color: #2edcff;
+  box-shadow: 0 0 16px rgba(46, 220, 255, 0.55);
+}
+.sc-ring-slot.lg {
+  width: 66px;
+  height: 66px;
+  font-size: 22px;
+}
+.sc-ring-slot.sm {
+  width: 38px;
+  height: 38px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.sc-ring-slot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.sc-pilot-figure-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+}
+.sc-pilot-figure-img {
+  max-height: 360px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+  filter: drop-shadow(0 0 16px rgba(46, 220, 255, 0.35));
+  opacity: 0.9;
+}
+.sc-pilot-caption {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  color: rgba(120, 225, 255, 0.75);
+}
+
+/* Item Inspector Modal Image Preview */
+.si-modal-img-box {
+  width: 150px;
+  height: 150px;
+  border-radius: 10px;
+  background: rgba(5, 13, 22, 0.92);
+  border: 1.5px solid rgba(46, 220, 255, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 42px;
+}
+.si-modal-img-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 4px;
+}
+
+@media (max-width: 1240px) {
+  .sc-quick-panels-area,
+  .sc-full-inv-grid {
     grid-template-columns: 1fr;
   }
 }
