@@ -90,7 +90,7 @@ WEB_DIR = os.path.join(get_resource_dir(), "web")
 HOST = "127.0.0.1"
 PORT = 8765
 
-app = FastAPI(title="Star Citizen Warthog Commander Pro")
+app = FastAPI(title="SC COMMANDER")
 
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 

@@ -32,7 +32,7 @@ import time
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Star Citizen Warthog Commander - Elimina problemas de inversão de IDs e interruptores contínuos."
+        description="SC COMMANDER — Controlo HOTAS/HOSAS, Telemetria gRPC, Luzes RGB/Ambilight e Inventário para Star Citizen."
     )
     parser.add_argument("--legacy-gui", action="store_true", help="Inicia a interface clássica Tkinter")
     parser.add_argument("--diagnose", action="store_true", help="Executa diagnóstico rápido do Star Citizen na consola")
@@ -98,7 +98,7 @@ def main():
         sys.exit(0)
 
     if args.daemon:
-        print("\n[Warthog Commander] A iniciar daemon de interruptores em segundo plano...")
+        print("\n[SC COMMANDER] A iniciar daemon de interruptores em segundo plano...")
         watcher = WarthogDeviceWatcher()
         engine = SwitchEngine(config.get("mappings", {}), config.get("pulse_hold_ms", 60))
         watcher.on_button_change = engine.handle_button_event
@@ -140,8 +140,8 @@ if __name__ == "__main__":
                 import ctypes
                 ctypes.windll.user32.MessageBoxW(
                     0,
-                    f"Erro ao iniciar SC Warthog Commander:\n\n{exc}\n\nDetalhes guardados em crash_log.txt",
-                    "SC Warthog Commander - Erro",
+                    f"Erro ao iniciar SC COMMANDER:\n\n{exc}\n\nDetalhes guardados em crash_log.txt",
+                    "SC COMMANDER - Erro",
                     0x10,
                 )
             except Exception:

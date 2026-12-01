@@ -55,7 +55,7 @@ def detect_rgb_conflicts() -> list[dict]:
     known_apps = [
         (("wallpaper64.exe", "wallpaper32.exe", "wallpaperservice64.exe"),
          "Wallpaper Engine", "razer",
-         "Desativa o plugin LED (Definições ➔ Plugins ➔ iCUE & Chroma SDK) ou coloca 'SC HOTAS Commander PRO' no topo em Razer Synapse ➔ Connect ➔ Apps."),
+         "Desativa o plugin LED (Definições ➔ Plugins ➔ iCUE & Chroma SDK) ou coloca 'SC COMMANDER' no topo em Razer Synapse ➔ Connect ➔ Apps."),
         (("mystic_light_service.exe", "lightkeeperservice.exe", "msi.centralserver.exe"),
          "MSI Mystic Light", "razer",
          "Em MSI Center ➔ Mystic Light desativa 'Sincronizar com Razer Chroma / Terceiros'."),
@@ -1156,10 +1156,10 @@ class RazerChromaController:
 
     def _connect_synapse(self) -> bool:
         payload = {
-            "title": "SC HOTAS Commander PRO",
+            "title": "SC COMMANDER",
             "description": "Telemetria Star Citizen em tempo real para TODOS os Teclados Razer Chroma",
             "author": {
-                "name": "SC HOTAS Commander",
+                "name": "SC COMMANDER",
                 "contact": "https://github.com/tiagofcustodio/Sc-commander-warthog",
             },
             "device_supported": ["keyboard", "mouse", "headset", "mousepad", "keypad", "chromalink"],

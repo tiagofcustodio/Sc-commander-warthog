@@ -1,5 +1,5 @@
 /* ==========================================================================
-   STAR CITIZEN WARTHOG COMMANDER PRO - CLIENT SCRIPT & AUDIO ENGINE
+   SC COMMANDER - CLIENT SCRIPT & AUDIO ENGINE
    ========================================================================== */
 
 let ws = null;
@@ -595,7 +595,7 @@ function handleServerMessage(data) {
       populateConfig(data.config);
       if (data.config && data.config.app_version) {
         const hv = document.getElementById('app-version-tag');
-        if (hv) hv.textContent = 'UEE // MIL-GLASS v' + data.config.app_version;
+        if (hv) hv.textContent = 'v' + data.config.app_version;
       }
       break;
 
@@ -4072,7 +4072,7 @@ function applyGitHubConfig(cfg) {
   const verEl = document.getElementById('gh-current-version');
   if (verEl && cfg.app_version) verEl.textContent = 'v' + cfg.app_version;
   const headerVerEl = document.getElementById('app-version-tag');
-  if (headerVerEl && cfg.app_version) headerVerEl.textContent = 'UEE // MIL-GLASS v' + cfg.app_version;
+  if (headerVerEl && cfg.app_version) headerVerEl.textContent = 'v' + cfg.app_version;
   const repoEl = document.getElementById('gh-input-repo');
   const branchEl = document.getElementById('gh-input-branch');
   const autoEl = document.getElementById('gh-chk-autocheck');
@@ -5985,7 +5985,7 @@ function exportCompleteMappingsPDF() {
   const modeLabel = singleModeEnabled
     ? '🔒 Modo Único (Teclas Iguais para Tudo)'
     : (cachedModesSummary.find(p => p.id === currentProfile)?.name || currentProfile);
-  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.3.2').trim();
+  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.4.1').trim();
   const nowStr = new Date().toLocaleString('pt-PT');
 
   const thrImgSrc = document.getElementById('vmap-img-throttle')?.getAttribute('src') || '/x56_throttle.png';
@@ -6147,7 +6147,7 @@ function exportCompleteMappingsPDF() {
   sheet.innerHTML = `
     <div class="pdf-header">
       <div>
-        <h1>MAPA COMPLETO DE TECLAS — STAR CITIZEN HOTAS COMMANDER</h1>
+        <h1>MAPA COMPLETO DE TECLAS — SC COMMANDER</h1>
         <div class="pdf-sub">Kit Ativo: <strong>${_pdfEscapeHtml(kitName)}</strong> &nbsp;|&nbsp; Modo: <strong>${_pdfEscapeHtml(modeLabel)}</strong> &nbsp;|&nbsp; Gerado em ${_pdfEscapeHtml(nowStr)}</div>
       </div>
       <div class="pdf-meta-pills">

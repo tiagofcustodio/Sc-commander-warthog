@@ -24,7 +24,7 @@ from typing import Optional, Tuple
 
 from config import get_app_dir
 
-APP_VERSION = "6.4.0"
+APP_VERSION = "6.4.1"
 APP_DIR = get_app_dir()
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 STATE_FILE = os.path.join(APP_DIR, "update_state.json")
@@ -466,7 +466,7 @@ def _build_update_ps1_content(
 
     return f"""$ErrorActionPreference = 'SilentlyContinue'
 try {{
-    $Host.UI.RawUI.WindowTitle = 'SC HOTAS Commander - Atualizador'
+    $Host.UI.RawUI.WindowTitle = 'SC COMMANDER - Atualizador'
 }} catch {{}}
 
 $AppDir      = {_ps_single_quote(app_dir)}
@@ -488,7 +488,7 @@ function Write-UpdLog([string]$msg) {{
 }}
 
 Write-Host '============================================================'
-Write-Host '   SC HOTAS COMMANDER - ATUALIZACAO AUTOMATICA'
+Write-Host '   SC COMMANDER - ATUALIZACAO AUTOMATICA'
 Write-Host '============================================================'
 Write-UpdLog "[1/4] A aguardar encerramento do programa antigo '$ProcName' ($ExeName)..."
 

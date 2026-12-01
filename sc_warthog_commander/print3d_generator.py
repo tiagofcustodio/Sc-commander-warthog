@@ -592,7 +592,7 @@ def generate_dual_throttle_annotated_diagram(output_path: Path) -> Path:
     footer_y = H - 64
     draw.text(
         (pad + 24, footer_y),
-        "SC WARTHOG COMMANDER  •  PRONTO PARA IMPRESSÃO / CONSULTA RÁPIDA  •  RETROILUMINAÇÃO E 5 LEDs ATIVOS VIA HID 36-BYTE REPORT",
+        "SC COMMANDER  •  PRONTO PARA IMPRESSÃO / CONSULTA RÁPIDA  •  RETROILUMINAÇÃO E 5 LEDs ATIVOS VIA HID 36-BYTE REPORT",
         font=_get_font(18, bold=True),
         fill=(0, 200, 255, 200),
     )

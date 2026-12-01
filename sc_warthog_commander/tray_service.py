@@ -47,7 +47,7 @@ def _find_console_hwnds() -> list[int]:
             cls = win32gui.GetClassName(hwnd) or ""
             if cls in ("CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"):
                 title = (win32gui.GetWindowText(hwnd) or "").lower()
-                if any(k in title for k in ("warthog", "main.py", "run.bat", "sc_warthog_commander")):
+                if any(k in title for k in ("sc commander", "warthog", "main.py", "run.bat", "sc_warthog_commander")):
                     if hwnd not in hwnds:
                         hwnds.append(hwnd)
         except Exception:
@@ -77,7 +77,7 @@ def _find_dashboard_hwnds() -> list[int]:
             if cls in ("WarthogSCTrayClass", "CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"):
                 return True
             title = (win32gui.GetWindowText(hwnd) or "").lower()
-            if any(k in title for k in ("warthog sc commander", "hotas sc commander", "warthog commander", "aegis // warthog", "aegis // hotas", "127.0.0.1:8765")):
+            if any(k in title for k in ("sc commander", "warthog sc commander", "hotas sc commander", "warthog commander", "aegis // warthog", "aegis // hotas", "127.0.0.1:8765")):
                 if hwnd not in hwnds:
                     hwnds.append(hwnd)
         except Exception:
@@ -255,7 +255,7 @@ class WarthogTrayIcon:
         if not hicon:
             hicon = win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
         flags = win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP
-        nid = (self.hwnd, 0, flags, win32con.WM_USER + 20, hicon, "Warthog SC Commander PRO (Clique para abrir)")
+        nid = (self.hwnd, 0, flags, win32con.WM_USER + 20, hicon, "SC COMMANDER (Clique para abrir)")
         win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, nid)
 
         win32gui.PumpMessages()

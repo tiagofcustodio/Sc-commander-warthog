@@ -1070,7 +1070,7 @@ def generate_sc_xml_from_config(
 
     if custom_notes:
         lines.append('')
-        lines.append('  <!-- Controlos adicionais geridos pelo SC HOTAS Commander em segundo plano:')
+        lines.append('  <!-- Controlos adicionais geridos pelo SC COMMANDER em segundo plano:')
         for note in custom_notes[:45]:
             safe_note = note.replace("--", "-")
             lines.append(f'       * {safe_note}')

@@ -1,4 +1,4 @@
-# 🚀 Star Citizen — Warthog Commander PRO (v5.6 UEE MIL-GLASS)
+# 🚀 SC COMMANDER (v6.4)
 
 > **☕ If you like this project, buy me a coffee:** [https://paypal.me/tcustodio](https://paypal.me/tcustodio)  
 > **📦 GitHub Repository:** [https://github.com/tiagofcustodio/Sc-commander-warthog](https://github.com/tiagofcustodio/Sc-commander-warthog)  
@@ -97,7 +97,7 @@ Analysis of Star Citizen's `actionmaps.xml` and Thrustmaster HOTAS Warthog hardw
 ### Option 1 — Standalone Executable (Recommended, Zero Setup)
 1. Download **[`SC_Warthog_Commander.exe`](https://github.com/tiagofcustodio/Sc-commander-warthog/raw/main/dist/SC_Warthog_Commander.exe)** (all Python & UI dependencies bundled — ~44 MB).
 2. Double-click **`SC_Warthog_Commander.exe`** (automatically requests Administrator privileges to write to Star Citizen's `actionmaps.xml` and send inputs in-game).
-3. The **Warthog Commander PRO** dashboard opens automatically, with a System Tray icon for minimizing to the tray.
+3. The **SC COMMANDER** dashboard opens automatically, with a System Tray icon for minimizing to the tray.
 
 ### Option 2 — Run from Source / Rebuild `.exe`
 1. Double-click **`run.bat`** to run directly from Python source (requests Administrator privileges automatically).
