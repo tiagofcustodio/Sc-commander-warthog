@@ -219,8 +219,101 @@ def _default_bundled_catalog_dir() -> Path:
     return Path(__file__).resolve().parent / "assets" / "catalog"
 
 
-def compute_image_fingerprint(img_or_bgr) -> Optional[dict]:
-    """Calcula impressão digital visual rápida (dhash, ahash, gvec64, chist36) em NumPy + Pillow."""
+def extract_tight_foreground(img: Image.Image, strip_hud_corners: bool = False) -> Image.Image:
+    """Recorta automaticamente o objeto principal ignorando fundos uniformes/HUD e textos de canto."""
+    rgba = img.convert("RGBA")
+    arr_rgba = np.asarray(rgba)
+    if arr_rgba.shape[2] == 4 and int(np.min(arr_rgba[:, :, 3])) < 200:
+        mask = arr_rgba[:, :, 3] > 24
+        if int(np.sum(mask)) > 64:
+            ys, xs = np.where(mask)
+            y0, y1 = max(0, int(ys.min()) - 2), min(arr_rgba.shape[0], int(ys.max()) + 3)
+            x0, x1 = max(0, int(xs.min()) - 2), min(arr_rgba.shape[1], int(xs.max()) + 3)
+            bg = Image.new("RGBA", rgba.size, (11, 21, 32, 255))
+            comp = Image.alpha_composite(bg, rgba).convert("RGB")
+            return comp.crop((x0, y0, x1, y1))
+
+    rgb = rgba.convert("RGB")
+    arr = np.asarray(rgb, dtype=np.float32)
+    h, w = arr.shape[:2]
+    if h < 16 or w < 16:
+        return rgb
+
+    border_px = np.concatenate([
+        arr[:max(2, h // 10), :, :].reshape(-1, 3),
+        arr[-max(2, h // 10):, :, :].reshape(-1, 3),
+        arr[:, :max(2, w // 12), :].reshape(-1, 3),
+        arr[:, -max(2, w // 12):, :].reshape(-1, 3),
+    ], axis=0)
+    bg_med = np.median(border_px, axis=0)
+
+    gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    gx = np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
+    gy = np.abs(np.diff(gray, axis=0, prepend=gray[:1, :]))
+    edge = gx + gy
+    cdist = np.sqrt(np.sum((arr - bg_med[None, None, :]) ** 2, axis=2))
+
+    if strip_hud_corners and h >= 32 and w >= 48:
+        edge[:max(3, int(h * 0.08)), :] = 0
+        edge[int(h * 0.88):, :] = 0
+        cdist[:max(3, int(h * 0.08)), :] = 0
+        cdist[int(h * 0.88):, :] = 0
+        edge[int(h * 0.62):, :int(w * 0.28)] = 0
+        cdist[int(h * 0.62):, :int(w * 0.28)] = 0
+        edge[:int(h * 0.26), :int(w * 0.22)] = 0
+        edge[:int(h * 0.26), int(w * 0.78):] = 0
+
+    score = edge * 1.4 + cdist * 0.85
+    thr = max(26.0, float(np.percentile(score, 82)))
+    mask = score >= thr
+    if int(np.sum(mask)) < 40:
+        return rgb
+
+    col_sum = mask.sum(axis=0)
+    row_sum = mask.sum(axis=1)
+    c_thr = max(2, int(col_sum.max() * 0.12))
+    r_thr = max(2, int(row_sum.max() * 0.12))
+    xs = np.where(col_sum >= c_thr)[0]
+    ys = np.where(row_sum >= r_thr)[0]
+    if len(xs) < 6 or len(ys) < 6:
+        return rgb
+    x0, x1 = max(0, int(xs[0]) - 3), min(w, int(xs[-1]) + 4)
+    y0, y1 = max(0, int(ys[0]) - 3), min(h, int(ys[-1]) + 4)
+    return rgb.crop((x0, y0, x1, y1))
+
+
+def compute_hog_vec(img: Image.Image, flip: bool = False) -> np.ndarray:
+    """Descritor HOG puro em NumPy (4x6 células x 8 orientações = 192 dims) invariante a brilho e cor de fundo."""
+    if flip:
+        img = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    g = np.asarray(img.resize((64, 48), Image.Resampling.BILINEAR).convert("L"), dtype=np.float32)
+    gx = np.zeros_like(g)
+    gy = np.zeros_like(g)
+    gx[:, 1:-1] = g[:, 2:] - g[:, :-2]
+    gy[1:-1, :] = g[2:, :] - g[:-2, :]
+    mag = np.sqrt(gx * gx + gy * gy)
+    mag_thr = max(8.0, float(np.percentile(mag, 55)))
+    mag = np.where(mag >= mag_thr, mag, 0.0)
+    ang = (np.arctan2(gy, gx) % np.pi) / np.pi
+    bins = np.clip((ang * 8.0).astype(np.int32), 0, 7)
+
+    feats = []
+    rh, cw = 48 // 4, 64 // 6
+    for r in range(4):
+        for c in range(6):
+            r0, r1 = r * rh, (r + 1) * rh
+            c0, c1 = c * cw, (c + 1) * cw if c < 5 else 64
+            cell_b = bins[r0:r1, c0:c1].ravel()
+            cell_m = mag[r0:r1, c0:c1].ravel()
+            h8 = np.bincount(cell_b, weights=cell_m, minlength=8).astype(np.float32)
+            nrm = float(np.linalg.norm(h8)) + 1e-4
+            feats.append(h8 / nrm)
+    vec = np.concatenate(feats)
+    return vec / (float(np.linalg.norm(vec)) + 1e-6)
+
+
+def compute_image_fingerprint(img_or_bgr, strip_hud_corners: bool = False) -> Optional[dict]:
+    """Calcula impressão digital visual robusta (HOG 192d + proporção + cor + dHash/aHash) em NumPy + Pillow."""
     try:
         if isinstance(img_or_bgr, Image.Image):
             img = img_or_bgr
@@ -233,17 +326,22 @@ def compute_image_fingerprint(img_or_bgr) -> Optional[dict]:
         else:
             return None
 
-        rgba = img.convert("RGBA")
-        bg = Image.new("RGBA", rgba.size, (11, 21, 32, 255))
-        comp = Image.alpha_composite(bg, rgba).convert("RGB")
-
-        w, h = comp.size
-        if w < 8 or h < 8:
+        tight = extract_tight_foreground(img, strip_hud_corners=strip_hud_corners)
+        tw, th = tight.size
+        if tw < 8 or th < 8:
             return None
-        side = max(w, h)
-        sq = Image.new("RGB", (side, side), (11, 21, 32))
-        sq.paste(comp, ((side - w) // 2, (side - h) // 2))
-        comp = sq
+        aspect = round(tw / float(max(1, th)), 3)
+
+        # 1. HOG 192-dim quantizado (0..15 em 192 chars hex)
+        hog_v = compute_hog_vec(tight, flip=False)
+        h_max = float(np.max(hog_v)) + 1e-6
+        h_q = np.clip(np.round((hog_v / h_max) * 15.0), 0, 15).astype(np.uint8)
+        hog_hex = "".join(f"{int(v):x}" for v in h_q)
+
+        # 2. dHash + aHash sobre o recorte justo em quadrado
+        side = max(tw, th)
+        comp = Image.new("RGB", (side, side), (11, 21, 32))
+        comp.paste(tight, ((side - tw) // 2, (side - th) // 2))
 
         g98 = np.asarray(comp.resize((9, 8), Image.Resampling.BILINEAR).convert("L"), dtype=np.int16)
         dbits = (g98[:, 1:] > g98[:, :-1]).flatten()
@@ -262,12 +360,13 @@ def compute_image_fingerprint(img_or_bgr) -> Optional[dict]:
         g_q = np.clip(np.round(g_norm.flatten() * 15.0), 0, 15).astype(np.uint8)
         gvec_hex = "".join(f"{int(v):x}" for v in g_q)
 
-        small_hsv = np.asarray(comp.resize((48, 48), Image.Resampling.BILINEAR).convert("HSV"), dtype=np.uint8)
+        # 3. Histograma cromático sobre o objeto recortado
+        small_hsv = np.asarray(tight.resize((48, 48), Image.Resampling.BILINEAR).convert("HSV"), dtype=np.uint8)
         h_ch = small_hsv[:, :, 0].flatten()
         s_ch = small_hsv[:, :, 1].flatten()
         v_ch = small_hsv[:, :, 2].flatten()
 
-        fg = v_ch >= 40
+        fg = v_ch >= 38
         if int(np.sum(fg)) < 32:
             fg = np.ones_like(v_ch, dtype=bool)
 
@@ -276,7 +375,7 @@ def compute_image_fingerprint(img_or_bgr) -> Optional[dict]:
         h_hist, _ = np.histogram(h_fg[sat_mask], bins=18, range=(0, 256))
         gray_hist, _ = np.histogram(v_fg[~sat_mask], bins=6, range=(0, 256))
 
-        small_rgb = np.asarray(comp.resize((48, 48), Image.Resampling.BILINEAR), dtype=np.uint8).reshape(-1, 3)[fg]
+        small_rgb = np.asarray(tight.resize((48, 48), Image.Resampling.BILINEAR), dtype=np.uint8).reshape(-1, 3)[fg]
         r_hist, _ = np.histogram(small_rgb[:, 0], bins=4, range=(0, 256))
         g_hist, _ = np.histogram(small_rgb[:, 1], bins=4, range=(0, 256))
         b_hist, _ = np.histogram(small_rgb[:, 2], bins=4, range=(0, 256))
@@ -291,7 +390,20 @@ def compute_image_fingerprint(img_or_bgr) -> Optional[dict]:
             "ah": f"{aval:016x}",
             "gv": gvec_hex,
             "ch": chist_hex,
+            "hg": hog_hex,
+            "ar": aspect,
         }
+    except Exception:
+        return None
+
+
+def _decode_hog(hg_hex: str) -> Optional[np.ndarray]:
+    if not hg_hex or len(hg_hex) != 192:
+        return None
+    try:
+        arr = np.fromiter((int(c, 16) for c in hg_hex), dtype=np.float32, count=192)
+        nrm = float(np.linalg.norm(arr))
+        return (arr / nrm) if nrm > 1e-5 else np.zeros(192, dtype=np.float32)
     except Exception:
         return None
 
@@ -334,6 +446,8 @@ class StarCitizenItemCatalog:
         self._fp_keys: list[str] = []
         self._fp_gvec: Optional[np.ndarray] = None
         self._fp_chist: Optional[np.ndarray] = None
+        self._fp_hog: Optional[np.ndarray] = None
+        self._fp_aspect: Optional[np.ndarray] = None
         self._fp_dh: list[int] = []
         self._fp_ah: list[int] = []
         self._meta: dict = {
@@ -347,10 +461,12 @@ class StarCitizenItemCatalog:
         self._load_cache()
 
     def _rebuild_visual_index_unlocked(self) -> None:
-        """Constrói matrizes NumPy para reconhecimento instantâneo por imagem (<3ms)."""
+        """Constrói matrizes NumPy (HOG + proporção + cor + hashes) para reconhecimento visual (<3ms)."""
         keys: list[str] = []
         gvecs: list[np.ndarray] = []
         chists: list[np.ndarray] = []
+        hogs: list[np.ndarray] = []
+        aspects: list[float] = []
         dhs: list[int] = []
         ahs: list[int] = []
         for nk, it in self._items_by_key.items():
@@ -361,19 +477,27 @@ class StarCitizenItemCatalog:
             ch = _decode_chist(str(fp.get("ch") or ""))
             if gv is None or ch is None:
                 continue
+            hg = _decode_hog(str(fp.get("hg") or ""))
+            if hg is None:
+                hg = np.zeros(192, dtype=np.float32)
             try:
                 dh_i = int(str(fp.get("dh") or "0"), 16)
                 ah_i = int(str(fp.get("ah") or "0"), 16)
+                ar_f = float(fp.get("ar") or 1.0)
             except Exception:
                 continue
             keys.append(nk)
             gvecs.append(gv)
             chists.append(ch)
+            hogs.append(hg)
+            aspects.append(ar_f)
             dhs.append(dh_i)
             ahs.append(ah_i)
         self._fp_keys = keys
         self._fp_gvec = np.vstack(gvecs) if gvecs else None
         self._fp_chist = np.vstack(chists) if chists else None
+        self._fp_hog = np.vstack(hogs) if hogs else None
+        self._fp_aspect = np.array(aspects, dtype=np.float32) if aspects else None
         self._fp_dh = dhs
         self._fp_ah = ahs
 
@@ -471,58 +595,62 @@ class StarCitizenItemCatalog:
         crop_bgr: Optional[np.ndarray],
         ocr_name_hint: str = "",
         slot_hint: str = "",
+        stat_badge: str = "",
     ) -> Optional[dict]:
-        """Identifica um item do Star Citizen pela PRÓPRIA IMAGEM (e opcionalmente pelo nome OCR).
-
-        Combina:
-          - Similaridade estrutural (vetor 8x8 normalizado + dHash + aHash)
-          - Similaridade cromática (histograma HSV/RGB ignorando o fundo escuro do inventário)
-          - Similaridade de nome OCR quando disponível
-        """
+        """Identifica um item do Star Citizen pela PRÓPRIA IMAGEM (Tight-Crop + HOG + proporção + cor) e nome OCR."""
         ocr_nk = _norm_key(ocr_name_hint)
         ocr_tokens = {t for t in ocr_nk.split() if len(t) >= 2}
 
-        # Prepara 2 recortes do item (recorte completo + centro 76% para remover molduras/badges de canto!)
-        query_fps: list[tuple[np.ndarray, np.ndarray, int, int]] = []
+        # Se o stat_badge tiver capacidade de carregador (ex.: "0/60" ou "25/25"), extrai o máximo para desempate!
+        mag_cap_hint = ""
+        m_cap = re.search(r"/\s*(\d{1,3})\b", str(stat_badge or ""))
+        if m_cap:
+            mag_cap_hint = m_cap.group(1)
+
+        # Extrai HOG (original + espelhado horizontal), proporção e cor sobre o objeto recortado!
+        q_hog = None
+        q_hog_flip = None
+        q_aspect = 1.0
+        q_chist = None
         if crop_bgr is not None and isinstance(crop_bgr, np.ndarray) and crop_bgr.size > 0:
-            crops_to_try = [crop_bgr]
-            h, w = crop_bgr.shape[:2]
-            if h >= 40 and w >= 40:
-                my, mx = int(h * 0.12), int(w * 0.12)
-                inner = crop_bgr[my : h - my, mx : w - mx]
-                if inner.size > 0:
-                    crops_to_try.append(inner)
-            for c_arr in crops_to_try:
-                fp = compute_image_fingerprint(c_arr)
-                if fp:
-                    gv = _decode_gvec(fp["gv"])
-                    ch = _decode_chist(fp["ch"])
-                    if gv is not None and ch is not None:
-                        query_fps.append((gv, ch, int(fp["dh"], 16), int(fp["ah"], 16)))
+            try:
+                if crop_bgr.ndim == 3 and crop_bgr.shape[2] >= 3:
+                    pil_q = Image.fromarray(crop_bgr[:, :, :3][:, :, ::-1].astype(np.uint8))
+                else:
+                    pil_q = Image.fromarray(crop_bgr.astype(np.uint8)).convert("RGB")
+                tight_q = extract_tight_foreground(pil_q, strip_hud_corners=True)
+                tw, th = tight_q.size
+                if tw >= 8 and th >= 8:
+                    q_aspect = tw / float(max(1, th))
+                    q_hog = compute_hog_vec(tight_q, flip=False)
+                    q_hog_flip = compute_hog_vec(tight_q, flip=True)
+                    fp_q = compute_image_fingerprint(tight_q, strip_hud_corners=False)
+                    if fp_q:
+                        q_chist = _decode_chist(fp_q["ch"])
+            except Exception:
+                q_hog = None
 
         with self._lock:
-            has_vis = bool(query_fps and self._fp_gvec is not None and self._fp_chist is not None and self._fp_keys)
+            has_vis = bool(
+                q_hog is not None
+                and self._fp_hog is not None
+                and self._fp_aspect is not None
+                and self._fp_keys
+            )
             best_vis_scores: Optional[np.ndarray] = None
             if has_vis:
-                for gv, ch, q_dh, q_ah in query_fps:
-                    # Cosine similarity vetorizada em <2ms sobre todas as imagens embutidas!
-                    g_sim = np.clip(self._fp_gvec @ gv, -1.0, 1.0)
-                    g_sim01 = (g_sim + 1.0) * 0.5
-                    c_sim = np.clip(self._fp_chist @ ch, 0.0, 1.0)
-                    vis = 0.55 * g_sim01 + 0.45 * c_sim
-                    # Refina os top-25 candidatos com Hamming exato de dHash + aHash
-                    top_k = min(25, len(self._fp_keys))
-                    top_idx = np.argpartition(vis, -top_k)[-top_k:]
-                    for i_idx in top_idx:
-                        d_ham = 1.0 - ((q_dh ^ self._fp_dh[i_idx]).bit_count() / 64.0)
-                        a_ham = 1.0 - ((q_ah ^ self._fp_ah[i_idx]).bit_count() / 64.0)
-                        vis[i_idx] = 0.36 * g_sim01[i_idx] + 0.36 * c_sim[i_idx] + 0.16 * d_ham + 0.12 * a_ham
-                    if best_vis_scores is None:
-                        best_vis_scores = vis
-                    else:
-                        best_vis_scores = np.maximum(best_vis_scores, vis)
+                sim_o = np.clip(self._fp_hog @ q_hog, 0.0, 1.0)
+                sim_f = np.clip(self._fp_hog @ q_hog_flip, 0.0, 1.0)
+                sim_hog = np.maximum(sim_o, sim_f)
+                asp_diff = np.abs(np.log((self._fp_aspect + 0.05) / (q_aspect + 0.05)))
+                asp_sim = np.exp(-asp_diff * 1.4)
+                if q_chist is not None and self._fp_chist is not None:
+                    c_sim = np.clip(self._fp_chist @ q_chist, 0.0, 1.0)
+                    best_vis_scores = 0.72 * sim_hog + 0.18 * asp_sim + 0.10 * c_sim
+                else:
+                    best_vis_scores = 0.80 * sim_hog + 0.20 * asp_sim
 
-            # 1) Se temos nome OCR, verifica correspondência direta/fuzzy no catálogo inteiro (5.400+ itens)
+            # 1) Se temos nome OCR, verifica correspondência direta/fuzzy no catálogo inteiro (5.200+ itens)
             name_hit = None
             name_score = 0.0
             if ocr_nk:
@@ -547,7 +675,7 @@ class StarCitizenItemCatalog:
                             name_score = sc
                             name_hit = v
 
-            # 2) Combina resultado visual com nome OCR
+            # 2) Combina resultado visual (HOG + proporção + cor) com nome OCR e capacidade
             best_item = None
             best_img_score = 0.0
             best_name_score = 0.0
@@ -555,7 +683,7 @@ class StarCitizenItemCatalog:
             method = ""
 
             if best_vis_scores is not None and len(best_vis_scores) > 0:
-                top_k = min(30, len(self._fp_keys))
+                top_k = min(35, len(self._fp_keys))
                 top_indices = np.argpartition(best_vis_scores, -top_k)[-top_k:]
                 for i_idx in top_indices:
                     nk = self._fp_keys[i_idx]
@@ -563,9 +691,12 @@ class StarCitizenItemCatalog:
                     if not it:
                         continue
                     v_sc = float(best_vis_scores[i_idx])
-                    # Bónus leve se o slot bater certo
                     if slot_hint and it.get("slot") == slot_hint:
                         v_sc = min(1.0, v_sc + 0.04)
+                    if mag_cap_hint and it.get("category") == "weapon":
+                        desc_s = str(it.get("description") or "")
+                        if f"magazine size: {mag_cap_hint}" in desc_s.lower() or f"({mag_cap_hint} cap)" in nk:
+                            v_sc = min(1.0, v_sc + 0.05)
                     n_sc = 0.0
                     if ocr_nk:
                         if ocr_nk == nk:
@@ -586,10 +717,8 @@ class StarCitizenItemCatalog:
                         best_item = it
                         method = "image+name" if (n_sc >= 0.45 and v_sc >= 0.55) else "image"
 
-            # Se o match de nome OCR foi muito forte (ex.: item do Data.p4k sem foto ou com match exato), prioriza-o!
             if name_hit is not None and name_score >= 0.68:
                 if best_item is None or name_score > best_comb + 0.04 or (ocr_nk == name_hit.get("key")):
-                    # Verifica também o score visual do próprio name_hit se tiver fingerprint
                     vis_for_name = 0.0
                     if best_vis_scores is not None and name_hit.get("key") in self._fp_keys:
                         idx_n = self._fp_keys.index(name_hit["key"])
@@ -600,10 +729,9 @@ class StarCitizenItemCatalog:
                     best_comb = max(best_name_score, 0.5 * best_name_score + 0.5 * vis_for_name)
                     method = "image+name" if vis_for_name >= 0.55 else "name"
 
-            # Limiar mínimo para aceitar match puramente visual (sem OCR de nome) vs combinado
             if best_item is None:
                 return None
-            if method == "image" and best_img_score < 0.73:
+            if method == "image" and best_img_score < 0.72:
                 return None
             if method != "image" and best_comb < 0.62:
                 return None

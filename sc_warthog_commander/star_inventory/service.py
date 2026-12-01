@@ -906,9 +906,15 @@ class StarInventoryService:
                         infer_loadout_slot(ocr_name, ocr_item.description if ocr_item else "") if ocr_name else ""
                     )
 
-                    # Captura sempre a imagem do item sob o cursor para reconhecimento visual!
+                    # Captura sempre a imagem do item sob o cursor para reconhecimento visual (HOG + proporção + cor)!
                     tile_bgr = self._grab_hover_tile_bgr(capturer, cx, cy, card_memory, slot_hint=slot_hint)
-                    vis_hit = self.catalog.match_by_image(tile_bgr, ocr_name_hint=ocr_name, slot_hint=slot_hint)
+                    stat_badge_hint = str(ocr_item.stat_badge or "") if ocr_item else ""
+                    vis_hit = self.catalog.match_by_image(
+                        tile_bgr,
+                        ocr_name_hint=ocr_name,
+                        slot_hint=slot_hint,
+                        stat_badge=stat_badge_hint,
+                    )
 
                     if ocr_item is None and vis_hit is None:
                         self._hover_stop.wait(0.18)
