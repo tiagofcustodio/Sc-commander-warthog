@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.5.3</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.3">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.3">
+  <title>SC COMMANDER v6.5.4</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.4">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.5.3">
+  <link rel="stylesheet" href="style.css?v=6.5.4">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.5.3</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.5.4</span>
         </div>
       </div>
 
@@ -231,137 +231,7 @@
                 </div>
               </div>
 
-              <!-- COL B: LOGITECH X56 RGB & WARTHOG LEDS CONTROLLER -->
-              <div class="glass-panel hud-brackets dash-strip-card" id="panel-lighting-container">
-                <div class="dash-strip-header">
-                  <div class="lighting-mode-tabs">
-                    <button type="button" id="btn-light-tab-x56" class="lighting-tab-btn active" onclick="switchLightingPanel('x56', true)">🌈 X56 RGB</button>
-                    <button type="button" id="btn-light-tab-warthog" class="lighting-tab-btn" onclick="switchLightingPanel('warthog', true)">💡 Warthog LEDs</button>
-                  </div>
-                  <div id="warthog-backlight-ctrl" style="display: none; align-items: center; gap: 6px;">
-                    <span style="font-size: 10px; color: var(--text-secondary);">Brilho:</span>
-                    <input type="range" id="slider-backlight" min="0" max="5" value="3" style="width: 70px;" oninput="updateBacklight(this.value)">
-                    <span id="label-backlight" style="font-size: 10.5px; font-weight: bold; color: var(--neon-cyan); min-width: 40px;">Nível 3</span>
-                  </div>
-                  <div id="x56-rgb-header-ctrl" style="display: flex; align-items: center; gap: 5px;">
-                    <button type="button" id="dash-joystick-rgb-conflict-btn" class="x56-temp-badge hidden" style="border-color: rgba(240,164,38,0.85); color: #ffd57a; background: rgba(240,164,38,0.22);" onclick="openRgbConflictScanner()" title="Detetado software externo a controlar luzes do Joystick/Teclado — clica para ver e desativar!">⚠️ Conflito RGB</button>
-                    <button type="button" id="x56-rgb-temp-badge" class="x56-temp-badge hidden" onclick="clearX56RgbTemp()" title="Efeito de Ação Ativo — clica para repor a cor base">⚡ FLASH ✕</button>
-                    <span id="x56-rgb-status-pill" class="x56-rgb-pill waiting">● AGUARDANDO X56</span>
-                    <button type="button" class="btn-secondary" style="padding: 1px 6px; font-size: 10px;" title="Re-detetar USB HID / DirectOutput do X56" onclick="rescanX56Rgb()">🔄</button>
-                  </div>
-                </div>
-
-                <!-- SUB-PANEL A: Thrustmaster Warthog 5 Green LEDs -->
-                <div id="panel-warthog-leds" style="display: none;">
-                  <div class="base-leds-row">
-                    <div id="warthog-led-1" class="base-led-unit" onclick="toggleHardwareLed(1)"><div class="led-bulb"></div><span>LED 1: MASTER</span></div>
-                    <div id="warthog-led-2" class="base-led-unit" onclick="toggleHardwareLed(2)"><div class="led-bulb"></div><span>LED 2: TREM</span></div>
-                    <div id="warthog-led-3" class="base-led-unit" onclick="toggleHardwareLed(3)"><div class="led-bulb"></div><span>LED 3: VTOL</span></div>
-                    <div id="warthog-led-4" class="base-led-unit" onclick="toggleHardwareLed(4)"><div class="led-bulb"></div><span>LED 4: FARÓIS</span></div>
-                    <div id="warthog-led-5" class="base-led-unit" onclick="toggleHardwareLed(5)"><div class="led-bulb"></div><span>LED 5: QUANTUM</span></div>
-                  </div>
-                </div>
-
-                <!-- SUB-PANEL B: Logitech G / Saitek X56 Rhino RGB -->
-                <div id="panel-x56-rgb">
-                  <div class="x56-rgb-main-row">
-                    <div id="x56-rgb-unified-wrap" class="x56-color-picker-box">
-                      <span id="x56-rgb-orb-unified" class="x56-rgb-orb" style="background: #00D2FF; box-shadow: 0 0 12px #00D2FF;"></span>
-                      <div style="display: flex; flex-direction: column; gap: 1px;">
-                        <span style="font-size: 9px; color: var(--text-dim); font-family: var(--font-mono);">COR BASE (STICK+MANETE)</span>
-                        <div style="display: flex; align-items: center; gap: 6px;">
-                          <input type="color" id="x56-rgb-color-unified" class="x56-color-input" value="#00D2FF" oninput="onX56RgbColorInput('unified', this.value)">
-                          <span id="x56-rgb-hex-unified" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-primary); font-weight: bold;">#00D2FF</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div id="x56-rgb-split-wrap" style="display: none; gap: 6px; flex: 1;">
-                      <div class="x56-color-picker-box" style="flex: 1;">
-                        <span id="x56-rgb-orb-stick" class="x56-rgb-orb" style="background: #00D2FF;"></span>
-                        <div>
-                          <div style="font-size: 8.5px; color: var(--text-dim); font-family: var(--font-mono);">MANCHE</div>
-                          <div style="display: flex; align-items: center; gap: 4px;">
-                            <input type="color" id="x56-rgb-color-stick" class="x56-color-input" value="#00D2FF" oninput="onX56RgbColorInput('stick', this.value)">
-                            <span id="x56-rgb-hex-stick" style="font-family: var(--font-mono); font-size: 9.5px;">#00D2FF</span>
-                          </div>
-                        </div>
-                      </div>
-                      <div class="x56-color-picker-box" style="flex: 1;">
-                        <span id="x56-rgb-orb-throttle" class="x56-rgb-orb" style="background: #00D2FF;"></span>
-                        <div>
-                          <div style="font-size: 8.5px; color: var(--text-dim); font-family: var(--font-mono);">MANETE</div>
-                          <div style="display: flex; align-items: center; gap: 4px;">
-                            <input type="color" id="x56-rgb-color-throttle" class="x56-color-input" value="#00D2FF" oninput="onX56RgbColorInput('throttle', this.value)">
-                            <span id="x56-rgb-hex-throttle" style="font-family: var(--font-mono); font-size: 9.5px;">#00D2FF</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="x56-brightness-box">
-                      <div style="display: flex; justify-content: space-between; align-items: center; font-size: 9px; font-family: var(--font-mono); margin-bottom: 2px;">
-                        <span style="color: var(--text-dim);">BRILHO</span>
-                        <span id="x56-rgb-brightness-val" style="color: var(--neon-cyan); font-weight: bold;">80%</span>
-                      </div>
-                      <div style="display: flex; align-items: center; gap: 5px;">
-                        <input type="range" id="x56-rgb-brightness" min="0" max="100" value="80" style="width: 100%;" oninput="onX56RgbBrightnessInput(this.value)">
-                        <button type="button" class="btn-secondary" style="padding: 1px 5px; font-size: 9px;" title="Desligar LEDs (0%)" onclick="applyX56RgbPreset('#000000', 0, 'Stealth Off')">OFF</button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Efeito Animado Base & Velocidade -->
-                  <div class="x56-effect-row">
-                    <select id="x56-rgb-effect" class="form-input" style="padding: 2px 6px; font-size: 10px; flex: 1.4;" onchange="onX56RgbEffectChange(this.value)" title="Modo / Animação RGB do X56">
-                      <option value="solid">🎨 Cor Fixa (Sólida)</option>
-                      <option value="breathing">🫁 Respirar (Breathing)</option>
-                      <option value="quantum_starlight">🌌 Azul Estrelado (Quantum)</option>
-                      <option value="missile_lock">🚀 Alerta Míssil (Pulso)</option>
-                      <option value="afterburner">🔥 Pós-Combustão (Chama)</option>
-                      <option value="radar_scan">📡 Varredura Radar / Ping</option>
-                      <option value="strobe">⚡ Strobe Tático</option>
-                      <option value="police_alert">🚨 Emergência (Vermelho/Azul)</option>
-                      <option value="rainbow_nebula">🌈 Nebulosa RGB (Arco-Íris)</option>
-                    </select>
-                    <div style="display: flex; align-items: center; gap: 4px; flex: 0.9;">
-                      <span style="font-family: var(--font-mono); font-size: 9px; color: var(--text-dim);">VEL</span>
-                      <input type="range" id="x56-rgb-speed" min="1" max="10" value="5" style="width: 100%;" oninput="onX56RgbSpeedInput(this.value)" title="Velocidade da animação RGB (1..10)">
-                      <span id="x56-rgb-speed-val" style="font-family: var(--font-mono); font-size: 9.5px; color: var(--neon-cyan); min-width: 16px;">5</span>
-                    </div>
-                  </div>
-
-                  <div class="x56-presets-row" style="margin-bottom: 5px;">
-                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#00D2FF', null, 'UEE Cyan')"><span class="x56-dot" style="background:#00D2FF;"></span>Cyan</button>
-                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#FF1E2D', null, 'Aegis Red')"><span class="x56-dot" style="background:#FF1E2D;"></span>Red</button>
-                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#FF9900', null, 'Drake Amber')"><span class="x56-dot" style="background:#FF9900;"></span>Amber</button>
-                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#00E676', null, 'Anvil Green')"><span class="x56-dot" style="background:#00E676;"></span>Green</button>
-                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('breathing', '#FF1E2D', 'Mísseis • Respirar Vermelho')">🫁 Mísseis</button>
-                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('quantum_starlight', '#0077FF', 'Quantum • Azul Estrelado')">🌌 Quantum</button>
-                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('afterburner', '#FF5500', 'Afterburner • Chama')">🔥 Chama</button>
-                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('radar_scan', '#00F0FF', 'Radar • Varredura')">📡 Radar</button>
-                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('rainbow_nebula', '#00D2FF', 'Nebulosa RGB')">🌈 Nebulosa</button>
-                  </div>
-
-                  <div class="x56-rgb-footer">
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-                      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                        <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 10px; color: var(--text-secondary);">
-                          <input type="checkbox" id="x56-rgb-linked" checked onchange="toggleX56RgbLinked(this.checked)" style="accent-color: var(--neon-cyan);">
-                          Sync Stick+Manete
-                        </label>
-                        <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 10px; color: var(--text-secondary);">
-                          <input type="checkbox" id="x56-rgb-profile-sync" onchange="toggleX56RgbProfileSync(this.checked)" style="accent-color: var(--mil-amber);">
-                          Cor p/ Modo
-                        </label>
-                      </div>
-                      <span id="x56-rgb-status-msg" style="font-size: 9.5px; font-family: var(--font-mono); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px;">A verificar X56 RGB...</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- COL C: LIVE EVENT MONITOR TERMINAL -->
+              <!-- COL B: LIVE EVENT MONITOR TERMINAL -->
               <div class="glass-panel hud-brackets dash-strip-card dash-log-card">
                 <div class="dash-strip-header">
                   <div style="display: flex; align-items: center; gap: 6px;">
@@ -1904,7 +1774,144 @@
                 </div>
               </div>
 
-              <!-- CARD B: MONITOR PHILIPS AMBILIGHT / AMBIGLOW STUDIO -->
+              <!-- CARD B: HOTAS LOGITECH X56 RGB & THRUSTMASTER WARTHOG LEDS -->
+              <div id="panel-lighting-container" class="glass-panel hud-brackets sc-hw-card lt-device-card hotas-theme">
+                <div class="lt-card-head">
+                  <div class="lt-card-title-wrap">
+                    <div class="lt-device-icon hotas">🕹️</div>
+                    <div>
+                      <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">HOTAS RGB &amp; LEDs (X56 / Warthog)</div>
+                      <div id="x56-rgb-status-msg" class="lt-card-sub">A verificar Logitech X56 RGB / Thrustmaster Warthog LEDs...</div>
+                    </div>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <div id="warthog-backlight-ctrl" style="display: none; align-items: center; gap: 6px;">
+                      <span style="font-size: 10px; color: var(--text-secondary);">Brilho:</span>
+                      <input type="range" id="slider-backlight" min="0" max="5" value="3" style="width: 75px;" oninput="updateBacklight(this.value)">
+                      <span id="label-backlight" style="font-size: 10.5px; font-weight: bold; color: var(--neon-cyan); min-width: 44px;">Nível 3</span>
+                    </div>
+                    <div id="x56-rgb-header-ctrl" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                      <button type="button" id="dash-joystick-rgb-conflict-btn" class="x56-temp-badge hidden" style="border-color: rgba(240,164,38,0.85); color: #ffd57a; background: rgba(240,164,38,0.22);" onclick="scrollToRgbScanner()" title="Detetado software externo a controlar luzes do Joystick/Teclado — clica para ver e desativar!">⚠️ Conflito RGB</button>
+                      <button type="button" id="x56-rgb-temp-badge" class="x56-temp-badge hidden" onclick="clearX56RgbTemp()" title="Efeito de Ação Ativo — clica para repor a cor base">⚡ FLASH ✕</button>
+                      <span id="x56-rgb-status-pill" class="x56-rgb-pill waiting">● AGUARDANDO X56</span>
+                      <button type="button" class="btn-secondary" style="padding: 3px 8px; font-size: 10.5px;" title="Re-detetar USB HID / DirectOutput do X56" onclick="rescanX56Rgb()">🔄</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Seletor X56 RGB vs Warthog LEDs -->
+                <div class="lt-toggle-strip">
+                  <div class="lighting-mode-tabs">
+                    <button type="button" id="btn-light-tab-x56" class="lighting-tab-btn active" onclick="switchLightingPanel('x56', true)">🌈 X56 RGB</button>
+                    <button type="button" id="btn-light-tab-warthog" class="lighting-tab-btn" onclick="switchLightingPanel('warthog', true)">💡 Warthog LEDs</button>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <label class="sc-inline-toggle">
+                      <input type="checkbox" id="x56-rgb-linked" checked onchange="toggleX56RgbLinked(this.checked)">
+                      <span>Sync Stick+Manete</span>
+                    </label>
+                    <label class="sc-inline-toggle">
+                      <input type="checkbox" id="x56-rgb-profile-sync" onchange="toggleX56RgbProfileSync(this.checked)">
+                      <span>Cor p/ Modo</span>
+                    </label>
+                  </div>
+                </div>
+
+                <!-- SUB-PANEL A: Thrustmaster Warthog 5 Green LEDs -->
+                <div id="panel-warthog-leds" style="display: none;">
+                  <div class="base-leds-row">
+                    <div id="warthog-led-1" class="base-led-unit" onclick="toggleHardwareLed(1)"><div class="led-bulb"></div><span>LED 1: MASTER</span></div>
+                    <div id="warthog-led-2" class="base-led-unit" onclick="toggleHardwareLed(2)"><div class="led-bulb"></div><span>LED 2: TREM</span></div>
+                    <div id="warthog-led-3" class="base-led-unit" onclick="toggleHardwareLed(3)"><div class="led-bulb"></div><span>LED 3: VTOL</span></div>
+                    <div id="warthog-led-4" class="base-led-unit" onclick="toggleHardwareLed(4)"><div class="led-bulb"></div><span>LED 4: FARÓIS</span></div>
+                    <div id="warthog-led-5" class="base-led-unit" onclick="toggleHardwareLed(5)"><div class="led-bulb"></div><span>LED 5: QUANTUM</span></div>
+                  </div>
+                </div>
+
+                <!-- SUB-PANEL B: Logitech G / Saitek X56 Rhino RGB -->
+                <div id="panel-x56-rgb" style="display: flex; flex-direction: column; gap: 9px;">
+                  <div class="x56-rgb-main-row">
+                    <div id="x56-rgb-unified-wrap" class="x56-color-picker-box">
+                      <span id="x56-rgb-orb-unified" class="x56-rgb-orb" style="background: #00D2FF; box-shadow: 0 0 12px #00D2FF;"></span>
+                      <div style="display: flex; flex-direction: column; gap: 2px;">
+                        <span style="font-size: 9.5px; color: var(--text-dim); font-family: var(--font-mono);">COR BASE (STICK+MANETE)</span>
+                        <div style="display: flex; align-items: center; gap: 7px;">
+                          <input type="color" id="x56-rgb-color-unified" class="x56-color-input" value="#00D2FF" oninput="onX56RgbColorInput('unified', this.value)">
+                          <span id="x56-rgb-hex-unified" style="font-family: var(--font-mono); font-size: 11.5px; color: var(--text-primary); font-weight: bold;">#00D2FF</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div id="x56-rgb-split-wrap" style="display: none; gap: 8px; flex: 1;">
+                      <div class="x56-color-picker-box" style="flex: 1;">
+                        <span id="x56-rgb-orb-stick" class="x56-rgb-orb" style="background: #00D2FF;"></span>
+                        <div>
+                          <div style="font-size: 9px; color: var(--text-dim); font-family: var(--font-mono);">MANCHE</div>
+                          <div style="display: flex; align-items: center; gap: 5px;">
+                            <input type="color" id="x56-rgb-color-stick" class="x56-color-input" value="#00D2FF" oninput="onX56RgbColorInput('stick', this.value)">
+                            <span id="x56-rgb-hex-stick" style="font-family: var(--font-mono); font-size: 10px;">#00D2FF</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="x56-color-picker-box" style="flex: 1;">
+                        <span id="x56-rgb-orb-throttle" class="x56-rgb-orb" style="background: #00D2FF;"></span>
+                        <div>
+                          <div style="font-size: 9px; color: var(--text-dim); font-family: var(--font-mono);">MANETE</div>
+                          <div style="display: flex; align-items: center; gap: 5px;">
+                            <input type="color" id="x56-rgb-color-throttle" class="x56-color-input" value="#00D2FF" oninput="onX56RgbColorInput('throttle', this.value)">
+                            <span id="x56-rgb-hex-throttle" style="font-family: var(--font-mono); font-size: 10px;">#00D2FF</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="x56-brightness-box">
+                      <div style="display: flex; justify-content: space-between; align-items: center; font-size: 9.5px; font-family: var(--font-mono); margin-bottom: 3px;">
+                        <span style="color: var(--text-dim);">BRILHO</span>
+                        <span id="x56-rgb-brightness-val" style="color: var(--neon-cyan); font-weight: bold;">80%</span>
+                      </div>
+                      <div style="display: flex; align-items: center; gap: 6px;">
+                        <input type="range" id="x56-rgb-brightness" min="0" max="100" value="80" style="width: 100%;" oninput="onX56RgbBrightnessInput(this.value)">
+                        <button type="button" class="btn-secondary" style="padding: 2px 7px; font-size: 9.5px;" title="Desligar LEDs (0%)" onclick="applyX56RgbPreset('#000000', 0, 'Stealth Off')">OFF</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Efeito Animado Base & Velocidade -->
+                  <div class="x56-effect-row" style="margin-bottom: 0;">
+                    <select id="x56-rgb-effect" class="form-input" style="padding: 4px 8px; font-size: 11px; flex: 1.4;" onchange="onX56RgbEffectChange(this.value)" title="Modo / Animação RGB do X56">
+                      <option value="solid">🎨 Cor Fixa (Sólida)</option>
+                      <option value="breathing">🫁 Respirar (Breathing)</option>
+                      <option value="quantum_starlight">🌌 Azul Estrelado (Quantum)</option>
+                      <option value="missile_lock">🚀 Alerta Míssil (Pulso)</option>
+                      <option value="afterburner">🔥 Pós-Combustão (Chama)</option>
+                      <option value="radar_scan">📡 Varredura Radar / Ping</option>
+                      <option value="strobe">⚡ Strobe Tático</option>
+                      <option value="police_alert">🚨 Emergência (Vermelho/Azul)</option>
+                      <option value="rainbow_nebula">🌈 Nebulosa RGB (Arco-Íris)</option>
+                    </select>
+                    <div style="display: flex; align-items: center; gap: 6px; flex: 0.9;">
+                      <span style="font-family: var(--font-mono); font-size: 9.5px; color: var(--text-dim);">VEL</span>
+                      <input type="range" id="x56-rgb-speed" min="1" max="10" value="5" style="width: 100%;" oninput="onX56RgbSpeedInput(this.value)" title="Velocidade da animação RGB (1..10)">
+                      <span id="x56-rgb-speed-val" style="font-family: var(--font-mono); font-size: 10px; color: var(--neon-cyan); min-width: 18px;">5</span>
+                    </div>
+                  </div>
+
+                  <div class="x56-presets-row">
+                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#00D2FF', null, 'UEE Cyan')"><span class="x56-dot" style="background:#00D2FF;"></span>Cyan</button>
+                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#FF1E2D', null, 'Aegis Red')"><span class="x56-dot" style="background:#FF1E2D;"></span>Red</button>
+                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#FF9900', null, 'Drake Amber')"><span class="x56-dot" style="background:#FF9900;"></span>Amber</button>
+                    <button type="button" class="x56-preset-chip" onclick="applyX56RgbPreset('#00E676', null, 'Anvil Green')"><span class="x56-dot" style="background:#00E676;"></span>Green</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('breathing', '#FF1E2D', 'Mísseis • Respirar Vermelho')">🫁 Mísseis</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('quantum_starlight', '#0077FF', 'Quantum • Azul Estrelado')">🌌 Quantum</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('afterburner', '#FF5500', 'Afterburner • Chama')">🔥 Chama</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('radar_scan', '#00F0FF', 'Radar • Varredura')">📡 Radar</button>
+                    <button type="button" class="x56-preset-chip fx" onclick="applyX56RgbEffectPreset('rainbow_nebula', '#00D2FF', 'Nebulosa RGB')">🌈 Nebulosa</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- CARD C: MONITOR PHILIPS AMBILIGHT / AMBIGLOW STUDIO -->
               <div id="card-philips-ambilight" class="glass-panel hud-brackets sc-hw-card lt-device-card ambi-theme">
                 <div class="lt-card-head">
                   <div class="lt-card-title-wrap">
@@ -2321,7 +2328,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.3</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.4</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -2435,6 +2442,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.5.3"></script>
+  <script src="app.js?v=6.5.4"></script>
 </body>
 </html>

@@ -5448,7 +5448,7 @@ function switchLightingPanel(mode, isManual = false) {
   const btnX = document.getElementById('btn-light-tab-x56');
 
   if (pWarthog) pWarthog.style.display = isX56 ? 'none' : 'block';
-  if (pX56) pX56.style.display = isX56 ? 'block' : 'none';
+  if (pX56) pX56.style.display = isX56 ? 'flex' : 'none';
   if (hdrWarthog) hdrWarthog.style.display = isX56 ? 'none' : 'flex';
   if (hdrX56) hdrX56.style.display = isX56 ? 'flex' : 'none';
   if (btnW) btnW.classList.toggle('active', !isX56);
