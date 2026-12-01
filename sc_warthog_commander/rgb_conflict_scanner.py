@@ -29,36 +29,30 @@ except Exception:
 RGB_CONFLICT_CATALOG: list[dict[str, Any]] = [
     # --- TECLADOS / PERIFÉRICOS RAZER & MULTI-MARCA ---
     {
-        "id": "razer_synapse",
-        "name": "Razer Synapse 3 / 4 & Chroma SDK",
+        "id": "razer_chroma",
+        "name": "Razer Chroma SDK / Stream Server (Apenas Chroma)",
         "scope": "keyboard",
-        "scope_label": "⌨️ Teclado / Tapete Razer",
+        "scope_label": "⌨️ Teclado / Tapete / Rato Razer",
         "severity": "high",
         "processes": (
-            "razer synapse 3.exe",
-            "razer synapse.exe",
-            "razerappengine.exe",
-            "razer central.exe",
-            "razercentralservice.exe",
-            "razersynapseservice.exe",
-            "razer synapse service process.exe",
             "rzchromastreamserver.exe",
             "rzsdkserver.exe",
             "rzsdkservice.exe",
-            "gmservice.exe",
-            "razer game manager service.exe",
+            "razerchromasdkserver.exe",
+            "razerchromastreamserver.exe",
+            "rzchromabroadcast.exe",
+            "razerchromastudio.exe",
+            "chromaapps.exe",
         ),
         "services": (
-            "Razer Synapse Service",
             "Razer Chroma SDK Server",
             "Razer Chroma SDK Service",
             "Razer Chroma Stream Server",
-            "Razer Game Manager Service",
-            "RzActionSvc",
+            "Razer Chroma Broadcast",
         ),
         "tip": (
-            "Com o SC COMMANDER em 'USB HID Direto', o Razer Synapse compete pelas cores do teclado/tapete. "
-            "Fecha o Synapse no ícone do relógio (Sair de todas as apps) ou clica em 'Parar Agora' para controlo exclusivo."
+            "Encerra APENAS os serviços e processos do Razer Chroma (SDK/Stream) para libertar o controlo das luzes "
+            "ao SC COMMANDER, mantendo o Razer Synapse aberto (perfis, DPI e macros do rato/teclado preservados!)."
         ),
         "can_stop": True,
     },
@@ -575,6 +569,8 @@ def stop_rgb_conflict(conflict_id: str) -> tuple[bool, str]:
     cid = str(conflict_id or "").strip().lower()
     if cid == "windows_dynamic_lighting":
         return disable_windows_dynamic_lighting()
+    if cid == "razer_synapse":
+        cid = "razer_chroma"
 
     entry = _CATALOG_BY_ID.get(cid)
     if not entry:

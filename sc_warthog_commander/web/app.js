@@ -650,6 +650,10 @@ function handleServerMessage(data) {
       applyStarInventoryServerState(data);
       break;
 
+    case 'star_inventory_qty_prompt':
+      openStarInventoryQtyPrompt(data);
+      break;
+
     case 'star_inventory_catalog_updated':
       onStarInventoryCatalogUpdated(data);
       break;
@@ -6146,18 +6150,18 @@ function applyInputModeStatus(st) {
   }
 }
 
-// ---------------- XML & JSON BACKUP EXPORT / IMPORT ----------------
-function exportBackup(fmt = 'xml') {
+// ---------------- XML BACKUP EXPORT / IMPORT (XML ONLY) ----------------
+function exportBackup() {
   initAudio();
   playCockpitSound('chirp');
-  const url = `/api/backup/export?fmt=${encodeURIComponent(fmt)}`;
+  const url = '/api/backup/export?fmt=xml';
   const a = document.createElement('a');
   a.href = url;
   a.download = '';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  appendLog(new Date().toTimeString().slice(0, 8), `A exportar backup completo (${fmt.toUpperCase()})...`, '📤 DOWNLOAD');
+  appendLog(new Date().toTimeString().slice(0, 8), 'A exportar backup completo (XML)...', '📤 XML');
 }
 
 function triggerImportBackup() {
@@ -6172,17 +6176,22 @@ function triggerImportBackup() {
 function handleBackupFileSelected(inputEl) {
   const file = inputEl?.files?.[0];
   if (!file) return;
+  if (!String(file.name || '').toLowerCase().endsWith('.xml')) {
+    alert('⚠️ Apenas ficheiros XML (.xml) são suportados para importação.');
+    inputEl.value = '';
+    return;
+  }
   const reader = new FileReader();
   reader.onload = async () => {
     const content = String(reader.result || '');
-    if (!content.trim()) {
-      alert('O ficheiro selecionado está vazio.');
+    if (!content.trim() || !content.trim().startsWith('<')) {
+      alert('⚠️ Ficheiro XML inválido ou vazio. Seleciona um ficheiro .xml válido.');
       return;
     }
     const isScXml = /<\s*(ActionMaps|ActionProfiles)\b/i.test(content);
     const confirmMsg = isScXml
       ? `Importar perfil XML do Star Citizen "${file.name}"?\nOs botões, hats e curvas de eixos do XML serão mapeados para o teu HOTAS (preservando as tuas Macros, RGB X56, Voz e Modos).`
-      : `Importar backup "${file.name}"?\nTodas as teclas, macros, modos, RGB e voz serão restaurados.`;
+      : `Importar backup XML "${file.name}"?\nTodas as teclas, macros, modos, RGB e voz serão restaurados.`;
     if (!confirm(confirmMsg)) {
       return;
     }
@@ -6194,7 +6203,7 @@ function handleBackupFileSelected(inputEl) {
         const json = await resp.json();
         onBackupImported(json);
       } catch (e) {
-        alert('Erro ao importar backup: ' + e);
+        alert('Erro ao importar XML: ' + e);
       }
     }
   };
@@ -6737,11 +6746,16 @@ let _ambiSendTimer = null;
 let _reactiveSendTimer = null;
 let _lastRulesStructureSig = '';
 
+function _floorTelemetry(val, fallback = 0) {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.floor(n) : fallback;
+}
+
 function _setBar(barId, valId, pct, defaultClass) {
-  const num = Math.max(0, Math.min(100, Number(pct ?? 0)));
+  const num = Math.max(0, Math.min(100, _floorTelemetry(pct, 0)));
   const bar = document.getElementById(barId);
   const val = document.getElementById(valId);
-  if (val) val.textContent = `${Math.round(num)}%`;
+  if (val) val.textContent = `${num}%`;
   if (bar) {
     bar.style.width = `${num}%`;
     bar.className = 'sc-bar-fill ' + (num <= 25 ? 'danger' : (num <= 50 && defaultClass === 'green' ? 'amber' : defaultClass));
@@ -6808,18 +6822,18 @@ function applyScTelemetryUpdate(payload) {
     }
   }
 
-  // Flight & Environment
+  // Flight & Environment (todos os valores decimais arredondados para baixo com Math.floor!)
   const fl = t.flight || {};
   const env = t.environment || {};
   const spdNum = Number(fl.speed_ms || 0);
-  const spdTxt = spdNum >= 100000 ? `${(spdNum / 1000000).toFixed(1)} Mm/s` : `${Math.round(spdNum)} m/s`;
+  const spdTxt = spdNum >= 1000000 ? `${Math.floor(spdNum / 1000000)} Mm/s` : `${Math.floor(spdNum)} m/s`;
   const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
   setText('telem-speed', spdTxt);
-  setText('telem-alt', `${Math.round(Number(fl.altitude_m || 0)).toLocaleString('pt-PT')} m`);
-  setText('telem-hdg', `${String(Math.round(Number(fl.heading_deg || 0))).padStart(3, '0')}°`);
-  setText('telem-gforce', `${Number(fl.g_force || 0).toFixed(1)} G`);
-  setText('telem-temp', `${Number(env.external_temp_c ?? 21).toFixed(1)} °C`);
-  setText('telem-rad', `${Number(env.radiation_level || 0).toFixed(1)} REM`);
+  setText('telem-alt', `${_floorTelemetry(fl.altitude_m, 0).toLocaleString('pt-PT')} m`);
+  setText('telem-hdg', `${String(_floorTelemetry(fl.heading_deg, 0)).padStart(3, '0')}°`);
+  setText('telem-gforce', `${_floorTelemetry(fl.g_force, 0)} G`);
+  setText('telem-temp', `${_floorTelemetry(env.external_temp_c ?? 21, 21)} °C`);
+  setText('telem-rad', `${_floorTelemetry(env.radiation_level, 0)} REM`);
   setText('telem-flight-mode', `MODO: ${fl.flight_mode || 'STANDBY'}`);
 
   const qChip = document.getElementById('telem-quantum-chip');
@@ -6833,7 +6847,7 @@ function applyScTelemetryUpdate(payload) {
     brChip.textContent = okAtm ? '🌬️ O₂ ATM: SIM' : '⚠️ ATM NÃO RESPIRÁVEL';
     brChip.className = 'sc-mini-chip ' + (okAtm ? 'ok' : 'alert');
   }
-  setText('telem-gravity-chip', `🌍 ${Number(env.gravity_g ?? 1.0).toFixed(2)} G`);
+  setText('telem-gravity-chip', `🌍 ${_floorTelemetry(env.gravity_g ?? 1.0, 1)} G`);
 
   // Ship Systems
   const sh = t.ship || {};
@@ -6854,30 +6868,31 @@ function applyScTelemetryUpdate(payload) {
   setFlag('flag-lights', !!sh.lights_on);
   setFlag('flag-doors', !!sh.doors_open);
   setFlag('flag-vtol', !!sh.vtol_on);
-  setFlag('flag-cm', (sh.countermeasures_decoy > 0 || sh.countermeasures_noise > 0), `🛡️ CM ${sh.countermeasures_decoy || 0}/${sh.countermeasures_noise || 0}`);
+  setFlag('flag-cm', (sh.countermeasures_decoy > 0 || sh.countermeasures_noise > 0), `🛡️ CM ${_floorTelemetry(sh.countermeasures_decoy, 0)}/${_floorTelemetry(sh.countermeasures_noise, 0)}`);
 
-  // Player Vitals (calculados antes da barra de alertas para mostrar danos pessoais + nave!)
+  // Player Vitals (arredondados para o valor inteiro abaixo)
   const pl = t.player || {};
-  const hpVal = Math.max(0, Math.min(100, Number(pl.health_pct ?? 100)));
-  const dmgTakenPct = Math.max(0, Math.min(100, Number(pl.damage_taken_pct ?? (100 - hpVal))));
-  const o2Val = Math.max(0, Math.min(100, Number(pl.oxygen_pct ?? 100)));
-  const bodyTemp = Number(pl.body_temp_c ?? 36.5);
-  const hrBpm = Math.max(30, Math.min(200, Number(pl.heart_rate_bpm ?? 60)));
-  const intoxVal = Math.max(0, Math.min(100, Number(pl.intoxication_level ?? 0)));
+  const hpVal = Math.max(0, Math.min(100, _floorTelemetry(pl.health_pct ?? 100, 100)));
+  const dmgTakenPct = Math.max(0, Math.min(100, _floorTelemetry(pl.damage_taken_pct ?? (100 - hpVal), 0)));
+  const o2Val = Math.max(0, Math.min(100, _floorTelemetry(pl.oxygen_pct ?? 100, 100)));
+  const bodyTempRaw = Number(pl.body_temp_c ?? 36.5);
+  const bodyTemp = _floorTelemetry(bodyTempRaw, 36);
+  const hrBpm = Math.max(30, Math.min(200, _floorTelemetry(pl.heart_rate_bpm ?? 60, 60)));
+  const intoxVal = Math.max(0, Math.min(100, _floorTelemetry(pl.intoxication_level ?? 0, 0)));
   const isDmg = !!(pl.taking_player_damage || pl.bleeding);
   const isHeal = !!pl.healing;
-  const isInjured = (!isHeal) && (dmgTakenPct >= 0.5);
+  const isInjured = (!isHeal) && (dmgTakenPct >= 1);
 
   const warnRow = document.getElementById('telem-warnings-row');
   if (warnRow) {
     const warns = Array.isArray(sh.warnings) ? sh.warnings : [];
     const badges = [];
     if (pl.taking_player_damage) {
-      badges.push(`<span class="sc-mini-chip alert">🩸 DANO PESSOAL (-${Math.round(dmgTakenPct)}%)!</span>`);
+      badges.push(`<span class="sc-mini-chip alert">🩸 DANO PESSOAL (-${dmgTakenPct}%)!</span>`);
     } else if (pl.bleeding) {
       badges.push('<span class="sc-mini-chip alert">🩸 HEMORRAGIA PESSOAL!</span>');
     } else if (isInjured) {
-      badges.push(`<span class="sc-mini-chip warn">🩹 FERIMENTO PESSOAL (-${Math.round(dmgTakenPct)}%)</span>`);
+      badges.push(`<span class="sc-mini-chip warn">🩹 FERIMENTO PESSOAL (-${dmgTakenPct}%)</span>`);
     } else if (isHeal) {
       badges.push('<span class="sc-mini-chip ok">💚 PILOTO A CURAR</span>');
     }
@@ -6903,9 +6918,9 @@ function applyScTelemetryUpdate(payload) {
   const locMap = { ON_FOOT: '🚶 A PÉ', EVA: '👨‍🚀 EVA', SEATED: '🪑 SENTADO' };
   const locTxt = pl.crew_role ? `✈️ ${pl.crew_role}` : (locMap[pl.locomotion] || `🚶 ${pl.locomotion || 'A PÉ'}`);
   setText('telem-locomotion', locTxt);
-  setText('telem-heart-rate', `💓 ${Math.round(hrBpm)} BPM`);
-  setText('telem-body-temp', `🌡️ ${bodyTemp.toFixed(1)} °C`);
-  setText('telem-balance', `${Number(pl.balance_auec || 0).toLocaleString('pt-PT')} aUEC`);
+  setText('telem-heart-rate', `💓 ${hrBpm} BPM`);
+  setText('telem-body-temp', `🌡️ ${bodyTemp} °C`);
+  setText('telem-balance', `${_floorTelemetry(pl.balance_auec, 0).toLocaleString('pt-PT')} aUEC`);
 
   const rawPre = document.getElementById('sc-grpc-raw-pre');
   if (rawPre && !rawPre.classList.contains('hidden')) {
@@ -6915,16 +6930,16 @@ function applyScTelemetryUpdate(payload) {
   const pState = document.getElementById('telem-player-state');
   if (pState) {
     if (isDmg) {
-      pState.textContent = `🩸 DANO PESSOAL (-${Math.round(dmgTakenPct)}%)!`;
+      pState.textContent = `🩸 DANO PESSOAL (-${dmgTakenPct}%)!`;
       pState.style.color = '#ff5b77';
     } else if (isHeal) {
       pState.textContent = '💚 A CURAR';
       pState.style.color = 'var(--mil-green)';
     } else if (hpVal <= 40) {
-      pState.textContent = `⚠️ CRÍTICO (-${Math.round(dmgTakenPct)}%)`;
+      pState.textContent = `⚠️ CRÍTICO (-${dmgTakenPct}%)`;
       pState.style.color = '#ff5b77';
     } else if (isInjured) {
-      pState.textContent = `🩹 FERIDO (-${Math.round(dmgTakenPct)}%)`;
+      pState.textContent = `🩹 FERIDO (-${dmgTakenPct}%)`;
       pState.style.color = 'var(--mil-amber)';
     } else {
       pState.textContent = 'NOMINAL';
@@ -6937,7 +6952,7 @@ function applyScTelemetryUpdate(payload) {
   const dmgText = document.getElementById('mg-player-damage-text');
   const dmgPctEl = document.getElementById('mg-player-damage-pct');
   if (dmgBanner && dmgText && dmgPctEl) {
-    dmgPctEl.textContent = `DANO: -${Math.round(dmgTakenPct)}% • HP ${Math.round(hpVal)}%`;
+    dmgPctEl.textContent = `DANO: -${dmgTakenPct}% • HP ${hpVal}%`;
     if (isDmg) {
       dmgBanner.className = 'mg-damage-banner danger';
       dmgText.textContent = pl.bleeding ? '🩸 A RECEBER DANO / HEMORRAGIA!' : '🩸 A RECEBER DANO PESSOAL!';
@@ -6956,13 +6971,13 @@ function applyScTelemetryUpdate(payload) {
     }
   }
 
-  // --- MOBIGLAS HEALTH PANEL (IMAGEM 1) ---
-  setText('mg-hp-corner', String(Math.round(hpVal)));
-  setText('mg-val-health', `${Math.round(hpVal)}%`);
-  setText('mg-val-bodytemp', `${Math.round(bodyTemp)}°C`);
-  setText('mg-val-hr', `${Math.round(hrBpm)} bpm`);
-  setText('mg-val-o2', `${Math.round(o2Val)}%`);
-  setText('mg-val-intox', `${Math.round(intoxVal)}%`);
+  // --- MOBIGLAS HEALTH PANEL ---
+  setText('mg-hp-corner', String(hpVal));
+  setText('mg-val-health', `${hpVal}%`);
+  setText('mg-val-bodytemp', `${bodyTemp}°C`);
+  setText('mg-val-hr', `${hrBpm} bpm`);
+  setText('mg-val-o2', `${o2Val}%`);
+  setText('mg-val-intox', `${intoxVal}%`);
   setText('mg-actor-role-tag', pl.crew_role || pl.locomotion || 'ON_FOOT');
 
   const ringHp = document.getElementById('mg-ring-health');
@@ -6976,8 +6991,7 @@ function applyScTelemetryUpdate(payload) {
 
   const tempPtr = document.getElementById('mg-temp-pointer');
   if (tempPtr) {
-    // Mapeia 33°C..41°C para Y=44 (frio/azul) até Y=12 (febre/rosa)
-    const normT = Math.max(0, Math.min(1, (bodyTemp - 33) / 8));
+    const normT = Math.max(0, Math.min(1, (bodyTempRaw - 33) / 8));
     const yPos = (44 - normT * 32).toFixed(1);
     tempPtr.setAttribute('y1', yPos);
     tempPtr.setAttribute('y2', yPos);
@@ -7007,30 +7021,33 @@ function applyScTelemetryUpdate(payload) {
     holoStage.classList.remove('state-damage', 'state-healing', 'state-low');
     if (isDmg) {
       holoStage.classList.add('state-damage');
-      if (holoStatus) holoStatus.textContent = `STATUS: DANO -${Math.round(dmgTakenPct)}%`;
+      if (holoStatus) holoStatus.textContent = `STATUS: DANO -${dmgTakenPct}%`;
     } else if (isHeal) {
       holoStage.classList.add('state-healing');
       if (holoStatus) holoStatus.textContent = 'STATUS: REGENERAÇÃO';
     } else if (hpVal <= 40) {
       holoStage.classList.add('state-damage');
-      if (holoStatus) holoStatus.textContent = `STATUS: CRÍTICO (-${Math.round(dmgTakenPct)}%)`;
+      if (holoStatus) holoStatus.textContent = `STATUS: CRÍTICO (-${dmgTakenPct}%)`;
     } else if (isInjured) {
       holoStage.classList.add('state-low');
-      if (holoStatus) holoStatus.textContent = `STATUS: FERIDO (-${Math.round(dmgTakenPct)}%)`;
+      if (holoStatus) holoStatus.textContent = `STATUS: FERIDO (-${dmgTakenPct}%)`;
     } else {
       if (holoStatus) holoStatus.textContent = 'STATUS: NOMINAL';
     }
   }
 
-  // --- MOBIGLAS ENVIRONMENT PANEL (IMAGEM 2) ---
+  // --- MOBIGLAS ENVIRONMENT PANEL (valores arredondados para baixo com Math.floor!) ---
   const gravNum = Number(env.gravity_g ?? 1.0);
+  const gravFloor = _floorTelemetry(gravNum, 1);
   const okAtmEnv = env.breathable_atmosphere !== false;
   const pressAtm = Math.max(0, Number(env.pressure_atm ?? 1.0));
-  const pressHpa = Math.round(pressAtm * 1013.25);
+  const pressHpa = Math.floor(pressAtm * 1013.25);
   const extTemp = Number(env.external_temp_c ?? 20.0);
+  const extTempFloor = _floorTelemetry(extTemp, 20);
   const radVal = Math.max(0, Number(env.radiation_level ?? 0.0));
+  const radFloor = _floorTelemetry(radVal, 0);
 
-  setText('mg-env-gravity', `${gravNum.toFixed(2)} G`);
+  setText('mg-env-gravity', `${gravFloor} G`);
   const atmEl = document.getElementById('mg-env-atm');
   const lungsSvg = document.getElementById('mg-env-lungs-svg');
   if (atmEl) {
@@ -7050,7 +7067,7 @@ function applyScTelemetryUpdate(payload) {
 
   const envTempEl = document.getElementById('mg-env-temp');
   if (envTempEl) {
-    envTempEl.textContent = `${Math.round(extTemp)}°C`;
+    envTempEl.textContent = `${extTempFloor}°C`;
     envTempEl.className = 'mg-env-val' + (extTemp >= 85 || extTemp <= -85 ? ' danger' : (extTemp >= 55 || extTemp <= -30 ? ' warn' : ''));
   }
   const arcTemp = document.getElementById('mg-arc-temp');
@@ -7067,7 +7084,7 @@ function applyScTelemetryUpdate(payload) {
 
   const envRadEl = document.getElementById('mg-env-rad');
   if (envRadEl) {
-    envRadEl.textContent = `${radVal === 0 ? '0' : radVal.toFixed(1)} R/s`;
+    envRadEl.textContent = `${radFloor} R/s`;
     envRadEl.className = 'mg-env-val' + (radVal >= 0.5 ? ' danger' : (radVal > 0 ? ' warn' : ''));
   }
   const arcRad = document.getElementById('mg-arc-rad');
@@ -7257,13 +7274,13 @@ function applyRazerStatus(data) {
   const slTestFk = document.getElementById('sl-razer-test-fkeys');
   const slTestNr = document.getElementById('sl-razer-test-numrow');
   if (slTestFk && document.activeElement !== slTestFk && typeof bars.primary_pct === 'number') {
-    const pVal = Math.round(bars.primary_pct);
+    const pVal = Math.floor(bars.primary_pct);
     slTestFk.value = String(pVal);
     const l = document.getElementById('lbl-razer-test-fkeys');
     if (l) l.textContent = `${pVal}%`;
   }
   if (slTestNr && document.activeElement !== slTestNr && typeof bars.secondary_pct === 'number') {
-    const sVal = Math.round(bars.secondary_pct);
+    const sVal = Math.floor(bars.secondary_pct);
     slTestNr.value = String(sVal);
     const l = document.getElementById('lbl-razer-test-numrow');
     if (l) l.textContent = `${sVal}%`;
@@ -7298,8 +7315,8 @@ function updateRazerBarsPreview(override = null) {
   const pPct = Math.max(0, Math.min(100, Number(override?.primary_pct ?? bars.primary_pct ?? 100)));
   const sPct = Math.max(0, Math.min(100, Number(override?.secondary_pct ?? bars.secondary_pct ?? 100)));
 
-  if (fkPctLbl) fkPctLbl.textContent = `❤️ ${Math.round(pPct)}%`;
-  if (nrPctLbl) nrPctLbl.textContent = `🛡️ ${Math.round(sPct)}%`;
+  if (fkPctLbl) fkPctLbl.textContent = `❤️ ${Math.floor(pPct)}%`;
+  if (nrPctLbl) nrPctLbl.textContent = `🛡️ ${Math.floor(sPct)}%`;
 
   if (strip) {
     if (style === 'health_bar_fkeys') {
@@ -7517,6 +7534,20 @@ function applyRgbConflictsReport(report) {
     panel.classList.toggle('all-clear', total === 0);
   }
 
+  // Resumo compacto na aba Luzes RGB: apenas "Foram encontrados X conflitos" (clicar abre o popup!)
+  const summaryTxt = total === 0
+    ? '✅ Foram encontrados 0 conflitos'
+    : (total === 1 ? '⚠️ Foi encontrado 1 conflito' : `⚠️ Foram encontrados ${total} conflitos`);
+  const triggerBtn = document.getElementById('sc-rgb-conflicts-trigger');
+  const triggerTxt = document.getElementById('sc-rgb-conflicts-summary-txt');
+  const compactMsg = document.getElementById('sc-rgb-compact-msg');
+  if (triggerBtn) triggerBtn.classList.toggle('has-conflicts', total > 0);
+  if (triggerTxt) triggerTxt.textContent = summaryTxt;
+  if (compactMsg) {
+    compactMsg.textContent = `${summaryTxt} — Clica para abrir`;
+    compactMsg.style.color = total > 0 ? '#ffd57a' : '#6ee7b7';
+  }
+
   const adminPill = document.getElementById('sc-rgb-admin-pill');
   if (adminPill && typeof report.is_admin === 'boolean') {
     adminPill.className = 'sc-status-pill ' + (report.is_admin ? 'online' : 'warn');
@@ -7544,15 +7575,12 @@ function applyRgbConflictsReport(report) {
   setScope('sc-scope-joy', '🕹️ Joysticks / HOTAS', joyCnt);
   setScope('sc-scope-mon', '🖥️ Monitores Ambilight', monCnt);
 
-  // Badge rápido no Dashboard (card X56 RGB) quando existe software externo a competir pelas luzes do Joystick/Teclado
+  // Badge rápido no card X56 RGB quando existem conflitos
   const dashBtn = document.getElementById('dash-joystick-rgb-conflict-btn');
   if (dashBtn) {
-    if (joyCnt > 0) {
+    if (total > 0) {
       dashBtn.classList.remove('hidden');
-      dashBtn.textContent = `⚠️ ${joyCnt} App RGB Joystick`;
-    } else if (total > 0) {
-      dashBtn.classList.remove('hidden');
-      dashBtn.textContent = `⚠️ ${total} App${total > 1 ? 's' : ''} RGB`;
+      dashBtn.textContent = total === 1 ? '⚠️ 1 Conflito' : `⚠️ ${total} Conflitos`;
     } else {
       dashBtn.classList.add('hidden');
     }
@@ -7564,13 +7592,14 @@ function applyRgbConflictsReport(report) {
   if (total === 0) {
     listEl.innerHTML = `
       <div class="sc-rgb-clear-card">
-        ✅ <strong>Tudo limpo!</strong> Nenhum programa ou serviço externo detetado a controlar as luzes dos teclados, tapetes, joysticks/HOTAS ou monitores. O <strong>SC COMMANDER</strong> tem controlo exclusivo.
+        ✅ <strong>Foram encontrados 0 conflitos!</strong> Nenhum programa ou serviço externo detetado a controlar as luzes dos teclados, tapetes, joysticks/HOTAS ou monitores. O <strong>SC COMMANDER</strong> tem controlo exclusivo.
       </div>`;
     return;
   }
 
   listEl.innerHTML = conflicts.map(c => {
     const isWin = c.kind === 'windows_setting' || c.id === 'windows_dynamic_lighting';
+    const isRazerChroma = c.id === 'razer_chroma' || c.id === 'razer_synapse';
     const sevHigh = c.severity === 'high';
     const procList = Array.isArray(c.processes) && c.processes.length ? c.processes.join(', ') : (c.process || '');
     const svcList = Array.isArray(c.services) && c.services.length ? c.services.join(', ') : '';
@@ -7579,8 +7608,11 @@ function applyRgbConflictsReport(report) {
     if (svcList) metaParts.push(`Serviço(s): ${svcList}`);
     const safeId = _pdfEscapeHtml(c.id || '');
     const safeNameJs = String(c.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const stopBtnLabel = isWin
+      ? '⚡ Desativar no Windows'
+      : (isRazerChroma ? '🛑 Fechar Apenas Chroma' : '🛑 Parar / Desativar Agora');
     const btnHtml = c.can_stop && c.id
-      ? `<button type="button" class="sc-rgb-stop-btn ${isWin ? 'win' : ''}" onclick="stopRgbConflict('${safeId}', '${_pdfEscapeHtml(safeNameJs)}', ${isWin ? 'true' : 'false'})">${isWin ? '⚡ Desativar no Windows' : '🛑 Parar / Desativar Agora'}</button>`
+      ? `<button type="button" class="sc-rgb-stop-btn ${isWin ? 'win' : ''}" onclick="stopRgbConflict('${safeId}', '${_pdfEscapeHtml(safeNameJs)}', ${isWin ? 'true' : 'false'})">${stopBtnLabel}</button>`
       : '';
     return `
       <div class="sc-rgb-conflict-card ${sevHigh ? 'high' : ''}">
@@ -7595,6 +7627,19 @@ function applyRgbConflictsReport(report) {
         ${btnHtml}
       </div>`;
   }).join('');
+}
+
+function openRgbConflictsModal() {
+  initAudio();
+  playCockpitSound('chirp');
+  const modal = document.getElementById('rgb-conflicts-modal');
+  if (modal) modal.classList.add('active');
+  scanRgbConflicts(false);
+}
+
+function closeRgbConflictsModal() {
+  const modal = document.getElementById('rgb-conflicts-modal');
+  if (modal) modal.classList.remove('active');
 }
 
 // ---------------- PHILIPS AMBILIGHT / AMBIGLOW UI ----------------
@@ -7807,8 +7852,77 @@ function applyGlobalLightTheme(primary, secondary, label, forceBr) {
 }
 
 function scrollToRgbScanner() {
-  const el = document.getElementById('sc-rgb-scanner-panel');
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  openRgbConflictsModal();
+}
+
+function toggleReactiveRulesPanel(forceExpand) {
+  const card = document.getElementById('sc-rules-card');
+  if (!card) return;
+  initAudio();
+  playCockpitSound('click');
+  const nextCollapsed = (typeof forceExpand === 'boolean') ? !forceExpand : !card.classList.contains('mg-collapsed');
+  card.classList.toggle('mg-collapsed', nextCollapsed);
+  _syncReactiveRulesToggleBtn();
+}
+
+function _syncReactiveRulesToggleBtn() {
+  const card = document.getElementById('sc-rules-card');
+  const btn = document.getElementById('btn-toggle-reactive-rules');
+  const sub = document.getElementById('sc-rules-count-sub');
+  const n = (reactiveLightingState.rules || []).length;
+  const isCol = !!(card && card.classList.contains('mg-collapsed'));
+  const suffix = n > 0 ? ` (${n})` : '';
+  if (btn) btn.textContent = isCol ? `▼ Expandir Regras${suffix}` : `▲ Recolher Regras${suffix}`;
+  if (sub) sub.textContent = isCol ? `${n || 0} REGRAS • RECOLHIDO` : `${n || 0} REGRAS • EXPANDIDO`;
+}
+
+// ---------------- GLOBAL MOBIGLAS CARD MINIMIZE / EXPAND (v6.6.0) ----------------
+const _MFD_COLLAPSE_STORAGE_KEY = 'sc_commander_mfd_collapsed_v66';
+
+function _loadMfdCollapsedMap() {
+  try {
+    return JSON.parse(localStorage.getItem(_MFD_COLLAPSE_STORAGE_KEY) || '{}') || {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function _saveMfdCollapsedMap(map) {
+  try {
+    localStorage.setItem(_MFD_COLLAPSE_STORAGE_KEY, JSON.stringify(map || {}));
+  } catch (_) {}
+}
+
+function toggleMfdCardCollapse(btnOrCard) {
+  const card = btnOrCard?.classList && (btnOrCard.classList.contains('mg-glass-panel') || btnOrCard.classList.contains('glass-panel'))
+    ? btnOrCard
+    : btnOrCard?.closest?.('.mg-glass-panel, .glass-panel');
+  if (!card) return;
+  if (card.id === 'sc-rules-card') {
+    toggleReactiveRulesPanel();
+    return;
+  }
+  initAudio();
+  playCockpitSound('click');
+  const collapsed = card.classList.toggle('mg-collapsed');
+  if (card.id) {
+    const map = _loadMfdCollapsedMap();
+    if (collapsed) map[card.id] = true;
+    else delete map[card.id];
+    _saveMfdCollapsedMap(map);
+  }
+}
+
+function restoreMfdCardCollapseStates() {
+  const map = _loadMfdCollapsedMap();
+  Object.entries(map).forEach(([id, isCol]) => {
+    if (!isCol || id === 'sc-rules-card') return;
+    const card = document.getElementById(id);
+    if (card && (card.classList.contains('mg-glass-panel') || card.classList.contains('glass-panel'))) {
+      card.classList.add('mg-collapsed');
+    }
+  });
+  _syncReactiveRulesToggleBtn();
 }
 
 // ---------------- REACTIVE RULES EDITOR (PERSONAL DAMAGE / VEHICLE DAMAGE / ETC.) ----------------
@@ -7848,6 +7962,7 @@ function renderReactiveRulesList() {
   const cont = document.getElementById('reactive-rules-list');
   if (!cont) return;
   const rules = reactiveLightingState.rules || [];
+  _syncReactiveRulesToggleBtn();
   if (!rules.length) {
     cont.innerHTML = '<div style="font-size:11.5px; color:var(--text-dim); padding:10px;">A carregar regras de iluminação reativa...</div>';
     return;
@@ -8386,38 +8501,132 @@ function removeStarInventoryItem(itemId) {
   _sendSI({ type: 'si_remove_item', id: itemId });
 }
 
-function exportStarInventoryJson() {
-  _sendSI({ type: 'si_export_json' });
-  const payload = JSON.stringify({
-    version: '2.0',
-    exported_at: new Date().toISOString(),
-    count: starInventoryState.items.length,
-    loadout: starInventoryState.loadout,
-    items: starInventoryState.items
-  }, null, 2);
-  const blob = new Blob([payload], { type: 'application/json' });
+function exportStarInventoryXml() {
+  initAudio();
+  playCockpitSound('chirp');
+  _sendSI({ type: 'si_export_xml' });
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'star_inventory_export.json';
+  a.href = '/api/star-inventory/export-xml';
+  a.download = '';
+  document.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  document.body.removeChild(a);
 }
 
-function importStarInventoryJson(inputEl) {
+function importStarInventoryXml(inputEl) {
   const file = inputEl?.files?.[0];
   if (!file) return;
+  if (!String(file.name || '').toLowerCase().endsWith('.xml')) {
+    alert('⚠️ Apenas ficheiros XML (.xml) são suportados para o Star Inventory.');
+    inputEl.value = '';
+    return;
+  }
   const reader = new FileReader();
   reader.onload = () => {
-    try {
-      const data = JSON.parse(String(reader.result || '{}'));
-      _sendSI({ type: 'si_import_json', payload: data });
+    const xmlStr = String(reader.result || '').trim();
+    if (!xmlStr.startsWith('<')) {
+      alert('⚠️ Ficheiro XML inválido para Star Inventory.');
+    } else {
+      _sendSI({ type: 'si_import_xml', xml: xmlStr });
       playCockpitSound('chirp');
-    } catch (e) {
-      alert('⚠️ Ficheiro JSON inválido para Star Inventory.');
     }
     inputEl.value = '';
   };
-  reader.readAsText(file);
+  reader.readAsText(file, 'utf-8');
+}
+
+// ---------------- QUANTITY PROMPT MODAL (MODO RATO SEM QUANTIDADE DETETADA) ----------------
+const _siQtyPromptQueue = [];
+let _siQtyPromptActiveItem = null;
+
+function openStarInventoryQtyPrompt(data) {
+  const item = data?.item || data;
+  if (!item || !item.id) return;
+  if (_siQtyPromptActiveItem && _siQtyPromptActiveItem.id === item.id) return;
+  if (_siQtyPromptActiveItem) {
+    if (!_siQtyPromptQueue.some(q => q.item?.id === item.id)) {
+      _siQtyPromptQueue.push({ item, match_method: data?.match_method || item.match_method || '' });
+    }
+    return;
+  }
+  _showStarInventoryQtyPromptItem(item, data?.match_method || item.match_method || '');
+}
+
+function _showStarInventoryQtyPromptItem(item, matchMethod) {
+  const modal = document.getElementById('si-qty-prompt-modal');
+  if (!modal) return;
+  _siQtyPromptActiveItem = item;
+  initAudio();
+  playCockpitSound('chirp');
+
+  const cm = SI_CAT_META[item.category] || SI_CAT_META.cargo;
+  const thumbEl = document.getElementById('si-qty-prompt-thumb');
+  const nameEl = document.getElementById('si-qty-prompt-name');
+  const zoneEl = document.getElementById('si-qty-prompt-zone');
+  const methEl = document.getElementById('si-qty-prompt-method');
+  const inpEl = document.getElementById('si-qty-prompt-input');
+
+  if (thumbEl) {
+    thumbEl.innerHTML = item.thumb_url
+      ? `<img src="${_pdfEscapeHtml(item.thumb_url)}" alt="${_pdfEscapeHtml(item.name)}" onerror="this.parentElement.textContent='${cm.icon}'">`
+      : cm.icon;
+  }
+  if (nameEl) nameEl.textContent = item.name || 'Item';
+  if (zoneEl) zoneEl.textContent = `${String(item.zone || 'BACKPACK').toUpperCase()} • ${cm.icon} ${cm.label}`;
+  if (methEl) {
+    const mMap = {
+      'image+name': 'IDENTIFICADO POR IMAGEM + NOME • DEFINE A QUANTIDADE',
+      'image': 'IDENTIFICADO PELA IMAGEM • DEFINE A QUANTIDADE',
+      'name': 'IDENTIFICADO PELO NOME • DEFINE A QUANTIDADE',
+    };
+    methEl.textContent = mMap[matchMethod] || 'QUANTIDADE NÃO DETETADA AUTOMATICAMENTE';
+  }
+  if (inpEl) inpEl.value = String(Math.max(1, Number(item.quantity) || 1));
+
+  modal.classList.add('active');
+  if (inpEl) {
+    setTimeout(() => { inpEl.focus(); inpEl.select(); }, 45);
+  }
+}
+
+function adjustStarInventoryQtyPrompt(delta) {
+  const inp = document.getElementById('si-qty-prompt-input');
+  if (!inp) return;
+  const cur = Math.max(1, parseInt(inp.value || '1', 10) || 1);
+  inp.value = String(Math.max(1, cur + delta));
+}
+
+function setStarInventoryQtyPromptVal(n) {
+  const inp = document.getElementById('si-qty-prompt-input');
+  if (inp) inp.value = String(Math.max(1, Number(n) || 1));
+}
+
+function confirmStarInventoryQtyPrompt() {
+  const item = _siQtyPromptActiveItem;
+  const inp = document.getElementById('si-qty-prompt-input');
+  const qty = Math.max(1, parseInt(inp?.value || '1', 10) || 1);
+  if (item && item.id) {
+    _sendSI({
+      type: 'si_update_item',
+      id: item.id,
+      updates: { quantity: qty }
+    });
+  }
+  initAudio();
+  playCockpitSound('chirp');
+  closeStarInventoryQtyPrompt();
+}
+
+function closeStarInventoryQtyPrompt() {
+  const modal = document.getElementById('si-qty-prompt-modal');
+  if (modal) modal.classList.remove('active');
+  _siQtyPromptActiveItem = null;
+  if (_siQtyPromptQueue.length > 0) {
+    const next = _siQtyPromptQueue.shift();
+    if (next && next.item) {
+      setTimeout(() => _showStarInventoryQtyPromptItem(next.item, next.match_method), 120);
+    }
+  }
 }
 
 function siShowMoreItems() {
@@ -8957,6 +9166,7 @@ window.StarInventoryBridge = {
 };
 
 window.addEventListener('DOMContentLoaded', () => {
+  restoreMfdCardCollapseStates();
   renderStarInventory();
   if (typeof updateRazerBarsPreview === 'function') updateRazerBarsPreview();
   const siModal = document.getElementById('si-item-modal');
@@ -8965,10 +9175,26 @@ window.addEventListener('DOMContentLoaded', () => {
       if (e.target === siModal) closeStarInventoryModal();
     });
   }
+  const rgbModal = document.getElementById('rgb-conflicts-modal');
+  if (rgbModal) {
+    rgbModal.addEventListener('click', (e) => {
+      if (e.target === rgbModal) closeRgbConflictsModal();
+    });
+  }
+  const qtyModal = document.getElementById('si-qty-prompt-modal');
+  if (qtyModal) {
+    qtyModal.addEventListener('click', (e) => {
+      if (e.target === qtyModal) closeStarInventoryQtyPrompt();
+    });
+  }
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       const m = document.getElementById('si-item-modal');
       if (m && m.classList.contains('active')) closeStarInventoryModal();
+      const rm = document.getElementById('rgb-conflicts-modal');
+      if (rm && rm.classList.contains('active')) closeRgbConflictsModal();
+      const qm = document.getElementById('si-qty-prompt-modal');
+      if (qm && qm.classList.contains('active')) closeStarInventoryQtyPrompt();
     }
   });
 });

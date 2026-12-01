@@ -147,21 +147,9 @@ def _sync_live_config_snapshot() -> dict:
 
 @app.get("/api/backup/export")
 async def export_backup(fmt: str = "xml"):
-    """Exporta todas as configurações, teclas, modos, macros (com loops), RGB, voz e curvas em XML ou JSON."""
+    """Exporta todas as configurações, teclas, modos, macros (com loops), RGB, voz e curvas em XML."""
     snap = _sync_live_config_snapshot()
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    fmt_clean = str(fmt or "xml").strip().lower()
-    if fmt_clean == "json":
-        content = export_config_to_json(snap, APP_VERSION)
-        filename = f"SC_HOTAS_Commander_Backup_{stamp}.json"
-        return Response(
-            content=content,
-            media_type="application/json; charset=utf-8",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
-                "Cache-Control": "no-store",
-            },
-        )
     content = export_config_to_xml(snap, APP_VERSION)
     filename = f"SC_HOTAS_Commander_Backup_{stamp}.xml"
     return Response(
@@ -175,12 +163,15 @@ async def export_backup(fmt: str = "xml"):
 
 
 def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
-    """Valida, carrega, aplica e persiste um backup XML/JSON do Commander OU um XML nativo do Star Citizen (<ActionMaps>/<ActionProfiles>)."""
+    """Valida, carrega, aplica e persiste apenas ficheiros XML (backup do Commander ou <ActionMaps>/<ActionProfiles> do Star Citizen)."""
+    stripped = str(raw_text or "").lstrip("\ufeff \t\r\n")
+    if not stripped.startswith("<"):
+        return False, "Formato não suportado: importa apenas ficheiros XML (.xml)."
     try:
         base_snap = _sync_live_config_snapshot()
         imported, meta = import_config_auto_with_meta(raw_text, base_config=base_snap)
     except Exception as e:
-        return False, f"Erro ao ler ficheiro XML/JSON: {e}"
+        return False, f"Erro ao ler ficheiro XML: {e}"
 
     engine.stop_all_macros()
     engine.release_all_active_holds()
@@ -318,6 +309,20 @@ async def import_backup_http(request: Request):
 @app.get("/api/star-inventory/state")
 async def api_star_inventory_state():
     return JSONResponse(star_inventory.get_state(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/star-inventory/export-xml")
+async def api_star_inventory_export_xml():
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    xml_str = star_inventory.export_items_to_xml()
+    return Response(
+        content=xml_str,
+        media_type="application/xml; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="star_inventory_{stamp}.xml"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.get("/api/star-inventory/thumb")
@@ -2143,22 +2148,23 @@ async def websocket_endpoint(websocket: WebSocket):
                     "key_hit": "📂 STAR INVENTORY" if ok else "⚠️ IMPORT",
                 })
 
-            elif msg_type == "si_import_json":
-                ok, msg = star_inventory.import_items_payload(data.get("payload"))
+            elif msg_type == "si_import_xml":
+                xml_str = str(data.get("xml") or "")
+                ok, msg = star_inventory.import_items_from_xml(xml_str)
                 await hub.broadcast({
                     "type": "log",
                     "timestamp": time.strftime("%H:%M:%S"),
-                    "text": f"Star Inventory JSON: {msg}",
-                    "key_hit": "📥 JSON OK" if ok else "⚠️ JSON",
+                    "text": f"Star Inventory XML: {msg}",
+                    "key_hit": "📥 XML OK" if ok else "⚠️ XML",
                 })
 
-            elif msg_type == "si_export_json":
-                ok, out_p = await asyncio.to_thread(star_inventory.export_timestamped_json)
+            elif msg_type == "si_export_xml":
+                ok, out_p = await asyncio.to_thread(star_inventory.export_timestamped_xml)
                 await hub.broadcast({
                     "type": "log",
                     "timestamp": time.strftime("%H:%M:%S"),
-                    "text": f"Star Inventory exportado para {os.path.basename(out_p)}",
-                    "key_hit": "💾 EXPORTADO",
+                    "text": f"Star Inventory exportado em XML para {os.path.basename(out_p)}",
+                    "key_hit": "💾 XML EXPORTADO",
                 })
 
             elif msg_type == "si_update_settings":

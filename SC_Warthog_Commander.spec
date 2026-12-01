@@ -24,6 +24,19 @@ if os.path.isdir(si_mem_dir):
         if os.path.isfile(fpath):
             web_datas.append((fpath, os.path.join("star_inventory_assets", "memory")))
 
+si_cat_dir = os.path.join(pkg_dir, "star_inventory", "assets", "catalog")
+if os.path.isdir(si_cat_dir):
+    for fname in os.listdir(si_cat_dir):
+        fpath = os.path.join(si_cat_dir, fname)
+        if os.path.isfile(fpath):
+            web_datas.append((fpath, os.path.join("star_inventory_assets", "catalog")))
+    si_cat_imgs = os.path.join(si_cat_dir, "images")
+    if os.path.isdir(si_cat_imgs):
+        for fname in os.listdir(si_cat_imgs):
+            fpath = os.path.join(si_cat_imgs, fname)
+            if os.path.isfile(fpath):
+                web_datas.append((fpath, os.path.join("star_inventory_assets", "catalog", "images")))
+
 hidden_imports = [
     "actionmaps_fixer",
     "config",

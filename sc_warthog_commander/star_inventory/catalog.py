@@ -16,12 +16,16 @@ import json
 import os
 import re
 import struct
+import sys
 import threading
 import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
+
+import numpy as np
+from PIL import Image
 
 from .models import ALL_LOADOUT_SLOTS, classify_item_category, infer_loadout_slot
 
@@ -207,50 +211,215 @@ def _extract_global_ini_from_p4k(p4k_path: Path) -> str:
     raise RuntimeError("Ficheiro Data/Localization/english/global.ini não encontrado dentro do Data.p4k.")
 
 
+def _default_bundled_catalog_dir() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        p = Path(sys._MEIPASS) / "star_inventory_assets" / "catalog"
+        if p.exists():
+            return p
+    return Path(__file__).resolve().parent / "assets" / "catalog"
+
+
+def compute_image_fingerprint(img_or_bgr) -> Optional[dict]:
+    """Calcula impressão digital visual rápida (dhash, ahash, gvec64, chist36) em NumPy + Pillow."""
+    try:
+        if isinstance(img_or_bgr, Image.Image):
+            img = img_or_bgr
+        elif isinstance(img_or_bgr, np.ndarray) and img_or_bgr.size > 0:
+            if img_or_bgr.ndim == 3 and img_or_bgr.shape[2] >= 3:
+                rgb = img_or_bgr[:, :, :3][:, :, ::-1]
+                img = Image.fromarray(rgb.astype(np.uint8))
+            else:
+                img = Image.fromarray(img_or_bgr.astype(np.uint8)).convert("RGB")
+        else:
+            return None
+
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (11, 21, 32, 255))
+        comp = Image.alpha_composite(bg, rgba).convert("RGB")
+
+        w, h = comp.size
+        if w < 8 or h < 8:
+            return None
+        side = max(w, h)
+        sq = Image.new("RGB", (side, side), (11, 21, 32))
+        sq.paste(comp, ((side - w) // 2, (side - h) // 2))
+        comp = sq
+
+        g98 = np.asarray(comp.resize((9, 8), Image.Resampling.BILINEAR).convert("L"), dtype=np.int16)
+        dbits = (g98[:, 1:] > g98[:, :-1]).flatten()
+        dval = 0
+        for b in dbits:
+            dval = (dval << 1) | int(b)
+
+        g88 = np.asarray(comp.resize((8, 8), Image.Resampling.BILINEAR).convert("L"), dtype=np.float32)
+        abits = (g88 >= float(np.mean(g88))).flatten()
+        aval = 0
+        for b in abits:
+            aval = (aval << 1) | int(b)
+
+        g_min, g_max = float(np.min(g88)), float(np.max(g88))
+        g_norm = (g88 - g_min) / (g_max - g_min) if (g_max - g_min) > 1.0 else np.zeros_like(g88)
+        g_q = np.clip(np.round(g_norm.flatten() * 15.0), 0, 15).astype(np.uint8)
+        gvec_hex = "".join(f"{int(v):x}" for v in g_q)
+
+        small_hsv = np.asarray(comp.resize((48, 48), Image.Resampling.BILINEAR).convert("HSV"), dtype=np.uint8)
+        h_ch = small_hsv[:, :, 0].flatten()
+        s_ch = small_hsv[:, :, 1].flatten()
+        v_ch = small_hsv[:, :, 2].flatten()
+
+        fg = v_ch >= 40
+        if int(np.sum(fg)) < 32:
+            fg = np.ones_like(v_ch, dtype=bool)
+
+        h_fg, s_fg, v_fg = h_ch[fg], s_ch[fg], v_ch[fg]
+        sat_mask = s_fg >= 38
+        h_hist, _ = np.histogram(h_fg[sat_mask], bins=18, range=(0, 256))
+        gray_hist, _ = np.histogram(v_fg[~sat_mask], bins=6, range=(0, 256))
+
+        small_rgb = np.asarray(comp.resize((48, 48), Image.Resampling.BILINEAR), dtype=np.uint8).reshape(-1, 3)[fg]
+        r_hist, _ = np.histogram(small_rgb[:, 0], bins=4, range=(0, 256))
+        g_hist, _ = np.histogram(small_rgb[:, 1], bins=4, range=(0, 256))
+        b_hist, _ = np.histogram(small_rgb[:, 2], bins=4, range=(0, 256))
+
+        comb = np.concatenate([h_hist, gray_hist, r_hist, g_hist, b_hist]).astype(np.float32)
+        norm_c = float(np.linalg.norm(comb)) + 1e-6
+        comb_q = np.clip(np.round((comb / norm_c) * 255.0), 0, 255).astype(np.uint8)
+        chist_hex = bytes(comb_q.tolist()).hex()
+
+        return {
+            "dh": f"{dval:016x}",
+            "ah": f"{aval:016x}",
+            "gv": gvec_hex,
+            "ch": chist_hex,
+        }
+    except Exception:
+        return None
+
+
+def _decode_gvec(gv_hex: str) -> Optional[np.ndarray]:
+    if not gv_hex or len(gv_hex) != 64:
+        return None
+    try:
+        arr = np.fromiter((int(c, 16) for c in gv_hex), dtype=np.float32, count=64)
+        arr = arr - float(np.mean(arr))
+        nrm = float(np.linalg.norm(arr))
+        return (arr / nrm) if nrm > 1e-5 else np.zeros(64, dtype=np.float32)
+    except Exception:
+        return None
+
+
+def _decode_chist(ch_hex: str) -> Optional[np.ndarray]:
+    if not ch_hex or len(ch_hex) != 72:
+        return None
+    try:
+        arr = np.frombuffer(bytes.fromhex(ch_hex), dtype=np.uint8).astype(np.float32)
+        nrm = float(np.linalg.norm(arr))
+        return (arr / nrm) if nrm > 1e-5 else np.zeros(36, dtype=np.float32)
+    except Exception:
+        return None
+
+
 class StarCitizenItemCatalog:
-    """Base de dados persistente de itens Star Citizen (Data.p4k + Fandom Wiki + StarCitizen.tools)."""
+    """Base de dados persistente de itens Star Citizen (Data.p4k + Imagens Embutidas + StarCitizen.tools)."""
 
     def __init__(self, exports_dir: Path) -> None:
         self.exports_dir = Path(exports_dir)
         self.cache_file = self.exports_dir / "catalog_cache.json"
         self.images_dir = self.exports_dir / "catalog_images"
+        self.bundled_dir = _default_bundled_catalog_dir()
+        self.bundled_file = self.bundled_dir / "catalog_bundled.json"
+        self.bundled_images_dir = self.bundled_dir / "images"
         self._lock = threading.Lock()
         self._items_by_key: dict[str, dict] = {}
+        self._fp_keys: list[str] = []
+        self._fp_gvec: Optional[np.ndarray] = None
+        self._fp_chist: Optional[np.ndarray] = None
+        self._fp_dh: list[int] = []
+        self._fp_ah: list[int] = []
         self._meta: dict = {
             "p4k_synced_at": "",
             "wiki_synced_at": "",
             "p4k_count": 0,
             "wiki_count": 0,
             "syncing": False,
-            "status_msg": "Catálogo pronto — clica em 'Extrair do Jogo (Data.p4k)' ou 'Sincronizar Wiki Imagens'.",
+            "status_msg": "Catálogo oficial embutido pronto.",
         }
         self._load_cache()
 
+    def _rebuild_visual_index_unlocked(self) -> None:
+        """Constrói matrizes NumPy para reconhecimento instantâneo por imagem (<3ms)."""
+        keys: list[str] = []
+        gvecs: list[np.ndarray] = []
+        chists: list[np.ndarray] = []
+        dhs: list[int] = []
+        ahs: list[int] = []
+        for nk, it in self._items_by_key.items():
+            fp = it.get("fp")
+            if not isinstance(fp, dict):
+                continue
+            gv = _decode_gvec(str(fp.get("gv") or ""))
+            ch = _decode_chist(str(fp.get("ch") or ""))
+            if gv is None or ch is None:
+                continue
+            try:
+                dh_i = int(str(fp.get("dh") or "0"), 16)
+                ah_i = int(str(fp.get("ah") or "0"), 16)
+            except Exception:
+                continue
+            keys.append(nk)
+            gvecs.append(gv)
+            chists.append(ch)
+            dhs.append(dh_i)
+            ahs.append(ah_i)
+        self._fp_keys = keys
+        self._fp_gvec = np.vstack(gvecs) if gvecs else None
+        self._fp_chist = np.vstack(chists) if chists else None
+        self._fp_dh = dhs
+        self._fp_ah = ahs
+
     def _load_cache(self) -> None:
-        if not self.cache_file.is_file():
-            return
-        try:
-            data = json.loads(self.cache_file.read_text(encoding="utf-8"))
-            raw_items = data.get("items") or []
-            by_key: dict[str, dict] = {}
-            for it in raw_items:
-                if not isinstance(it, dict) or not it.get("name"):
-                    continue
-                nk = _norm_key(it["name"])
-                if nk:
-                    by_key[nk] = it
-            with self._lock:
-                self._items_by_key = by_key
-                meta = data.get("meta") or {}
-                self._meta["p4k_synced_at"] = str(meta.get("p4k_synced_at") or "")
-                self._meta["wiki_synced_at"] = str(meta.get("wiki_synced_at") or "")
-                self._meta["p4k_count"] = int(meta.get("p4k_count") or 0)
-                self._meta["wiki_count"] = int(meta.get("wiki_count") or 0)
-                if by_key:
-                    n_img = sum(1 for v in by_key.values() if v.get("image_url") or v.get("local_image"))
-                    self._meta["status_msg"] = f"📚 Catálogo carregado: {len(by_key):,} itens ({n_img:,} com imagem)."
-        except Exception:
-            pass
+        by_key: dict[str, dict] = {}
+        meta_loaded: dict = {}
+
+        # 1. Carrega primeiro o catálogo embutido no programa (Data.p4k + imagens WebP + fingerprints)
+        for src_file in (self.bundled_file, self.cache_file):
+            if not src_file.is_file():
+                continue
+            try:
+                data = json.loads(src_file.read_text(encoding="utf-8"))
+                raw_items = data.get("items") or []
+                for it in raw_items:
+                    if not isinstance(it, dict) or not it.get("name"):
+                        continue
+                    nk = _norm_key(it["name"])
+                    if not nk:
+                        continue
+                    prev = by_key.get(nk)
+                    if prev:
+                        merged = dict(prev)
+                        for k, v in it.items():
+                            if v and (k not in merged or not merged[k] or k in ("description", "local_image", "fp")):
+                                if k == "description" and len(str(v)) < len(str(merged.get(k, ""))):
+                                    continue
+                                merged[k] = v
+                        by_key[nk] = merged
+                    else:
+                        by_key[nk] = dict(it)
+                if isinstance(data.get("meta"), dict):
+                    meta_loaded.update({k: v for k, v in data["meta"].items() if v})
+            except Exception:
+                pass
+
+        with self._lock:
+            self._items_by_key = by_key
+            self._meta["p4k_synced_at"] = str(meta_loaded.get("p4k_synced_at") or "")
+            self._meta["wiki_synced_at"] = str(meta_loaded.get("wiki_synced_at") or "")
+            self._meta["p4k_count"] = int(meta_loaded.get("p4k_count") or 0)
+            self._meta["wiki_count"] = int(meta_loaded.get("wiki_count") or 0)
+            self._rebuild_visual_index_unlocked()
+            if by_key:
+                n_img = sum(1 for v in by_key.values() if v.get("image_url") or v.get("local_image"))
+                self._meta["status_msg"] = f"📚 Catálogo embutido: {len(by_key):,} itens ({n_img:,} c/ imagem • {len(self._fp_keys):,} visuais)."
 
     def _save_cache(self) -> None:
         try:
@@ -291,8 +460,160 @@ class StarCitizenItemCatalog:
         safe = os.path.basename(str(filename or ""))
         if not safe or ".." in safe:
             return None
-        cand = self.images_dir / safe
-        return cand if cand.is_file() else None
+        for d in (self.images_dir, self.bundled_images_dir):
+            cand = d / safe
+            if cand.is_file():
+                return cand
+        return None
+
+    def match_by_image(
+        self,
+        crop_bgr: Optional[np.ndarray],
+        ocr_name_hint: str = "",
+        slot_hint: str = "",
+    ) -> Optional[dict]:
+        """Identifica um item do Star Citizen pela PRÓPRIA IMAGEM (e opcionalmente pelo nome OCR).
+
+        Combina:
+          - Similaridade estrutural (vetor 8x8 normalizado + dHash + aHash)
+          - Similaridade cromática (histograma HSV/RGB ignorando o fundo escuro do inventário)
+          - Similaridade de nome OCR quando disponível
+        """
+        ocr_nk = _norm_key(ocr_name_hint)
+        ocr_tokens = {t for t in ocr_nk.split() if len(t) >= 2}
+
+        # Prepara 2 recortes do item (recorte completo + centro 76% para remover molduras/badges de canto!)
+        query_fps: list[tuple[np.ndarray, np.ndarray, int, int]] = []
+        if crop_bgr is not None and isinstance(crop_bgr, np.ndarray) and crop_bgr.size > 0:
+            crops_to_try = [crop_bgr]
+            h, w = crop_bgr.shape[:2]
+            if h >= 40 and w >= 40:
+                my, mx = int(h * 0.12), int(w * 0.12)
+                inner = crop_bgr[my : h - my, mx : w - mx]
+                if inner.size > 0:
+                    crops_to_try.append(inner)
+            for c_arr in crops_to_try:
+                fp = compute_image_fingerprint(c_arr)
+                if fp:
+                    gv = _decode_gvec(fp["gv"])
+                    ch = _decode_chist(fp["ch"])
+                    if gv is not None and ch is not None:
+                        query_fps.append((gv, ch, int(fp["dh"], 16), int(fp["ah"], 16)))
+
+        with self._lock:
+            has_vis = bool(query_fps and self._fp_gvec is not None and self._fp_chist is not None and self._fp_keys)
+            best_vis_scores: Optional[np.ndarray] = None
+            if has_vis:
+                for gv, ch, q_dh, q_ah in query_fps:
+                    # Cosine similarity vetorizada em <2ms sobre todas as imagens embutidas!
+                    g_sim = np.clip(self._fp_gvec @ gv, -1.0, 1.0)
+                    g_sim01 = (g_sim + 1.0) * 0.5
+                    c_sim = np.clip(self._fp_chist @ ch, 0.0, 1.0)
+                    vis = 0.55 * g_sim01 + 0.45 * c_sim
+                    # Refina os top-25 candidatos com Hamming exato de dHash + aHash
+                    top_k = min(25, len(self._fp_keys))
+                    top_idx = np.argpartition(vis, -top_k)[-top_k:]
+                    for i_idx in top_idx:
+                        d_ham = 1.0 - ((q_dh ^ self._fp_dh[i_idx]).bit_count() / 64.0)
+                        a_ham = 1.0 - ((q_ah ^ self._fp_ah[i_idx]).bit_count() / 64.0)
+                        vis[i_idx] = 0.36 * g_sim01[i_idx] + 0.36 * c_sim[i_idx] + 0.16 * d_ham + 0.12 * a_ham
+                    if best_vis_scores is None:
+                        best_vis_scores = vis
+                    else:
+                        best_vis_scores = np.maximum(best_vis_scores, vis)
+
+            # 1) Se temos nome OCR, verifica correspondência direta/fuzzy no catálogo inteiro (5.400+ itens)
+            name_hit = None
+            name_score = 0.0
+            if ocr_nk:
+                exact = self._items_by_key.get(ocr_nk)
+                if exact:
+                    name_hit = exact
+                    name_score = 1.0
+                else:
+                    for k, v in self._items_by_key.items():
+                        sc = 0.0
+                        if ocr_nk in k or k in ocr_nk:
+                            sc = 0.72 + 0.25 * (min(len(ocr_nk), len(k)) / max(len(ocr_nk), len(k)))
+                        elif ocr_tokens:
+                            kt = {t for t in k.split() if len(t) >= 2}
+                            if kt:
+                                ov = len(ocr_tokens & kt)
+                                if ov > 0:
+                                    sc = (2.0 * ov) / (len(ocr_tokens) + len(kt))
+                        if sc > name_score:
+                            if v.get("local_image"):
+                                sc += 0.03
+                            name_score = sc
+                            name_hit = v
+
+            # 2) Combina resultado visual com nome OCR
+            best_item = None
+            best_img_score = 0.0
+            best_name_score = 0.0
+            best_comb = 0.0
+            method = ""
+
+            if best_vis_scores is not None and len(best_vis_scores) > 0:
+                top_k = min(30, len(self._fp_keys))
+                top_indices = np.argpartition(best_vis_scores, -top_k)[-top_k:]
+                for i_idx in top_indices:
+                    nk = self._fp_keys[i_idx]
+                    it = self._items_by_key.get(nk)
+                    if not it:
+                        continue
+                    v_sc = float(best_vis_scores[i_idx])
+                    # Bónus leve se o slot bater certo
+                    if slot_hint and it.get("slot") == slot_hint:
+                        v_sc = min(1.0, v_sc + 0.04)
+                    n_sc = 0.0
+                    if ocr_nk:
+                        if ocr_nk == nk:
+                            n_sc = 1.0
+                        elif ocr_nk in nk or nk in ocr_nk:
+                            n_sc = 0.78 + 0.20 * (min(len(ocr_nk), len(nk)) / max(len(ocr_nk), len(nk)))
+                        elif ocr_tokens:
+                            kt = {t for t in nk.split() if len(t) >= 2}
+                            if kt:
+                                ov = len(ocr_tokens & kt)
+                                if ov > 0:
+                                    n_sc = (2.0 * ov) / (len(ocr_tokens) + len(kt))
+                    comb = (0.45 * v_sc + 0.55 * n_sc) if n_sc > 0.35 else v_sc
+                    if comb > best_comb:
+                        best_comb = comb
+                        best_img_score = v_sc
+                        best_name_score = n_sc
+                        best_item = it
+                        method = "image+name" if (n_sc >= 0.45 and v_sc >= 0.55) else "image"
+
+            # Se o match de nome OCR foi muito forte (ex.: item do Data.p4k sem foto ou com match exato), prioriza-o!
+            if name_hit is not None and name_score >= 0.68:
+                if best_item is None or name_score > best_comb + 0.04 or (ocr_nk == name_hit.get("key")):
+                    # Verifica também o score visual do próprio name_hit se tiver fingerprint
+                    vis_for_name = 0.0
+                    if best_vis_scores is not None and name_hit.get("key") in self._fp_keys:
+                        idx_n = self._fp_keys.index(name_hit["key"])
+                        vis_for_name = float(best_vis_scores[idx_n])
+                    best_item = name_hit
+                    best_img_score = vis_for_name
+                    best_name_score = min(1.0, name_score)
+                    best_comb = max(best_name_score, 0.5 * best_name_score + 0.5 * vis_for_name)
+                    method = "image+name" if vis_for_name >= 0.55 else "name"
+
+            # Limiar mínimo para aceitar match puramente visual (sem OCR de nome) vs combinado
+            if best_item is None:
+                return None
+            if method == "image" and best_img_score < 0.73:
+                return None
+            if method != "image" and best_comb < 0.62:
+                return None
+
+            pub = self._to_public_item(best_item)
+            pub["image_score"] = round(best_img_score, 3)
+            pub["name_score"] = round(best_name_score, 3)
+            pub["combined_score"] = round(best_comb, 3)
+            pub["match_method"] = method
+            return pub
 
     def _merge_entry_unlocked(
         self,
@@ -647,11 +968,11 @@ class StarCitizenItemCatalog:
         src = "cache"
 
         if not img_url:
-            hit = self._query_mediawiki_image(FANDOM_API_URL, clean_name, "starcitizen.fandom.com")
-            src = "fandom"
+            hit = self._query_mediawiki_image(SCTOOLS_API_URL, clean_name, "starcitizen.tools")
+            src = "sctools"
             if not hit:
-                hit = self._query_mediawiki_image(SCTOOLS_API_URL, clean_name, "starcitizen.tools")
-                src = "sctools"
+                hit = self._query_mediawiki_image(FANDOM_API_URL, clean_name, "starcitizen.fandom.com")
+                src = "fandom"
             if hit:
                 img_url = hit["image_url"]
                 if not desc and hit.get("description"):
@@ -679,7 +1000,7 @@ class StarCitizenItemCatalog:
     def _to_public_item(self, it: dict) -> dict:
         local_img = str(it.get("local_image") or "").strip()
         thumb_url = ""
-        if local_img and (self.images_dir / local_img).is_file():
+        if local_img and self.resolve_local_image_path(local_img) is not None:
             thumb_url = f"/api/star-inventory/catalog-img?file={urllib.parse.quote(local_img)}"
         elif it.get("image_url"):
             thumb_url = str(it["image_url"])

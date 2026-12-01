@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.5.6</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.6">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.6">
+  <title>SC COMMANDER v6.6.0</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.6.0">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.6.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.5.6">
+  <link rel="stylesheet" href="style.css?v=6.6.0">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.5.6</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.6.0</span>
         </div>
       </div>
 
@@ -145,12 +145,11 @@
           <!-- Emergency Stop Loops Pill (Visible only when macro loops are active) -->
           <button type="button" id="btn-stop-loops-top" class="stop-loops-pill hidden" onclick="stopAllMacroLoops()" title="Parar imediatamente todas as macros em loop">⏹ Parar Loops (0)</button>
 
-          <!-- XML / JSON Backup Controls -->
+          <!-- XML Backup Controls (XML Only) -->
           <div class="backup-topbar-group">
             <button type="button" class="btn-secondary topbar-mini-btn" onclick="exportBackup('xml')" title="Exportar backup completo das teclas, macros, modos e RGB em XML">📤 XML</button>
-            <button type="button" class="btn-secondary topbar-mini-btn" onclick="exportBackup('json')" title="Exportar backup completo em JSON">📤 JSON</button>
-            <button type="button" class="btn-secondary topbar-mini-btn" onclick="triggerImportBackup()" title="Importar Backup XML/JSON do Commander OU XML nativo do Star Citizen (ActionMaps / actionmaps.xml)">📥 Importar</button>
-            <input type="file" id="backup-file-input" accept=".xml,.json" style="display: none;" onchange="handleBackupFileSelected(this)">
+            <button type="button" class="btn-secondary topbar-mini-btn" onclick="triggerImportBackup()" title="Importar ficheiro XML (Backup do Commander ou perfil ActionMaps / actionmaps.xml do Star Citizen)">📥 Importar XML</button>
+            <input type="file" id="backup-file-input" accept=".xml" style="display: none;" onchange="handleBackupFileSelected(this)">
           </div>
 
           <button type="button" id="btn-check-update-top" class="btn-secondary topbar-mini-btn" onclick="onTopbarUpdateClick()" title="Verificar atualizações no GitHub">🔄 Update</button>
@@ -176,10 +175,15 @@
             <div id="dash-telemetry-strip" class="dash-top-strip">
 
               <!-- COL A: LIVE AXIS TELEMETRY + COMPACT RADAR -->
-              <div class="glass-panel hud-brackets dash-strip-card" style="border-left: 3px solid var(--neon-cyan);">
-                <div class="dash-strip-header">
-                  <span class="deck-section-title" style="margin: 0; font-size: 11px;">🚀 Telemetria em Tempo Real</span>
-                  <span id="cutoff-badge" class="dash-mini-badge ok">✅ IDLE LIVRE</span>
+              <div id="dash-card-telem" class="mg-glass-panel dash-strip-card">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 11.5px;">🚀 TELEMETRIA EM TEMPO REAL</span>
+                    <span id="cutoff-badge" class="dash-mini-badge ok" style="margin-left: auto; z-index: 1;">✅ IDLE LIVRE</span>
+                  </div>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir cartão">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
 
                 <div class="dash-telem-body">
@@ -232,23 +236,26 @@
               </div>
 
               <!-- COL B: LIVE EVENT MONITOR TERMINAL -->
-              <div class="glass-panel hud-brackets dash-strip-card dash-log-card">
-                <div class="dash-strip-header">
-                  <div style="display: flex; align-items: center; gap: 6px;">
-                    <span class="deck-section-title" style="margin: 0; font-size: 11px;">📜 Monitor de Eventos</span>
-                    <span id="log-count-badge" style="font-size: 9.5px; font-family: var(--font-mono); padding: 1px 5px; border-radius: 3px; background: rgba(0, 210, 255, 0.14); color: var(--neon-cyan);">1</span>
-                    <span id="log-ghost-count-badge" class="log-ghost-counter hidden" title="Teclas ghost bloqueadas pelo Escudo Anti-Ghost">👻 0</span>
+              <div id="dash-card-events" class="mg-glass-panel dash-strip-card dash-log-card">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 11.5px;">📜 MONITOR DE EVENTOS</span>
+                    <div style="display: flex; align-items: center; gap: 5px; margin-left: auto; z-index: 1;">
+                      <span id="log-count-badge" style="font-size: 9.5px; font-family: var(--font-mono); padding: 1px 5px; border-radius: 3px; background: rgba(0, 210, 255, 0.14); color: var(--neon-cyan);">1</span>
+                      <span id="log-ghost-count-badge" class="log-ghost-counter hidden" title="Teclas ghost bloqueadas pelo Escudo Anti-Ghost">👻 0</span>
+                      <label style="display: flex; align-items: center; gap: 3px; font-size: 9.5px; color: var(--text-dim); cursor: pointer;">
+                        <input type="checkbox" id="chk-log-autoscroll" checked style="accent-color: var(--neon-cyan);"> Auto
+                      </label>
+                      <button class="btn-secondary" style="padding: 1px 6px; font-size: 9.5px; color: var(--neon-red);" onclick="clearLogStream()" title="Limpar histórico">🗑️</button>
+                    </div>
                   </div>
-                  <div style="display: flex; align-items: center; gap: 5px;">
-                    <label style="display: flex; align-items: center; gap: 3px; font-size: 9.5px; color: var(--text-dim); cursor: pointer;">
-                      <input type="checkbox" id="chk-log-autoscroll" checked style="accent-color: var(--neon-cyan);"> Auto
-                    </label>
-                    <button class="btn-secondary" style="padding: 1px 6px; font-size: 9.5px; color: var(--neon-red);" onclick="clearLogStream()" title="Limpar histórico">🗑️</button>
-                  </div>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir cartão">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
                 <div class="terminal-stream dash-mini-log" id="log-stream">
                   <div class="log-entry">
-                    <span class="timestamp">[PRONTO]</span> SC COMMANDER v6.5.6 ativo. Monitoriza cliques, tempo de pressão (ms) e teclas ghost em tempo real.
+                    <span class="timestamp">[PRONTO]</span> SC COMMANDER v6.6.0 ativo. Monitoriza cliques, tempo de pressão (ms) e teclas ghost em tempo real.
                   </div>
                 </div>
               </div>
@@ -256,11 +263,11 @@
             </div>
 
             <!-- MAIN VISUAL HOTAS MAP SECTION -->
-            <div class="glass-panel hud-brackets dash-vmap-container">
-              <div class="vmap-toolbar">
-                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                  <div class="deck-section-title" style="margin: 0;">🗺️ Mapa Visual Interativo HOTAS</div>
-                  <span id="active-prof-title" class="dash-mode-pill">🔒 Modo Único (Teclas Iguais)</span>
+            <div id="dash-card-vmap" class="mg-glass-panel dash-vmap-container">
+              <div class="mg-header-bar vmap-toolbar" style="margin-bottom: 10px;">
+                <div class="mg-header-pill" style="flex: 1; min-width: 240px;">
+                  <span class="mg-header-title" style="font-size: 12px;">🗺️ MAPA VISUAL INTERATIVO HOTAS</span>
+                  <span id="active-prof-title" class="mg-header-sub">🔒 Modo Único (Teclas Iguais)</span>
                 </div>
 
                 <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
@@ -285,8 +292,11 @@
                     <button class="vmap-view-btn" id="vmap-btn-view-stick" onclick="setVisualMapView('stick')">Manche (Dir)</button>
                   </div>
 
-                  <button type="button" id="btn-toggle-strip" class="btn-secondary" onclick="toggleDashboardStrip()" style="padding: 4px 9px; font-size: 10.5px; height: 28px;" title="Mostrar ou esconder barra de Telemetria & RGB">📊 Painel ▲</button>
+                  <button type="button" id="btn-toggle-strip" class="btn-secondary" onclick="toggleDashboardStrip()" style="padding: 4px 9px; font-size: 10.5px; height: 28px;" title="Mostrar ou esconder barra de Telemetria &amp; Eventos">📊 Painel ▲</button>
                   <button type="button" class="btn-secondary" onclick="exportCompleteMappingsPDF()" style="padding: 4px 9px; font-size: 10.5px; height: 28px;" title="Gerar PDF completo com TODAS as teclas mapeadas, macros e curvas de eixos">🖨️ PDF</button>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Mapa Visual">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
               </div>
 
@@ -294,10 +304,15 @@
               <div id="vmap-main-grid" class="vmap-dual-grid">
 
                 <!-- COLUNA ESQUERDA: MANETE (THROTTLE) -->
-                <div id="vmap-col-throttle" class="vmap-device-card glass-panel">
-                  <div class="cheat-card-header">
-                    <span class="device-tag" id="vmap-throttle-header-tag" style="border-color: rgba(232,162,36,0.45); color: var(--mil-amber); background: rgba(232,162,36,0.1);">MANETE DUPLA (js2 • PID 0404)</span>
-                    <span class="mode-tag" id="vmap-throttle-mode-tag">32 BOTÕES + COOLIE HAT + 5 EIXOS</span>
+                <div id="vmap-col-throttle" class="vmap-device-card mg-glass-panel">
+                  <div class="mg-header-bar cheat-card-header" style="margin-bottom: 4px;">
+                    <div class="mg-header-pill">
+                      <span class="device-tag" id="vmap-throttle-header-tag" style="border: none; background: transparent; padding: 0; color: var(--mil-amber);">MANETE DUPLA (js2 • PID 0404)</span>
+                      <span class="mg-header-sub" id="vmap-throttle-mode-tag">32 BOTÕES + COOLIE HAT + 5 EIXOS</span>
+                    </div>
+                    <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Manete">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
                   </div>
 
                   <div class="vmap-showcase-box">
@@ -325,10 +340,15 @@
                 </div>
 
                 <!-- COLUNA DIREITA: MANCHE (STICK) -->
-                <div id="vmap-col-stick" class="vmap-device-card glass-panel">
-                  <div class="cheat-card-header">
-                    <span class="device-tag" id="vmap-stick-header-tag">MANCHE A-10C (js1 • PID 0402)</span>
-                    <span class="mode-tag" id="vmap-stick-mode-tag">19 BOTÕES + TRIM HAT + 2 EIXOS</span>
+                <div id="vmap-col-stick" class="vmap-device-card mg-glass-panel">
+                  <div class="mg-header-bar cheat-card-header" style="margin-bottom: 4px;">
+                    <div class="mg-header-pill">
+                      <span class="device-tag" id="vmap-stick-header-tag" style="border: none; background: transparent; padding: 0;">MANCHE A-10C (js1 • PID 0402)</span>
+                      <span class="mg-header-sub" id="vmap-stick-mode-tag">19 BOTÕES + TRIM HAT + 2 EIXOS</span>
+                    </div>
+                    <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Manche">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
                   </div>
 
                   <div class="vmap-showcase-box">
@@ -430,22 +450,30 @@
           <div class="axes-studio-shell">
 
             <!-- HERO HEADER + FLIGHT PRESETS + AUTO-ZERO ALL ANALOGS -->
-            <div class="glass-panel hud-brackets axes-hero-bar">
-              <div class="axes-hero-left">
-                <div class="deck-section-title" style="margin: 0; font-size: 14px;">🎯 Estúdio de Curvas, Eixos &amp; Compensação de Drift Analógico</div>
-                <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 3px;">
+            <div id="axes-card-hero" class="mg-glass-panel axes-hero-bar" style="flex-direction: column; align-items: stretch; gap: 8px;">
+              <div class="mg-header-bar" style="margin-bottom: 0;">
+                <div class="mg-header-pill">
+                  <span class="mg-header-title" style="font-size: 12px;">🎯 CURVAS, EIXOS &amp; DRIFT ANALÓGICO</span>
+                  <span class="mg-header-sub">CENTER TRIM • ZONA MORTA • ANTI-TREMOR</span>
+                </div>
+                <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir cabeçalho">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
+              </div>
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <p style="font-size: 11.5px; color: var(--text-secondary); margin: 0;">
                   Elimina drift em manches e mini-sticks analógicos (Center Trim + Zona Morta + Filtro Anti-Tremor) e ajusta curvas de precisão X/Y/Z e Slew.
                 </p>
-              </div>
-              <div class="axes-hero-actions">
-                <div class="axes-preset-group" title="Predefinições rápidas para o eixo selecionado">
-                  <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('dogfight')">⚔️ Dogfight</button>
-                  <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('balanced')">🚀 Equilibrado</button>
-                  <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('smooth')">🛸 Suave</button>
-                  <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('linear')">📐 Linear 1:1</button>
+                <div class="axes-hero-actions">
+                  <div class="axes-preset-group" title="Predefinições rápidas para o eixo selecionado">
+                    <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('dogfight')">⚔️ Dogfight</button>
+                    <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('balanced')">🚀 Equilibrado</button>
+                    <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('smooth')">🛸 Suave</button>
+                    <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('linear')">📐 Linear 1:1</button>
+                  </div>
+                  <button type="button" class="btn-secondary" style="border-color: rgba(240,164,38,0.6); color: var(--mil-amber); padding: 6px 11px; font-size: 11px;" onclick="autoZeroAllAnalogSticks()" title="Lê a posição de repouso de TODOS os analógicos (Manche + Mini-Sticks) e compensa o drift automaticamente">🎯 Zero Drift Global</button>
+                  <button type="button" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="applyAxisCalibrationToSC()">⚡ Aplicar ao Star Citizen</button>
                 </div>
-                <button type="button" class="btn-secondary" style="border-color: rgba(240,164,38,0.6); color: var(--mil-amber); padding: 6px 11px; font-size: 11px;" onclick="autoZeroAllAnalogSticks()" title="Lê a posição de repouso de TODOS os analógicos (Manche + Mini-Sticks) e compensa o drift automaticamente">🎯 Zero Drift Global</button>
-                <button type="button" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="applyAxisCalibrationToSC()">⚡ Aplicar ao Star Citizen</button>
               </div>
             </div>
 
@@ -456,7 +484,16 @@
               <div class="axes-left-col">
 
                 <!-- DUAL ANALOG XY VISUALIZERS -->
-                <div class="glass-panel hud-brackets axes-scopes-card">
+                <div id="axes-card-scopes" class="mg-glass-panel axes-scopes-card">
+                  <div class="mg-header-bar">
+                    <div class="mg-header-pill">
+                      <span class="mg-header-title" style="font-size: 11.5px;">🕹️ SCOPES ANALÓGICOS XY</span>
+                      <span class="mg-header-sub">MANCHE + MINI-STICK</span>
+                    </div>
+                    <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Scopes">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                  </div>
                   <div class="axes-scopes-row">
                     <!-- Main Flight Stick XY Scope -->
                     <div class="axes-scope-box">
@@ -497,10 +534,15 @@
                 </div>
 
                 <!-- ALL ANALOG AXES LIVE DRIFT TELEMETRY TABLE -->
-                <div class="glass-panel hud-brackets axes-monitor-card">
-                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                    <span class="deck-section-title" style="margin: 0; font-size: 11.5px;">📊 Monitor de Drift — Todos os Analógicos</span>
-                    <button type="button" class="btn-secondary" style="padding: 2px 8px; font-size: 10px;" onclick="resetAllAxisDrift()" title="Repor Trim/Offset de todos os eixos para 0%">↺ Reset Drift</button>
+                <div id="axes-card-monitor" class="mg-glass-panel axes-monitor-card">
+                  <div class="mg-header-bar">
+                    <div class="mg-header-pill">
+                      <span class="mg-header-title" style="font-size: 11.5px;">📊 MONITOR DE DRIFT — ANALÓGICOS</span>
+                      <button type="button" class="btn-secondary" style="margin-left: auto; z-index: 1; padding: 2px 8px; font-size: 10px;" onclick="resetAllAxisDrift()" title="Repor Trim/Offset de todos os eixos para 0%">↺ Reset Drift</button>
+                    </div>
+                    <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Monitor de Drift">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
                   </div>
                   <div id="axes-all-bars" class="axes-bars-list"></div>
                 </div>
@@ -508,7 +550,16 @@
               </div>
 
               <!-- RIGHT COLUMN: PRECISION CURVE & DRIFT COMPENSATION EDITOR -->
-              <div class="glass-panel hud-brackets axes-editor-card">
+              <div id="axes-card-editor" class="mg-glass-panel axes-editor-card">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 11.5px;">📈 EDITOR DE CURVA &amp; ANTI-DRIFT</span>
+                    <span class="mg-header-sub">7 EIXOS ANALÓGICOS</span>
+                  </div>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Editor">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
+                </div>
                 <!-- 7 Analog Axis Selector Pills -->
                 <div class="axes-pill-tabs">
                   <button type="button" id="axis-tab-x" class="axes-pill-btn active" onclick="selectCalibrationAxis('x')">X • Roll</button>
@@ -610,20 +661,33 @@
 
             <!-- BOTTOM COMPACT BAR: SLEW QUICK DEADZONE + YAW ASSIST + SC LIVE PATH -->
             <div class="axes-bottom-grid">
-              <div class="glass-panel hud-brackets axes-sub-card">
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                  <span class="deck-section-title" style="margin: 0; font-size: 11px;">🎯 Zona Morta Rápida Mini-Stick Slew</span>
-                  <strong id="label-deadzone" style="font-family: var(--font-mono); font-size: 13px; color: var(--neon-cyan);">12%</strong>
+              <div id="axes-card-slew" class="mg-glass-panel axes-sub-card">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 11px;">🎯 ZONA MORTA MINI-STICK SLEW</span>
+                    <strong id="label-deadzone" class="mg-header-sub" style="font-size: 12px; color: var(--neon-cyan);">12%</strong>
+                  </div>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
-                <input type="range" id="slider-deadzone" min="0" max="50" value="12" style="width: 100%; margin-top: 6px;" oninput="updateDeadzone(this.value)">
+                <input type="range" id="slider-deadzone" min="0" max="50" value="12" style="width: 100%; margin-top: 4px;" oninput="updateDeadzone(this.value)">
                 <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 11.5px; color: var(--text-secondary); margin-top: 6px;">
                   <input type="checkbox" id="chk-yaw-assist" checked onchange="updateYawAssist(this.checked)" style="accent-color: var(--neon-cyan);">
                   Slew Horizontal (js2_x) ➔ Leme (v_yaw) e Vertical (js2_y) ➔ Strafe Vertical
                 </label>
               </div>
 
-              <div class="glass-panel hud-brackets axes-sub-card">
-                <div class="deck-section-title" style="margin: 0 0 6px 0; font-size: 11px;">📁 Pasta Star Citizen (LIVE) p/ Aplicar Curvas</div>
+              <div id="axes-card-path" class="mg-glass-panel axes-sub-card">
+                <div class="mg-header-bar">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 11px;">📁 PASTA STAR CITIZEN (LIVE)</span>
+                    <span class="mg-header-sub">APLICAR CURVAS</span>
+                  </div>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
+                </div>
                 <div style="display: flex; gap: 6px; align-items: center;">
                   <input type="text" id="sc-live-path-input" class="form-input" style="flex: 1; font-family: var(--font-mono); font-size: 10.5px; padding: 5px 8px;" placeholder="C:\Program Files\Roberts Space Industries\StarCitizen\LIVE">
                   <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="browseScLivePath()" title="Escolher pasta LIVE">📂</button>
@@ -643,19 +707,22 @@
           <div style="display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 16px; flex: 1; min-height: 0; overflow: hidden;">
 
             <!-- COLUNA ESQUERDA: EDITOR DE MACROS COM LOOPS -->
-            <div class="glass-panel hud-brackets" style="padding: 16px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden;">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
-                <div>
-                  <div class="deck-section-title" style="margin: 0;">⚡ Estúdio de Macros, Loops & Sequências</div>
-                  <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
-                    Cria macros simples ou em <strong>Loop (N vezes, Toggle ON/OFF ou Enquanto Premido)</strong> com modificadores L/R e RGB temporário.
-                  </p>
+            <div id="macros-card-editor" class="mg-glass-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden;">
+              <div class="mg-header-bar" style="margin-bottom: 2px;">
+                <div class="mg-header-pill">
+                  <span class="mg-header-title" style="font-size: 12px;">⚡ ESTÚDIO DE MACROS &amp; LOOPS</span>
+                  <div style="display: flex; gap: 6px; margin-left: auto; z-index: 1;">
+                    <button type="button" id="btn-stop-loops-macros" class="btn-secondary hidden" style="padding: 3px 9px; font-size: 10.5px; border-color: rgba(255,59,92,0.65); color: var(--mil-red);" onclick="stopAllMacroLoops()">⏹ Parar Loops</button>
+                    <button class="btn-glow" style="padding: 3px 11px; font-size: 10.5px;" onclick="createNewMacro()">+ Nova Macro</button>
+                  </div>
                 </div>
-                <div style="display: flex; gap: 6px;">
-                  <button type="button" id="btn-stop-loops-macros" class="btn-secondary hidden" style="padding: 5px 10px; font-size: 11px; border-color: rgba(255,59,92,0.65); color: var(--mil-red);" onclick="stopAllMacroLoops()">⏹ Parar Loops</button>
-                  <button class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="createNewMacro()">+ Nova Macro</button>
-                </div>
+                <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Macros">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
               </div>
+              <p style="font-size: 11px; color: var(--text-secondary); margin: 0;">
+                Cria macros simples ou em <strong>Loop (N vezes, Toggle ON/OFF ou Enquanto Premido)</strong> com modificadores L/R e RGB temporário.
+              </p>
 
               <!-- Lista de Macros Guardadas -->
               <div id="macros-list-container" style="display: flex; flex-direction: column; gap: 7px; max-height: 190px; overflow-y: auto; padding-right: 4px;"></div>
@@ -743,13 +810,19 @@
             </div>
 
             <!-- COLUNA DIREITA: COMPUTADOR DE BORDO POR VOZ (SHIP AI VOICE) -->
-            <div class="glass-panel hud-brackets" style="padding: 16px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden;">
-              <div>
-                <div class="deck-section-title" style="margin: 0;">🔊 Computador de Bordo (Ship AI Voice)</div>
-                <p style="font-size: 12px; color: var(--text-secondary); margin-top: 3px;">
-                  Avisos de voz estilo <strong>Aegis / Anvil Combat Computer</strong> quando acionas interruptores, modos ou macros no HOTAS.
-                </p>
+            <div id="macros-card-voice" class="mg-glass-panel" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: hidden;">
+              <div class="mg-header-bar" style="margin-bottom: 2px;">
+                <div class="mg-header-pill">
+                  <span class="mg-header-title" style="font-size: 12px;">🔊 COMPUTADOR DE BORDO (VOZ AI)</span>
+                  <span class="mg-header-sub">AEGIS / ANVIL</span>
+                </div>
+                <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Voz AI">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
               </div>
+              <p style="font-size: 11.5px; color: var(--text-secondary); margin: 0;">
+                Avisos de voz estilo <strong>Aegis / Anvil Combat Computer</strong> quando acionas interruptores, modos ou macros no HOTAS.
+              </p>
 
               <label style="display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; background: rgba(6,12,20,0.72); border: 1px solid rgba(72,220,255,0.22); cursor: pointer;">
                 <span style="font-weight: 700; font-size: 13px; color: #fff;">Ativar Voz do Computador de Bordo</span>
@@ -807,21 +880,26 @@
           <div class="sc-lighting-shell">
 
             <!-- BARRA DE LIGAÇÃO gRPC LOCAL (127.0.0.1:2942) -->
-            <div class="glass-panel hud-brackets sc-telem-panel">
-              <div class="sc-panel-top-row">
-                <div>
-                  <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">📡 Telemetria Star Citizen (API Local gRPC 127.0.0.1:2942)</div>
-                  <div id="sc-grpc-status-msg" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
-                    A aguardar servidor local gRPC do Star Citizen (read-only, zero leitura de memória, 100% compatível com EAC)...
+            <div id="telem-card-grpc" class="mg-glass-panel sc-telem-panel">
+              <div class="mg-header-bar" style="margin-bottom: 4px;">
+                <div class="mg-header-pill">
+                  <span class="mg-header-title" style="font-size: 12px;">📡 TELEMETRIA STAR CITIZEN (gRPC)</span>
+                  <div style="display: flex; align-items: center; gap: 6px; margin-left: auto; z-index: 1; flex-wrap: wrap;">
+                    <span id="sc-grpc-pill" class="sc-status-pill offline">● OFFLINE</span>
+                    <span id="sc-grpc-schema-badge" class="mil-stamp" style="font-size: 9.5px;">gRPC 127.0.0.1:2942</span>
+                    <span id="sc-grpc-packets-badge" class="mil-stamp" style="font-size: 9.5px;">0 pkts</span>
                   </div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
-                  <span id="sc-grpc-pill" class="sc-status-pill offline">● OFFLINE</span>
-                  <span id="sc-grpc-schema-badge" class="mil-stamp" style="font-size: 10px;">gRPC 127.0.0.1:2942</span>
-                  <span id="sc-grpc-packets-badge" class="mil-stamp" style="font-size: 10px;">0 pkts</span>
-                  <button type="button" class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px;" onclick="switchTab('lighting')" title="Abrir separador Luzes Razer &amp; Philips Ambilight">💡 Luzes</button>
-                  <button type="button" class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px;" onclick="scrollToStarInventory()" title="Ir para o painel Star Inventory abaixo">🎒 Inventário</button>
-                </div>
+                <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 10px;" onclick="toggleRawGrpcInspector()" title="Ver pacotes Raw gRPC">🔍 Raw</button>
+                <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10px;" onclick="switchTab('lighting')" title="Abrir separador Luzes Razer &amp; Philips Ambilight">💡 Luzes</button>
+                <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10px;" onclick="scrollToStarInventory()" title="Ir para o painel Star Inventory abaixo">🎒 Inventário</button>
+                <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir painel gRPC">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
+              </div>
+
+              <div id="sc-grpc-status-msg" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary);">
+                A aguardar servidor local gRPC do Star Citizen (read-only, zero leitura de memória, 100% compatível com EAC)...
               </div>
 
               <div class="sc-grpc-setup-bar">
@@ -839,6 +917,7 @@
                   <button type="button" id="btn-disable-sc-grpc-env" class="btn-secondary" style="padding: 4px 8px; font-size: 10px;" onclick="toggleScGrpcEnvVar(false)" title="Desativar variável de ambiente">Desativar ENV</button>
                 </div>
               </div>
+              <pre id="sc-grpc-raw-pre" class="sc-raw-inspector-pre hidden">A aguardar pacotes do Star Citizen (127.0.0.1:2942)...</pre>
             </div>
 
             <!-- MOBIGLAS HERO: HEALTH HOLOGRAM (ESQ) + ENVIRONMENT & SHIP SYSTEMS (DIR) -->
@@ -855,11 +934,8 @@
                     <span class="mg-header-title">HEALTH</span>
                     <span id="telem-player-state" class="mg-header-sub">NOMINAL</span>
                   </div>
-                  <button type="button" class="mg-circle-btn" onclick="toggleRawGrpcInspector()" title="Inspecionar pacotes Raw gRPC">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>
-                  </button>
-                  <button type="button" class="mg-circle-btn close-btn" onclick="simulateScTelemetry('normal')" title="Repor telemetria simulada para normal">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir HEALTH">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
                   </button>
                 </div>
 
@@ -1010,13 +1086,13 @@
                       <span class="mg-header-title">ENVIRONMENT</span>
                       <span id="mg-env-summary" class="mg-header-sub">ATMOSFERA ESTÁVEL</span>
                     </div>
-                    <button type="button" class="mg-circle-btn" onclick="switchTab('lighting')" title="Configurar luzes para perigos ambientais (Radiação / Temperatura)">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>
+                    <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir ENVIRONMENT">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
                     </button>
                   </div>
 
                   <div class="mg-env-strip">
-                    <!-- 1. GRAVIDADE (1.00 G) -->
+                    <!-- 1. GRAVIDADE (1 G) -->
                     <div class="mg-env-cell" title="Gravidade Local (G)">
                       <div class="mg-env-visual">
                         <svg width="62" height="58" viewBox="0 0 64 60">
@@ -1030,7 +1106,7 @@
                           <line x1="12" y1="50" x2="52" y2="50" stroke="#ffffff" stroke-width="4.2" stroke-linecap="round"/>
                         </svg>
                       </div>
-                      <span class="mg-env-val" id="mg-env-gravity">1.00 G</span>
+                      <span class="mg-env-val" id="mg-env-gravity">1 G</span>
                       <span class="mg-env-sublabel">Gravidade</span>
                     </div>
 
@@ -1123,7 +1199,7 @@
                 </div>
 
                 <!-- MOBIGLAS PANEL 3: VOO & SISTEMAS DA NAVE / VEÍCULO -->
-                <div class="mg-glass-panel">
+                <div class="mg-glass-panel" id="mg-ship-card">
                   <div class="mg-header-bar">
                     <div class="mg-header-pill">
                       <svg class="mg-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1132,6 +1208,9 @@
                       <span class="mg-header-title">FLIGHT &amp; SHIP SYSTEMS</span>
                       <span id="telem-vehicle-name" class="mg-header-sub">A Pé / Standby</span>
                     </div>
+                    <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir FLIGHT &amp; SHIP">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
                   </div>
 
                   <div class="mg-ship-grid">
@@ -1142,7 +1221,7 @@
                         <div class="sc-kv"><span>Velocidade</span><strong id="telem-speed">0 m/s</strong></div>
                         <div class="sc-kv"><span>Altitude</span><strong id="telem-alt">0 m</strong></div>
                         <div class="sc-kv"><span>Rumo (HDG)</span><strong id="telem-hdg">000°</strong></div>
-                        <div class="sc-kv"><span>Força G</span><strong id="telem-gforce">0.0 G</strong></div>
+                        <div class="sc-kv"><span>Força G</span><strong id="telem-gforce">0 G</strong></div>
                       </div>
                       <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
                         <span id="telem-flight-mode" class="sc-mini-chip">MODO: STANDBY</span>
@@ -1188,32 +1267,13 @@
                   </div>
                 </div>
 
-                <!-- SIMULADOR DE CENÁRIOS + INSPETOR RAW gRPC -->
-                <div class="glass-panel hud-brackets" style="padding: 10px 14px; display: flex; flex-direction: column; gap: 8px;">
-                  <div class="sc-sim-bar">
-                    <span style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">🧪 SIMULAR TELEMETRIA (TESTAR HUD &amp; LUZES):</span>
-                    <button type="button" class="x56-preset-chip" style="border-color: rgba(255,0,34,0.6); color: #ff6b81;" onclick="simulateScTelemetry('player_damage')">🩸 Dano Pessoal</button>
-                    <button type="button" class="x56-preset-chip" style="border-color: rgba(255,59,0,0.6); color: #ff9466;" onclick="simulateScTelemetry('vehicle_damage')">💥 Dano Nave</button>
-                    <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('missile_warning')">🚀 Míssil</button>
-                    <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('low_shields')">🛡️ Escudos</button>
-                    <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('low_oxygen')">🫁 O₂ Baixo</button>
-                    <button type="button" class="x56-preset-chip" style="border-color: rgba(57,255,20,0.5); color: #86efac;" onclick="simulateScTelemetry('radiation')">☢️ Radiação</button>
-                    <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('low_fuel')">⛽ Combustível</button>
-                    <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('quantum')">🌌 Quantum</button>
-                    <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('on_foot')">🚶 A Pé</button>
-                    <button type="button" class="x56-preset-chip" style="border-color: rgba(56,226,157,0.55); color: var(--mil-green);" onclick="simulateScTelemetry('normal')">✅ Normal</button>
-                    <button type="button" class="btn-secondary" style="margin-left: auto; padding: 3px 8px; font-size: 10px;" onclick="toggleRawGrpcInspector()">🔍 Raw gRPC</button>
-                  </div>
-                  <pre id="sc-grpc-raw-pre" class="sc-raw-inspector-pre hidden">A aguardar pacotes do Star Citizen (127.0.0.1:2942)...</pre>
-                </div>
-
               </div>
             </div>
 
-            <!-- MÓDULO INTEGRADO: STAR INVENTORY (2 ESTILOS OFICIAIS STAR CITIZEN + MODO RATO OCR) -->
+            <!-- MÓDULO INTEGRADO: STAR INVENTORY (2 ESTILOS OFICIAIS STAR CITIZEN + MODO RATO VISÃO+OCR) -->
             <div id="si-inventory-section" class="si-shell" style="padding-bottom: 0; margin-top: 4px;">
               <!-- CABEÇALHO MOBIGLAS STAR INVENTORY + SELETOR DOS 2 ESTILOS -->
-              <div class="mg-glass-panel">
+              <div id="si-header-card" class="mg-glass-panel">
                 <div class="mg-header-bar">
                   <div class="mg-header-pill">
                     <svg class="mg-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1231,30 +1291,32 @@
                   <span id="si-ocr-backend-badge" class="mil-stamp" style="font-size: 10px;">OCR: WinRT</span>
                   <span id="si-total-count" class="mil-stamp" style="font-size: 10.5px;">0 ITENS</span>
                   <span id="si-total-value" class="mil-stamp" style="font-size: 10.5px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">0 UNID.</span>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Star Inventory">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
 
-                <!-- BARRA DO MOTOR OCR — MODO RATO (STAR INVENTORY) -->
+                <!-- BARRA DO MOTOR VISÃO+OCR — MODO RATO (STAR INVENTORY) -->
                 <div class="si-scanner-control-bar">
                   <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
                     <button type="button" id="btn-si-autosweep" style="display: none;" aria-hidden="true" onclick="siStartAutoSweep()">Auto-Sweep</button>
-                    <button type="button" id="btn-si-hover" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="siStartHoverScan()" title="Ativa o Modo Rato: coloca o cursor sobre qualquer item nos 2 estilos de inventário do Star Citizen e o programa guarda automaticamente a imagem, o nome e a descrição (Atalho: Ctrl+F12)">🖱️ Modo Rato (<span id="si-scan-hk-lbl">CTRL+F12</span>)</button>
+                    <button type="button" id="btn-si-hover" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="siStartHoverScan()" title="Ativa o Modo Rato: coloca o cursor sobre a imagem de qualquer item no Star Citizen — o programa identifica pela própria imagem e nome e pede a quantidade se não estiver visível (Atalho: Ctrl+F12)">🖱️ Modo Rato (<span id="si-scan-hk-lbl">CTRL+F12</span>)</button>
                     <button type="button" id="btn-si-stop" class="btn-secondary hidden" style="padding: 6px 11px; font-size: 11px; border-color: rgba(255,59,92,0.75); color: #ff8fa3;" onclick="siStopScan()">⏹️ Parar Modo Rato</button>
                     <button type="button" id="btn-si-overlay" class="btn-secondary" style="padding: 6px 10px; font-size: 11px;" onclick="siToggleOverlay()" title="Mostra/oculta a barra HUD transparente por cima do Star Citizen em Borderless (Atalho: Ctrl+F10)">🪟 HUD (<span id="si-ov-hk-lbl">CTRL+F10</span>)</button>
-                    <button type="button" id="btn-si-toggle-catalog" class="btn-secondary" style="padding: 6px 11px; font-size: 11px; border-color: rgba(46,220,255,0.65); color: #7dd3fc;" onclick="toggleStarInventoryCatalog()" title="Abrir Catálogo Oficial Star Citizen (extraído do Data.p4k da pasta do jogo + imagens da Wiki Fandom/SC.tools)">📚 Catálogo SC (Jogo + Wiki)</button>
                   </div>
                   <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                     <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 10.5px; border-color: rgba(56,226,157,0.5); color: #6ee7b7;" onclick="siImportExternalFolder()" title="Importar da pasta Downloads\star inventory\exports">📂 Sincronizar</button>
                     <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="toggleStarInventoryAddForm()">➕ Manual</button>
-                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="document.getElementById('si-import-file').click()">📥 JSON</button>
-                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="exportStarInventoryJson()">📤 Exportar</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="document.getElementById('si-import-file').click()" title="Importar inventário a partir de ficheiro XML">📥 Importar XML</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="exportStarInventoryXml()" title="Exportar inventário para ficheiro XML">📤 Exportar XML</button>
                     <button type="button" class="btn-secondary" style="padding: 5px 8px; font-size: 10.5px; color: var(--neon-red);" onclick="siClearAllItems()" title="Limpar lista de itens">🗑️</button>
-                    <input type="file" id="si-import-file" accept=".json" style="display:none;" onchange="importStarInventoryJson(this)">
+                    <input type="file" id="si-import-file" accept=".xml" style="display:none;" onchange="importStarInventoryXml(this)">
                   </div>
                 </div>
 
                 <!-- BANNER DE ESTADO MODO RATO -->
                 <div id="si-scanner-status-banner" class="si-scanner-status-banner">
-                  🖱️ <strong>Modo Rato (Compatível com os 2 Estilos de Inventário SC):</strong> ativa o Modo Rato (<strong>CTRL+F12</strong>), pousa o cursor sobre qualquer item (~0.3s) e o programa guarda <strong>imagem + nome + descrição</strong> automaticamente.
+                  🖱️ <strong>Modo Rato (Reconhecimento por Imagem + Nome • 1.285 imagens embutidas):</strong> ativa o Modo Rato (<strong>CTRL+F12</strong>), pousa o cursor sobre a imagem de qualquer item no jogo e o programa identifica e adiciona ao inventário — se não detetar quantidade, pergunta no momento.
                 </div>
 
                 <!-- PESQUISA & FILTROS -->
@@ -1311,48 +1373,6 @@
                   <input type="number" id="si-new-qty" class="form-input" value="1" min="1" placeholder="Qtd" style="font-size: 11px; padding: 5px 8px;" title="Quantidade">
                   <button type="button" class="btn-glow" style="padding: 5px 12px; font-size: 11px;" onclick="addStarInventoryItem()">💾 Guardar</button>
                 </div>
-              </div>
-
-              <!-- ============================================================ -->
-              <!-- CATÁLOGO OFICIAL STAR CITIZEN (DATA.P4K DO JOGO + WIKI FANDOM) -->
-              <!-- ============================================================ -->
-              <div id="si-catalog-drawer" class="mg-glass-panel si-catalog-drawer hidden">
-                <div class="mg-header-bar" style="flex-wrap: wrap;">
-                  <div class="mg-header-pill">
-                    <span class="mg-header-title" style="font-size: 12px;">📚 CATÁLOGO OFICIAL STAR CITIZEN</span>
-                    <span id="si-cat-counts-pill" class="mg-header-sub">0 ITENS • 0 FOTOS</span>
-                  </div>
-                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto;">
-                    <button type="button" id="btn-si-cat-p4k" class="btn-glow" style="padding: 5px 11px; font-size: 10.5px;" onclick="siCatalogSyncP4k()" title="Extrai todos os 5.000+ equipamentos, armaduras, armas e consumíveis diretamente do Data.p4k na pasta do jogo!">🎮 Extrair do Jogo (Data.p4k)</button>
-                    <button type="button" id="btn-si-cat-wiki" class="btn-secondary" style="padding: 5px 11px; font-size: 10.5px; border-color: rgba(168,85,247,0.65); color: #e9d5ff;" onclick="siCatalogSyncWiki()" title="Sincroniza todas as listas e fotos de starcitizen.fandom.com (Consumíveis, Armas, Capacetes, Armaduras, Mochilas)">🌐 Sincronizar Imagens Wiki</button>
-                    <button type="button" id="btn-si-cat-enrich" class="btn-secondary" style="padding: 5px 10px; font-size: 10.5px; border-color: rgba(56,226,157,0.6); color: #6ee7b7;" onclick="siEnrichMyItems()" title="Preenche automaticamente fotos da Wiki e descrições oficiais do Data.p4k nos teus itens já guardados">✨ Enriquecer Meus Itens</button>
-                    <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="toggleStarInventoryCatalog()" title="Fechar catálogo">✕</button>
-                  </div>
-                </div>
-
-                <div id="si-cat-status-banner" class="si-scanner-status-banner" style="margin-bottom: 8px;">
-                  📚 Clica em <strong>🎮 Extrair do Jogo (Data.p4k)</strong> para carregar 5.000+ itens oficiais da tua pasta do Star Citizen e em <strong>🌐 Sincronizar Imagens Wiki</strong> para obter as fotos de armaduras, armas e consumíveis!
-                </div>
-
-                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
-                  <input type="text" id="si-cat-search-input" class="form-input" placeholder="🔍 Pesquisar no Catálogo SC (ex: Cruz Lux, P4-AR, Morozov, MedPen, MacFlex, Burrito...)" style="flex: 1; min-width: 220px; font-size: 11.5px; padding: 6px 10px;" oninput="siCatalogSearchDebounced()">
-                  <select id="si-cat-filter-sel" class="form-input" style="width: auto; font-size: 11px; padding: 6px 8px;" onchange="siCatalogFetchResults()">
-                    <option value="all">📦 Todas Categorias</option>
-                    <option value="armor">🛡️ Armaduras &amp; Mochilas</option>
-                    <option value="weapon">🔫 Armas FPS</option>
-                    <option value="ammo">🎯 Munições &amp; Granadas</option>
-                    <option value="medical">💉 Consumíveis &amp; Médico</option>
-                    <option value="ship_part">⚙️ Comp. Nave</option>
-                    <option value="cargo">📦 Outros</option>
-                  </select>
-                  <label class="sc-inline-toggle" style="font-size: 10.5px; padding: 4px 8px; background: rgba(6,15,24,0.7); border: 1px solid rgba(46,220,255,0.3); border-radius: 5px;">
-                    <input type="checkbox" id="si-cat-only-img" onchange="siCatalogFetchResults()">
-                    <span>🖼️ Só com foto</span>
-                  </label>
-                  <span id="si-cat-match-lbl" style="font-family: var(--font-mono); font-size: 10px; color: var(--sc-cyan);">—</span>
-                </div>
-
-                <div id="si-catalog-grid" class="si-catalog-grid"></div>
               </div>
 
               <!-- ============================================================ -->
@@ -1560,12 +1580,15 @@
               </div>
 
               <!-- CATÁLOGO DETALHADO (IMAGEM + NOME + DESCRIÇÃO COMPLETA DE TODOS OS ITENS CAPTURADOS) -->
-              <div class="mg-glass-panel" style="margin-top: 2px;">
+              <div id="si-captured-card" class="mg-glass-panel" style="margin-top: 2px;">
                 <div class="mg-header-bar">
                   <div class="mg-header-pill">
-                    <span class="mg-header-title" style="font-size: 12px;">CATÁLOGO CAPTURADO (IMAGEM • NOME • DESCRIÇÃO)</span>
+                    <span class="mg-header-title" style="font-size: 12px;">ITENS GUARDADOS (IMAGEM • NOME • DESCRIÇÃO)</span>
                     <span id="si-filter-summary" class="mg-header-sub">TODAS AS ZONAS</span>
                   </div>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Itens Guardados">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
                 <div id="si-items-grid" class="si-items-grid"></div>
               </div>
@@ -1575,32 +1598,30 @@
         </div>
 
         <!-- ================================================================ -->
-        <!-- TAB 05: ESTÚDIO DE LUZES RGB & AMBILIGHT (v6.5)                  -->
+        <!-- TAB 05: ESTÚDIO DE LUZES RGB & AMBILIGHT (v6.6)                  -->
         <!-- ================================================================ -->
         <div id="tab-lighting" class="tab-content">
           <div class="sc-lighting-shell lt-studio-shell">
 
-            <!-- HERO COMMAND BAR: TEMA GLOBAL + SIMULADOR + MONITORES DETETADOS -->
-            <div class="glass-panel hud-brackets lt-hero-panel">
-              <div class="lt-hero-top">
-                <div>
-                  <div class="deck-section-title" style="margin: 0; font-size: 14.5px;">✨ Estúdio de Luzes RGB, Periféricos Razer &amp; Philips Ambilight</div>
-                  <div style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
-                    Controlo unificado em tempo real sobre Teclados, Ratos, Tapetes Razer (USB HID 90-byte), Monitor Philips Evnia Ambilight e Logitech X56.
-                  </div>
+            <!-- HERO COMMAND BAR: TEMA GLOBAL + CONFLITOS COMPACTO + MONITORES DETETADOS -->
+            <div id="lt-card-hero" class="mg-glass-panel lt-hero-panel">
+              <div class="mg-header-bar" style="margin-bottom: 4px;">
+                <div class="mg-header-pill">
+                  <span class="mg-header-title" style="font-size: 12.5px;">✨ ESTÚDIO DE LUZES RGB &amp; AMBILIGHT</span>
+                  <span id="reactive-active-rule-badge" class="mg-header-sub">Ativa: Modo Manual</span>
                 </div>
-                <div class="lt-hero-actions">
-                  <label class="sc-inline-toggle master" title="Liga ou desliga as reações automáticas de dano, escudos, mísseis e quantum">
-                    <input type="checkbox" id="chk-reactive-master" checked onchange="onReactiveMasterToggle(this.checked)">
-                    <span>⚡ Reativo Ativo</span>
-                  </label>
-                  <span id="reactive-active-rule-badge" class="mil-stamp" style="color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">Ativa: Modo Manual</span>
-                  <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 10.5px;" onclick="rescanAmbilight(); reconnectRazer(); rescanX56Rgb();" title="Re-detetar todo o hardware RGB &amp; Ambilight">🔄 Re-detetar Tudo</button>
-                  <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 10.5px;" onclick="switchTab('telemetry')">📡 Telemetria</button>
-                </div>
+                <label class="sc-inline-toggle master" title="Liga ou desliga as reações automáticas de dano, escudos, mísseis e quantum">
+                  <input type="checkbox" id="chk-reactive-master" checked onchange="onReactiveMasterToggle(this.checked)">
+                  <span>⚡ Reativo Ativo</span>
+                </label>
+                <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 10.5px;" onclick="rescanAmbilight(); reconnectRazer(); rescanX56Rgb();" title="Re-detetar todo o hardware RGB &amp; Ambilight">🔄 Re-detetar</button>
+                <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 10.5px;" onclick="switchTab('telemetry')">📡 Telemetria</button>
+                <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir barra RGB">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
               </div>
 
-              <!-- BARRA DE TEMA GLOBAL (SINCRONIZA RAZER + AMBILIGHT + X56 EM 1 CLIQUE) + SIMULAÇÃO -->
+              <!-- BARRA DE TEMA GLOBAL (SINCRONIZA RAZER + AMBILIGHT + X56 EM 1 CLIQUE) -->
               <div class="lt-quick-deck">
                 <div class="lt-theme-group">
                   <span class="lt-deck-lbl">🎨 SYNC GLOBAL:</span>
@@ -1613,15 +1634,11 @@
                   <button type="button" class="lt-swatch-btn stealth" onclick="applyGlobalLightTheme('#000000','#000000','Stealth Off',0)" title="Apagar todas as luzes (Modo Stealth)">🌑 Off</button>
                 </div>
 
-                <div class="lt-sim-group">
-                  <span class="lt-deck-lbl">🧪 TESTAR:</span>
-                  <button type="button" class="x56-preset-chip" style="border-color: rgba(255,0,34,0.6); color: #ff6b81;" onclick="simulateScTelemetry('player_damage')">🩸 Pessoal</button>
-                  <button type="button" class="x56-preset-chip" style="border-color: rgba(255,59,0,0.6); color: #ff9466;" onclick="simulateScTelemetry('vehicle_damage')">💥 Nave</button>
-                  <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('missile_warning')">🚀 Míssil</button>
-                  <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('quantum')">🌌 Quantum</button>
-                  <button type="button" class="x56-preset-chip" style="border-color: rgba(57,255,20,0.5); color: #86efac;" onclick="simulateScTelemetry('radiation')">☢️ Radiação</button>
-                  <button type="button" class="x56-preset-chip" style="border-color: rgba(56,226,157,0.55); color: var(--mil-green);" onclick="simulateScTelemetry('normal')">✅ Normal</button>
-                </div>
+                <!-- VERIFICADOR DE CONFLITOS COMPACTO (ABRE POPUP AO CLICAR!) -->
+                <button type="button" id="sc-rgb-conflicts-trigger" class="lt-conflicts-summary-btn" onclick="openRgbConflictsModal()" title="Clica para abrir o Verificador de Conflitos RGB em popup">
+                  <span id="sc-rgb-conflicts-summary-txt">🔍 A verificar conflitos...</span>
+                  <span class="lt-conflicts-summary-action">Verificador de Conflitos ➔</span>
+                </button>
               </div>
 
               <!-- HARDWARE & MONITORES DETETADOS -->
@@ -1634,26 +1651,26 @@
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px;">
                   <button type="button" id="btn-show-manual-ambilight" class="btn-secondary hidden" style="padding: 3px 8px; font-size: 10px;" onclick="toggleManualAmbilightReveal()">➕ Configurar Ambilight LAN/Hue</button>
-                  <button type="button" class="btn-secondary" style="padding: 3px 8px; font-size: 10px;" onclick="scanRgbConflicts(false); scrollToRgbScanner();">🔍 Conflitos PC</button>
+                  <button type="button" class="btn-secondary" style="padding: 3px 8px; font-size: 10px;" onclick="openRgbConflictsModal()">🔍 Verificador de Conflitos</button>
                 </div>
               </div>
             </div>
 
-            <!-- SECÇÃO 1: HARDWARE STUDIO CARDS — RAZER CHROMA + MONITOR PHILIPS AMBILIGHT -->
+            <!-- SECÇÃO 1: HARDWARE STUDIO CARDS — RAZER CHROMA + HOTAS X56/WARTHOG + MONITOR PHILIPS AMBILIGHT -->
             <div id="sc-hw-lighting-grid" class="sc-hw-lighting-grid lt-cards-grid">
 
               <!-- CARD A: RAZER CHROMA STUDIO (TECLADOS, RATOS NAGA X & TAPETES FIREFLY/GOLIATHUS) -->
-              <div id="card-razer-chroma" class="glass-panel hud-brackets sc-hw-card lt-device-card razer-theme">
-                <div class="lt-card-head">
-                  <div class="lt-card-title-wrap">
-                    <div class="lt-device-icon razer">⌨️</div>
-                    <div>
-                      <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">Razer Chroma Studio</div>
-                      <div id="razer-status-msg" class="lt-card-sub">A procurar teclados, ratos e tapetes Razer (USB HID Direto)...</div>
-                    </div>
+              <div id="card-razer-chroma" class="mg-glass-panel sc-hw-card lt-device-card razer-theme">
+                <div class="mg-header-bar" style="margin-bottom: 2px;">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 12px;">⌨️ RAZER CHROMA STUDIO</span>
+                    <span id="razer-status-pill" class="sc-status-pill offline" style="margin-left: auto; z-index: 1;">● OFFLINE</span>
                   </div>
-                  <span id="razer-status-pill" class="sc-status-pill offline">● OFFLINE</span>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Razer Chroma">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
+                <div id="razer-status-msg" class="lt-card-sub">A procurar teclados, ratos e tapetes Razer (USB HID Direto)...</div>
 
                 <!-- Dispositivos Razer detetados via USB -->
                 <div id="razer-detected-hw-bar" class="lt-hw-chips-row"></div>
@@ -1819,29 +1836,29 @@
               </div>
 
               <!-- CARD B: HOTAS LOGITECH X56 RGB & THRUSTMASTER WARTHOG LEDS -->
-              <div id="panel-lighting-container" class="glass-panel hud-brackets sc-hw-card lt-device-card hotas-theme">
-                <div class="lt-card-head">
-                  <div class="lt-card-title-wrap">
-                    <div class="lt-device-icon hotas">🕹️</div>
-                    <div>
-                      <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">HOTAS RGB &amp; LEDs (X56 / Warthog)</div>
-                      <div id="x56-rgb-status-msg" class="lt-card-sub">A verificar Logitech X56 RGB / Thrustmaster Warthog LEDs...</div>
+              <div id="panel-lighting-container" class="mg-glass-panel sc-hw-card lt-device-card hotas-theme">
+                <div class="mg-header-bar" style="margin-bottom: 2px;">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 12px;">🕹️ HOTAS RGB &amp; LEDs (X56 / WARTHOG)</span>
+                    <div style="display: flex; align-items: center; gap: 5px; margin-left: auto; z-index: 1; flex-wrap: wrap;">
+                      <div id="warthog-backlight-ctrl" style="display: none; align-items: center; gap: 6px;">
+                        <span style="font-size: 10px; color: var(--text-secondary);">Brilho:</span>
+                        <input type="range" id="slider-backlight" min="0" max="5" value="3" style="width: 75px;" oninput="updateBacklight(this.value)">
+                        <span id="label-backlight" style="font-size: 10.5px; font-weight: bold; color: var(--neon-cyan); min-width: 44px;">Nível 3</span>
+                      </div>
+                      <div id="x56-rgb-header-ctrl" style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                        <button type="button" id="dash-joystick-rgb-conflict-btn" class="x56-temp-badge hidden" style="border-color: rgba(240,164,38,0.85); color: #ffd57a; background: rgba(240,164,38,0.22);" onclick="openRgbConflictsModal()" title="Foram encontrados conflitos RGB — clica para abrir o verificador!">⚠️ Conflito RGB</button>
+                        <button type="button" id="x56-rgb-temp-badge" class="x56-temp-badge hidden" onclick="clearX56RgbTemp()" title="Efeito de Ação Ativo — clica para repor a cor base">⚡ FLASH ✕</button>
+                        <span id="x56-rgb-status-pill" class="x56-rgb-pill waiting">● AGUARDANDO X56</span>
+                        <button type="button" class="btn-secondary" style="padding: 2px 7px; font-size: 10px;" title="Re-detetar USB HID / DirectOutput do X56" onclick="rescanX56Rgb()">🔄</button>
+                      </div>
                     </div>
                   </div>
-                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                    <div id="warthog-backlight-ctrl" style="display: none; align-items: center; gap: 6px;">
-                      <span style="font-size: 10px; color: var(--text-secondary);">Brilho:</span>
-                      <input type="range" id="slider-backlight" min="0" max="5" value="3" style="width: 75px;" oninput="updateBacklight(this.value)">
-                      <span id="label-backlight" style="font-size: 10.5px; font-weight: bold; color: var(--neon-cyan); min-width: 44px;">Nível 3</span>
-                    </div>
-                    <div id="x56-rgb-header-ctrl" style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                      <button type="button" id="dash-joystick-rgb-conflict-btn" class="x56-temp-badge hidden" style="border-color: rgba(240,164,38,0.85); color: #ffd57a; background: rgba(240,164,38,0.22);" onclick="scrollToRgbScanner()" title="Detetado software externo a controlar luzes do Joystick/Teclado — clica para ver e desativar!">⚠️ Conflito RGB</button>
-                      <button type="button" id="x56-rgb-temp-badge" class="x56-temp-badge hidden" onclick="clearX56RgbTemp()" title="Efeito de Ação Ativo — clica para repor a cor base">⚡ FLASH ✕</button>
-                      <span id="x56-rgb-status-pill" class="x56-rgb-pill waiting">● AGUARDANDO X56</span>
-                      <button type="button" class="btn-secondary" style="padding: 3px 8px; font-size: 10.5px;" title="Re-detetar USB HID / DirectOutput do X56" onclick="rescanX56Rgb()">🔄</button>
-                    </div>
-                  </div>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir HOTAS RGB">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
+                <div id="x56-rgb-status-msg" class="lt-card-sub">A verificar Logitech X56 RGB / Thrustmaster Warthog LEDs...</div>
 
                 <!-- Seletor X56 RGB vs Warthog LEDs -->
                 <div class="lt-toggle-strip">
@@ -1956,17 +1973,17 @@
               </div>
 
               <!-- CARD C: MONITOR PHILIPS AMBILIGHT / AMBIGLOW STUDIO -->
-              <div id="card-philips-ambilight" class="glass-panel hud-brackets sc-hw-card lt-device-card ambi-theme">
-                <div class="lt-card-head">
-                  <div class="lt-card-title-wrap">
-                    <div class="lt-device-icon ambi">🖥️</div>
-                    <div>
-                      <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">Philips Ambilight / Ambiglow</div>
-                      <div id="ambilight-status-msg" class="lt-card-sub">A procurar Monitor Philips USB HID LampArray / JointSpace / Hue...</div>
-                    </div>
+              <div id="card-philips-ambilight" class="mg-glass-panel sc-hw-card lt-device-card ambi-theme">
+                <div class="mg-header-bar" style="margin-bottom: 2px;">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 12px;">🖥️ PHILIPS AMBILIGHT / AMBIGLOW</span>
+                    <span id="ambilight-status-pill" class="sc-status-pill offline" style="margin-left: auto; z-index: 1;">● OFFLINE</span>
                   </div>
-                  <span id="ambilight-status-pill" class="sc-status-pill offline">● OFFLINE</span>
+                  <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleMfdCardCollapse(this)" title="Minimizar / Expandir Philips Ambilight">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                  </button>
                 </div>
+                <div id="ambilight-status-msg" class="lt-card-sub">A procurar Monitor Philips USB HID LampArray / JointSpace / Hue...</div>
 
                 <!-- Pré-visualização realista de monitor com halo perimetral 4 zonas -->
                 <div class="lt-monitor-stage">
@@ -2054,46 +2071,33 @@
 
             </div>
 
-            <!-- SECÇÃO 2: VERIFICADOR DE CONFLITOS RGB NO PC (COMPACTO & EXPANSÍVEL) -->
-            <div id="sc-rgb-scanner-panel" class="glass-panel hud-brackets sc-rgb-scanner-panel">
-              <div class="sc-panel-top-row">
-                <div>
-                  <div class="deck-section-title" style="margin: 0; font-size: 13px;">🔍 Verificador de Conflitos RGB no PC (Teclados, Joysticks/HOTAS &amp; Monitores)</div>
-                  <div id="sc-rgb-scanner-sub" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">
-                    Deteta programas, serviços do Windows e a Iluminação Dinâmica do Windows 11 que estejam a controlar as luzes para os poderes desativar.
-                  </div>
+            <!-- SECÇÃO 2: VERIFICADOR DE CONFLITOS COMPACTO (ABRE POPUP AO CLICAR!) -->
+            <div id="sc-rgb-scanner-panel" class="mg-glass-panel sc-rgb-compact-card" onclick="openRgbConflictsModal()" role="button" tabindex="0" title="Clica para abrir o popup com todos os conflitos detetados">
+              <div class="mg-header-bar" style="margin-bottom: 0;">
+                <div class="mg-header-pill">
+                  <span class="mg-header-title" style="font-size: 12px;">🔍 VERIFICADOR DE CONFLITOS RGB</span>
+                  <span id="sc-rgb-compact-msg" class="mg-header-sub" style="font-size: 11px; font-weight: 700;">A verificar conflitos no PC...</span>
                 </div>
-                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                  <span id="sc-rgb-admin-pill" class="sc-status-pill">🛡️ ADMIN</span>
-                  <button type="button" class="btn-glow" style="padding: 4px 10px; font-size: 10.5px;" onclick="scanRgbConflicts(false)">🔍 Verificar PC</button>
-                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="forceRazerDirectUsbMode()">🔌 USB Direto</button>
-                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="openWinLightingSettings()">⚙️ Win11 Luzes</button>
-                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="copyRgbConflictsReport()">📋 Copiar</button>
-                </div>
-              </div>
-
-              <div class="sc-rgb-scope-bar">
-                <div id="sc-scope-kb" class="sc-scope-pill ok">⌨️ Teclados &amp; Tapetes: A verificar...</div>
-                <div id="sc-scope-joy" class="sc-scope-pill ok">🕹️ Joysticks / HOTAS: A verificar...</div>
-                <div id="sc-scope-mon" class="sc-scope-pill ok">🖥️ Monitores Ambilight: A verificar...</div>
-                <span id="sc-rgb-scan-time" style="margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--text-dim);">—</span>
-              </div>
-
-              <div id="sc-rgb-scanner-feedback" class="sc-rgb-feedback hidden"></div>
-
-              <div id="sc-rgb-conflicts-list" class="sc-rgb-conflicts-cards">
-                <div class="sc-rgb-clear-card">🔍 A verificar processos e serviços de controlo de luzes no computador...</div>
+                <button type="button" class="btn-glow" style="padding: 5px 12px; font-size: 10.5px;" onclick="event.stopPropagation(); openRgbConflictsModal();">🔍 Ver Conflitos</button>
               </div>
             </div>
 
-            <!-- SECÇÃO 3: REGRAS DE ILUMINAÇÃO REATIVA PERSONALIZÁVEIS (DANOS PESSOAIS, VEÍCULOS, AVISOS, ETC.) -->
-            <div class="glass-panel hud-brackets sc-rules-panel">
-              <div class="sc-panel-top-row" style="margin-bottom: 8px;">
-                <div>
-                  <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">🎨 Regras de Iluminação Reativa Star Citizen (Danos Pessoais / Nave / Alertas)</div>
-                  <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
-                    Personaliza cor, efeito, velocidade, brilho, limiar (%) e dispositivos alvo para cada evento (prioridade de cima para baixo).
-                  </div>
+            <!-- SECÇÃO 3: REGRAS DE ILUMINAÇÃO REATIVA STAR CITIZEN (RECOLHIDA POR DEFEITO + BOTÃO EXPANDIR!) -->
+            <div id="sc-rules-card" class="mg-glass-panel sc-rules-panel mg-collapsed">
+              <div class="mg-header-bar" style="margin-bottom: 4px;">
+                <div class="mg-header-pill">
+                  <span class="mg-header-title" style="font-size: 12px;">🎨 REGRAS DE ILUMINAÇÃO REATIVA STAR CITIZEN (DANOS PESSOAIS / NAVE / ALERTAS)</span>
+                  <span id="sc-rules-count-sub" class="mg-header-sub">RECOLHIDO</span>
+                </div>
+                <button type="button" id="btn-toggle-reactive-rules" class="btn-glow" style="padding: 5px 13px; font-size: 10.5px; white-space: nowrap;" onclick="toggleReactiveRulesPanel()">▼ Expandir Regras</button>
+                <button type="button" class="mg-circle-btn mg-collapse-btn" onclick="toggleReactiveRulesPanel()" title="Expandir / Minimizar Regras Reativas">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
+              </div>
+
+              <div class="sc-panel-top-row" style="margin-bottom: 6px;">
+                <div style="font-size: 11px; color: var(--text-secondary);">
+                  Personaliza cor, efeito, velocidade, brilho, limiar (%) e dispositivos alvo para cada evento (prioridade de cima para baixo).
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                   <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);" onclick="resetReactiveRules()">🔄 Restaurar Padrões</button>
@@ -2372,7 +2376,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.6</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.6.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -2486,9 +2490,101 @@
     </div>
   </div>
 
+  <!-- ================= VERIFICADOR DE CONFLITOS RGB POPUP MODAL (v6.6.0) ================= -->
+  <div id="rgb-conflicts-modal" class="modal-overlay">
+    <div class="modal-window" style="max-width: 780px;">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 20px;">🔍</span>
+          <div>
+            <div class="modal-title">Verificador de Conflitos RGB no PC</div>
+            <div id="sc-rgb-modal-sub" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan);">
+              Teclados Razer (fecha apenas Chroma), Joysticks/HOTAS &amp; Monitores Ambilight
+            </div>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="closeRgbConflictsModal()" title="Fechar (ESC)">&times;</button>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+        <div class="sc-rgb-scope-bar">
+          <div id="sc-scope-kb" class="sc-scope-pill ok">⌨️ Teclados &amp; Tapetes: A verificar...</div>
+          <div id="sc-scope-joy" class="sc-scope-pill ok">🕹️ Joysticks / HOTAS: A verificar...</div>
+          <div id="sc-scope-mon" class="sc-scope-pill ok">🖥️ Monitores Ambilight: A verificar...</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+          <span id="sc-rgb-admin-pill" class="sc-status-pill">🛡️ ADMIN</span>
+          <span id="sc-rgb-scan-time" style="font-family: var(--font-mono); font-size: 10px; color: var(--text-dim);">—</span>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+        <button type="button" class="btn-glow" style="padding: 4px 11px; font-size: 10.5px;" onclick="scanRgbConflicts(false)">🔍 Verificar Agora</button>
+        <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="forceRazerDirectUsbMode()">🔌 USB Direto</button>
+        <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="openWinLightingSettings()">⚙️ Win11 Luzes</button>
+        <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="copyRgbConflictsReport()">📋 Copiar Relatório</button>
+      </div>
+
+      <div id="sc-rgb-scanner-feedback" class="sc-rgb-feedback hidden"></div>
+
+      <div id="sc-rgb-conflicts-list" class="sc-rgb-conflicts-cards" style="max-height: 48vh; overflow-y: auto; padding-right: 4px;">
+        <div class="sc-rgb-clear-card">🔍 A verificar processos e serviços de controlo de luzes no computador...</div>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid rgba(160, 228, 255, 0.16);">
+        <button type="button" class="btn-secondary" onclick="closeRgbConflictsModal()">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= STAR INVENTORY QUANTITY PROMPT MODAL (v6.6.0) ================= -->
+  <div id="si-qty-prompt-modal" class="modal-overlay">
+    <div class="modal-window" style="max-width: 440px;">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 20px;">🔢</span>
+          <div>
+            <div class="modal-title">Definir Quantidade do Item</div>
+            <div id="si-qty-prompt-method" style="font-family: var(--font-mono); font-size: 10px; color: var(--sc-cyan);">QUANTIDADE NÃO DETETADA AUTOMATICAMENTE</div>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="closeStarInventoryQtyPrompt()" title="Manter 1">&times;</button>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; background: rgba(6, 15, 24, 0.8); border: 1px solid rgba(72, 220, 255, 0.28);">
+        <div id="si-qty-prompt-thumb" class="si-modal-img-box" style="width: 72px; height: 72px; min-height: 72px; flex-shrink: 0;">📦</div>
+        <div style="flex: 1; min-width: 0;">
+          <div id="si-qty-prompt-name" style="font-size: 14px; font-weight: 700; color: #fff; word-break: break-word;">Item</div>
+          <div id="si-qty-prompt-zone" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">BACKPACK</div>
+          <div style="font-size: 11px; color: var(--mil-amber); margin-top: 4px;">Indica quantas unidades deste item tens no inventário:</div>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: center; gap: 8px; margin: 4px 0;">
+        <button type="button" class="btn-secondary" style="width: 38px; height: 38px; font-size: 16px;" onclick="adjustStarInventoryQtyPrompt(-1)">−</button>
+        <input type="number" id="si-qty-prompt-input" class="form-input" min="1" max="99999" value="1" style="width: 110px; text-align: center; font-family: var(--font-mono); font-size: 18px; font-weight: 700; color: var(--sc-cyan); height: 38px;" onkeydown="if(event.key==='Enter'){confirmStarInventoryQtyPrompt();}">
+        <button type="button" class="btn-secondary" style="width: 38px; height: 38px; font-size: 16px;" onclick="adjustStarInventoryQtyPrompt(1)">+</button>
+      </div>
+
+      <div style="display: flex; justify-content: center; gap: 6px; flex-wrap: wrap;">
+        <button type="button" class="btn-secondary" style="padding: 3px 10px; font-size: 11px;" onclick="setStarInventoryQtyPromptVal(1)">x1</button>
+        <button type="button" class="btn-secondary" style="padding: 3px 10px; font-size: 11px;" onclick="setStarInventoryQtyPromptVal(2)">x2</button>
+        <button type="button" class="btn-secondary" style="padding: 3px 10px; font-size: 11px;" onclick="setStarInventoryQtyPromptVal(4)">x4</button>
+        <button type="button" class="btn-secondary" style="padding: 3px 10px; font-size: 11px;" onclick="setStarInventoryQtyPromptVal(5)">x5</button>
+        <button type="button" class="btn-secondary" style="padding: 3px 10px; font-size: 11px;" onclick="setStarInventoryQtyPromptVal(10)">x10</button>
+        <button type="button" class="btn-secondary" style="padding: 3px 10px; font-size: 11px;" onclick="setStarInventoryQtyPromptVal(20)">x20</button>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(160, 228, 255, 0.16);">
+        <button type="button" class="btn-secondary" onclick="closeStarInventoryQtyPrompt()">Manter x1</button>
+        <button type="button" class="btn-glow" style="padding: 7px 18px;" onclick="confirmStarInventoryQtyPrompt()">✅ Confirmar Quantidade</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.5.6"></script>
+  <script src="app.js?v=6.6.0"></script>
 </body>
 </html>

@@ -11,9 +11,12 @@ import re
 import shutil
 import threading
 import time
+import urllib.parse
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
+from xml.dom import minidom
 
 from PIL import Image
 
@@ -168,6 +171,8 @@ class StarInventoryService:
             "name": name,
             "description": description,
             "quantity": max(1, int(raw.get("quantity") or raw.get("qty") or 1)),
+            "quantity_detected": bool(raw.get("quantity_detected", True)),
+            "match_method": str(raw.get("match_method") or ""),
             "zone": zone,
             "slot": slot,
             "stat_badge": str(raw.get("stat_badge") or "").strip(),
@@ -183,11 +188,11 @@ class StarInventoryService:
         }
 
     def resolve_thumbnail_path(self, filename: str) -> Optional[Path]:
-        """Resolve a safe basename thumbnail from local star_inventory_exports/images or external star inventory."""
+        """Resolve a safe basename thumbnail from local star_inventory_exports/images, bundled catalog, or external star inventory."""
         safe_name = os.path.basename(str(filename or ""))
         if not safe_name or ".." in safe_name:
             return None
-        search_dirs = [self.images_dir, self.catalog.images_dir]
+        search_dirs = [self.images_dir, self.catalog.images_dir, self.catalog.bundled_images_dir]
         if self.external_source_dir:
             search_dirs.append(Path(self.external_source_dir) / "exports" / "images")
         for d in search_dirs:
@@ -534,22 +539,120 @@ class StarInventoryService:
         self._save_state()
         self._notify()
 
-    def export_timestamped_json(self) -> tuple[bool, str]:
+    def export_items_to_xml(self) -> str:
+        """Serializa o Star Inventory completo (loadout + itens) para XML limpo e legível."""
+        root = ET.Element("StarInventory", version="6.6.0", exported_at=datetime.now().isoformat())
+        with self._lock:
+            loadout_snap = dict(self._loadout)
+            items_snap = list(self._items)
+
+        lo_el = ET.SubElement(root, "Loadout")
+        for sk, sv in loadout_snap.items():
+            if isinstance(sv, dict) and sv.get("name"):
+                ET.SubElement(
+                    lo_el,
+                    "Slot",
+                    key=str(sk),
+                    item_id=str(sv.get("id") or ""),
+                    name=str(sv.get("name") or ""),
+                )
+
+        items_el = ET.SubElement(root, "Items", count=str(len(items_snap)))
+        for it in items_snap:
+            el = ET.SubElement(
+                items_el,
+                "Item",
+                id=str(it.get("id") or ""),
+                name=str(it.get("name") or "Item"),
+                category=str(it.get("category") or "cargo"),
+                zone=str(it.get("zone") or "BACKPACK"),
+                slot=str(it.get("slot") or ""),
+                quantity=str(max(1, int(it.get("quantity") or 1))),
+                stat_badge=str(it.get("stat_badge") or ""),
+                registered="1" if it.get("registered_to_you") else "0",
+                source=str(it.get("source") or "manual"),
+                thumb_url=str(it.get("thumb_url") or ""),
+                image_path=str(it.get("image_path") or ""),
+                last_seen=str(it.get("last_seen") or ""),
+            )
+            desc_txt = str(it.get("description") or "").strip()
+            if desc_txt:
+                d_el = ET.SubElement(el, "Description")
+                d_el.text = desc_txt
+
+        raw = ET.tostring(root, encoding="utf-8")
+        return minidom.parseString(raw).toprettyxml(indent="  ", encoding="utf-8").decode("utf-8")
+
+    def export_timestamped_xml(self) -> tuple[bool, str]:
         self.exports_dir.mkdir(parents=True, exist_ok=True)
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        out_path = self.exports_dir / f"inventario_{ts}.json"
-        with self._lock:
-            payload = {
-                "exported_at": datetime.now().isoformat(),
-                "count": len(self._items),
-                "loadout": self._loadout,
-                "items": self._items,
-            }
-        out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        out_path = self.exports_dir / f"inventario_{ts}.xml"
+        xml_str = self.export_items_to_xml()
+        out_path.write_text(xml_str, encoding="utf-8")
         self._last_export_file = str(out_path)
-        self._status_msg = f"💾 Exportado ({len(self._items)} itens) para {out_path.name}"
+        self._status_msg = f"💾 Exportado em XML ({len(self._items)} itens) para {out_path.name}"
         self._notify()
         return True, str(out_path)
+
+    def import_items_from_xml(self, xml_text: str) -> tuple[bool, str]:
+        """Importa um ficheiro XML do Star Inventory."""
+        try:
+            root = ET.fromstring(str(xml_text or "").strip())
+        except Exception as e:
+            return False, f"XML inválido para Star Inventory: {e}"
+
+        items_out: list[dict] = []
+        items_parent = root.find("Items")
+        item_nodes = items_parent.findall("Item") if items_parent is not None else root.findall(".//Item")
+        for idx, node in enumerate(item_nodes):
+            desc_el = node.find("Description")
+            desc_txt = (desc_el.text or "").strip() if desc_el is not None and desc_el.text else str(node.attrib.get("description") or "")
+            raw = {
+                "id": node.attrib.get("id") or "",
+                "name": node.attrib.get("name") or "Item",
+                "category": node.attrib.get("category") or "",
+                "zone": node.attrib.get("zone") or "BACKPACK",
+                "slot": node.attrib.get("slot") or "",
+                "quantity": int(node.attrib.get("quantity") or 1),
+                "stat_badge": node.attrib.get("stat_badge") or "",
+                "registered_to_you": node.attrib.get("registered") in ("1", "true", "True"),
+                "source": node.attrib.get("source") or "import",
+                "thumb_url": node.attrib.get("thumb_url") or "",
+                "image_path": node.attrib.get("image_path") or "",
+                "last_seen": node.attrib.get("last_seen") or "",
+                "description": desc_txt,
+            }
+            items_out.append(self._normalize_item_dict(raw, idx))
+
+        by_id = {it["id"]: it for it in items_out}
+        by_name = {it["name"].lower(): it for it in items_out}
+        loadout_out: dict = {}
+        lo_parent = root.find("Loadout")
+        if lo_parent is not None:
+            for snode in lo_parent.findall("Slot"):
+                sk = str(snode.attrib.get("key") or "").strip().lower()
+                if sk not in ALL_LOADOUT_SLOTS:
+                    continue
+                iid = str(snode.attrib.get("item_id") or "")
+                nm = str(snode.attrib.get("name") or "").strip().lower()
+                found = by_id.get(iid) or by_name.get(nm)
+                if found:
+                    loadout_out[sk] = dict(found, slot=sk)
+
+        with self._lock:
+            self._items = items_out
+            self._loadout = loadout_out
+            for norm in self._items:
+                if norm.get("zone") == "EQUIPPED" and norm.get("slot") and norm["slot"] not in self._loadout:
+                    self._auto_place_loadout_unlocked(norm)
+            self._source_label = "XML Importado"
+            self._status_msg = f"✅ {len(self._items)} itens importados via XML."
+        self._save_state()
+        self._notify()
+        return True, f"Importados {len(self._items)} itens via XML."
+
+    def export_timestamped_json(self) -> tuple[bool, str]:
+        return self.export_timestamped_xml()
 
     def update_settings(self, overlay_hotkey: Optional[str] = None, scan_hotkey: Optional[str] = None, hotkeys_enabled: Optional[bool] = None) -> None:
         changed = False
@@ -663,21 +766,18 @@ class StarInventoryService:
         self._sweep_worker.start()
         return True, self._status_msg
 
-    def _capture_hover_item_image(
+    def _grab_hover_tile_bgr(
         self,
         capturer: ScreenCapturer,
         cx: int,
         cy: int,
-        item_name: str,
         card_memory: CardMemory,
         slot_hint: str = "",
-    ) -> str:
-        """Captura a imagem do item sob o cursor adaptada aos 2 estilos de inventário do Star Citizen."""
+    ):
+        """Recorta a matriz BGR exata do item sob o cursor (para reconhecimento visual + miniatura)."""
         bounds = capturer.screen_bounds
-        base_sz = max(120, min(192, int(bounds.width * 0.078)))
-        self.images_dir.mkdir(parents=True, exist_ok=True)
+        base_sz = max(116, min(192, int(bounds.width * 0.078)))
 
-        # Adapta proporção do recorte ao tipo de slot do Star Citizen (Estilo 1 & Estilo 2)
         if slot_hint in ("primary1", "primary2", "sidearm"):
             crop_w, crop_h = int(base_sz * 1.85), int(base_sz * 0.92)
         elif slot_hint == "undersuit":
@@ -685,7 +785,6 @@ class StarInventoryService:
         else:
             crop_w, crop_h = base_sz, base_sz
 
-        # 1. Tenta detetar o cartão exato que contém o cursor usando CardMemory (cartões de grelha)
         crop_bgr = None
         if slot_hint not in ("primary1", "primary2", "sidearm", "undersuit"):
             try:
@@ -710,7 +809,6 @@ class StarInventoryService:
             except Exception:
                 crop_bgr = None
 
-        # 2. Recorte centrado limpo com a proporção exata do slot do Star Citizen
         if crop_bgr is None:
             icon_reg = capturer.clamp_region(Region(
                 left=cx - crop_w // 2,
@@ -719,10 +817,12 @@ class StarInventoryService:
                 height=crop_h,
             ))
             crop_bgr = capturer.grab_region(icon_reg)
+        return crop_bgr
 
-        if crop_bgr is None or crop_bgr.size == 0:
+    def _save_hover_tile_png(self, crop_bgr, item_name: str) -> str:
+        if crop_bgr is None or getattr(crop_bgr, "size", 0) == 0:
             return ""
-
+        self.images_dir.mkdir(parents=True, exist_ok=True)
         safe = _SAFE_HOVER_NAME_RE.sub("_", item_name.strip().lower()).strip("_")[:50] or "item"
         fname = f"hover_{int(time.time() * 1000)}_{safe}.png"
         out_path = self.images_dir / fname
@@ -733,6 +833,19 @@ class StarInventoryService:
         except Exception:
             return ""
 
+    def _capture_hover_item_image(
+        self,
+        capturer: ScreenCapturer,
+        cx: int,
+        cy: int,
+        item_name: str,
+        card_memory: CardMemory,
+        slot_hint: str = "",
+    ) -> str:
+        """Captura a imagem do item sob o cursor adaptada aos 2 estilos de inventário do Star Citizen."""
+        crop_bgr = self._grab_hover_tile_bgr(capturer, cx, cy, card_memory, slot_hint=slot_hint)
+        return self._save_hover_tile_png(crop_bgr, item_name)
+
     def start_hover_scan(self) -> tuple[bool, str]:
         if self._hover_active:
             return False, "Modo Rato já está ativo."
@@ -742,12 +855,11 @@ class StarInventoryService:
         self._hover_active = True
         self._hover_stop.clear()
         self._overlay_visible = True
-        self._status_msg = f"🖱️ Modo Rato ATIVO — passa o rato sobre um item no Star Citizen para guardar imagem, nome e descrição ({self.scan_hotkey.upper()} para parar)."
-        self._hud.show("STAR INVENTORY // MODO RATO ATIVO", "Passa o rato sobre um item para guardar imagem, nome e descrição", tone="scan")
+        self._status_msg = f"🖱️ Modo Rato ATIVO — pousa o rato sobre a imagem do item no Star Citizen para identificar por imagem + nome ({self.scan_hotkey.upper()} para parar)."
+        self._hud.show("STAR INVENTORY // MODO RATO ATIVO", "Passa o rato sobre a imagem do item (identificação por imagem + nome)", tone="scan")
         self._notify()
 
         def _hover_loop():
-            last_saved_key = ""
             last_saved_pos = (-999, -999)
             anchor_pos = get_cursor_pos()
             anchor_ts = time.perf_counter()
@@ -756,7 +868,7 @@ class StarInventoryService:
                 try:
                     cx, cy = get_cursor_pos()
                     now = time.perf_counter()
-                    # Aguarda o rato estabilizar ~240ms sobre o item antes de capturar (evita leituras tremidas)
+                    # Aguarda o rato estabilizar ~240ms sobre o item antes de capturar
                     if abs(cx - anchor_pos[0]) > 14 or abs(cy - anchor_pos[1]) > 14:
                         anchor_pos = (cx, cy)
                         anchor_ts = now
@@ -767,7 +879,6 @@ class StarInventoryService:
                         self._hover_stop.wait(0.10)
                         continue
 
-                    # Se já guardámos exatamente nesta posição, aguarda o utilizador mover para outro item
                     if abs(cx - last_saved_pos[0]) <= 22 and abs(cy - last_saved_pos[1]) <= 22:
                         self._hover_stop.wait(0.16)
                         continue
@@ -782,58 +893,118 @@ class StarInventoryService:
                         height=bh,
                     ))
                     crop = capturer.grab_region(tip_reg)
+                    ocr_item = None
+                    ocr_ms = 0.0
                     if crop is not None:
                         res = analyzer.analyze_hover_tooltip(crop, (0, 0))
+                        ocr_ms = res.ocr_ms
                         if res.items:
-                            it = res.items[0]
-                            key = it.name.strip().lower()
-                            if key:
-                                slot_hint = it.slot or infer_loadout_slot(it.name, it.description)
-                                img_path = self._capture_hover_item_image(capturer, cx, cy, it.name, card_memory, slot_hint=slot_hint)
-                                if it.zone == "UNKNOWN":
-                                    # Se não leu cabeçalho, coloca em EQUIPPED se for armadura/arma clara, senão BACKPACK
-                                    it.zone = "EQUIPPED" if slot_hint in ("undersuit", "helmet", "core", "arms", "legs", "backpack", "primary1", "sidearm") else "BACKPACK"
-                                it.source = "hover"
-                                # Enriquecimento instantâneo a partir do Catálogo (Data.p4k + Wiki)
-                                cat_info = self.catalog.lookup_official_info(it.name)
-                                if cat_info:
-                                    off_desc = str(cat_info.get("description") or "").strip()
-                                    if off_desc and len(off_desc) > len(it.description or ""):
-                                        it.description = off_desc
-                                if img_path:
-                                    it.image_path = img_path
-                                norm = self._normalize_item_dict(it.to_dict(), len(self._items))
-                                if not norm.get("thumb_url") and cat_info:
-                                    c_loc = str(cat_info.get("local_image") or "").strip()
-                                    if c_loc and (self.catalog.images_dir / c_loc).is_file():
-                                        norm["thumb_url"] = f"/api/star-inventory/catalog-img?file={c_loc}"
-                                    elif cat_info.get("image_url"):
-                                        norm["thumb_url"] = str(cat_info["image_url"])
-                                with self._lock:
-                                    replaced = False
-                                    for idx_ex, ex in enumerate(self._items):
-                                        if ex.get("name", "").strip().lower() == key:
-                                            if not norm.get("description") and ex.get("description"):
-                                                norm["description"] = ex["description"]
-                                            if not norm.get("image_path") and ex.get("image_path"):
-                                                norm["image_path"] = ex["image_path"]
-                                                norm["thumb_url"] = ex.get("thumb_url", "")
-                                            norm["id"] = ex.get("id", norm["id"])
-                                            self._items[idx_ex] = norm
-                                            replaced = True
-                                            break
-                                    if not replaced:
-                                        self._items.insert(0, norm)
-                                    self._auto_place_loadout_unlocked(norm)
-                                    self._source_label = f"Modo Rato OCR ({analyzer.acceleration_backend})"
-                                self._save_state()
-                                last_saved_key = key
-                                last_saved_pos = (cx, cy)
-                                desc_preview = (norm.get("description") or "").replace("\n", " • ")[:65]
-                                desc_suffix = f" — {desc_preview}" if desc_preview else ""
-                                self._status_msg = f"✅ Guardado ({res.ocr_ms:.0f}ms): {it.name} x{it.quantity}{desc_suffix}"
-                                self._hud.update_banner(f"✓ GUARDADO: {it.name} (x{it.quantity})", desc_preview or "Imagem + Nome guardados!", tone="ok")
-                                self._notify()
+                            ocr_item = res.items[0]
+
+                    ocr_name = ocr_item.name.strip() if ocr_item else ""
+                    slot_hint = (ocr_item.slot if ocr_item else "") or (
+                        infer_loadout_slot(ocr_name, ocr_item.description if ocr_item else "") if ocr_name else ""
+                    )
+
+                    # Captura sempre a imagem do item sob o cursor para reconhecimento visual!
+                    tile_bgr = self._grab_hover_tile_bgr(capturer, cx, cy, card_memory, slot_hint=slot_hint)
+                    vis_hit = self.catalog.match_by_image(tile_bgr, ocr_name_hint=ocr_name, slot_hint=slot_hint)
+
+                    if ocr_item is None and vis_hit is None:
+                        self._hover_stop.wait(0.18)
+                        continue
+
+                    # Funde identificação por IMAGEM + NOME (prioriza dados oficiais do catálogo embutido)
+                    final_name = (vis_hit.get("name") if vis_hit else "") or ocr_name
+                    if not final_name:
+                        self._hover_stop.wait(0.18)
+                        continue
+
+                    match_method = str((vis_hit or {}).get("match_method") or ("name" if ocr_item else "image"))
+                    qty = int(ocr_item.quantity) if ocr_item else 1
+                    qty_detected = bool(ocr_item.quantity_detected) if ocr_item else False
+                    stat_badge = str(ocr_item.stat_badge or "") if ocr_item else ""
+                    registered = bool(ocr_item.registered_to_you) if ocr_item else False
+                    desc_ocr = str(ocr_item.description or "").strip() if ocr_item else ""
+                    desc_cat = str((vis_hit or {}).get("description") or "").strip()
+                    final_desc = desc_cat if len(desc_cat) >= len(desc_ocr) else desc_ocr
+                    final_cat = str((vis_hit or {}).get("category") or "").strip() or classify_item_category(final_name)
+                    final_slot = str((vis_hit or {}).get("slot") or "").strip() or slot_hint or infer_loadout_slot(final_name, final_desc)
+
+                    inferred_zone = str(ocr_item.zone) if (ocr_item and ocr_item.zone != "UNKNOWN") else (
+                        "EQUIPPED" if final_slot in ("undersuit", "helmet", "core", "arms", "legs", "backpack", "primary1", "sidearm") else "BACKPACK"
+                    )
+
+                    # Usa a imagem oficial embutida se disponível; guarda sempre fallback local do ecrã
+                    cat_local_img = str((vis_hit or {}).get("local_image") or "").strip()
+                    cat_resolved = self.catalog.resolve_local_image_path(cat_local_img) if cat_local_img else None
+                    if cat_resolved is not None:
+                        img_path = str(cat_resolved)
+                        thumb_url = f"/api/star-inventory/catalog-img?file={urllib.parse.quote(cat_local_img)}"
+                    else:
+                        img_path = self._save_hover_tile_png(tile_bgr, final_name)
+                        thumb_url = f"/api/star-inventory/thumb?path={os.path.basename(img_path)}" if img_path else str((vis_hit or {}).get("thumb_url") or "")
+
+                    conf_val = float((vis_hit or {}).get("combined_score") or (ocr_item.confidence if ocr_item else 0.85))
+                    key = final_name.strip().lower()
+
+                    norm = self._normalize_item_dict({
+                        "name": final_name,
+                        "description": final_desc,
+                        "quantity": max(1, qty),
+                        "quantity_detected": qty_detected,
+                        "match_method": match_method,
+                        "zone": inferred_zone,
+                        "slot": final_slot,
+                        "stat_badge": stat_badge,
+                        "category": final_cat,
+                        "registered_to_you": registered,
+                        "confidence": conf_val,
+                        "source": "hover",
+                        "image_path": img_path,
+                        "thumb_url": thumb_url,
+                    }, len(self._items))
+
+                    with self._lock:
+                        replaced = False
+                        for idx_ex, ex in enumerate(self._items):
+                            if ex.get("name", "").strip().lower() == key:
+                                if not norm.get("description") and ex.get("description"):
+                                    norm["description"] = ex["description"]
+                                if not norm.get("thumb_url") and ex.get("thumb_url"):
+                                    norm["thumb_url"] = ex["thumb_url"]
+                                    norm["image_path"] = ex.get("image_path", "")
+                                norm["id"] = ex.get("id", norm["id"])
+                                self._items[idx_ex] = norm
+                                replaced = True
+                                break
+                        if not replaced:
+                            self._items.insert(0, norm)
+                        self._auto_place_loadout_unlocked(norm)
+                        self._source_label = f"Modo Rato Visão+OCR ({analyzer.acceleration_backend})"
+                    self._save_state()
+                    last_saved_pos = (cx, cy)
+
+                    method_lbl = {"image+name": "🖼️ Imagem + Nome", "image": "🖼️ Imagem", "name": "📝 Nome"}.get(match_method, "🖱️ Hover")
+                    desc_preview = (norm.get("description") or "").replace("\n", " • ")[:60]
+                    if not qty_detected:
+                        self._status_msg = f"✅ {final_name} ({method_lbl}) — quantidade não detetada, define no popup!"
+                        self._hud.update_banner(f"✓ {final_name} ({method_lbl})", "Define a quantidade no SC COMMANDER", tone="warn")
+                    else:
+                        self._status_msg = f"✅ Guardado ({ocr_ms:.0f}ms • {method_lbl}): {final_name} x{norm['quantity']}"
+                        self._hud.update_banner(f"✓ GUARDADO: {final_name} (x{norm['quantity']})", desc_preview or method_lbl, tone="ok")
+
+                    self._notify()
+                    # Se não conseguiu detetar a quantidade, pede imediatamente ao utilizador no frontend!
+                    if not qty_detected and self.on_update:
+                        try:
+                            self.on_update({
+                                "type": "star_inventory_qty_prompt",
+                                "item": norm,
+                                "match_method": match_method,
+                            })
+                        except Exception:
+                            pass
                 except Exception:
                     pass
                 self._hover_stop.wait(0.18)

@@ -170,6 +170,8 @@ class InventoryItem:
     stat_badge: str = ""
     value_auec: int = 0
     item_id: str = ""
+    quantity_detected: bool = False
+    match_method: str = ""
 
     def __post_init__(self) -> None:
         if not self.category:
@@ -190,6 +192,8 @@ class InventoryItem:
             "name": self.name,
             "description": desc,
             "quantity": int(max(1, self.quantity)),
+            "quantity_detected": bool(self.quantity_detected),
+            "match_method": str(self.match_method or ""),
             "zone": self.zone,
             "slot": self.slot or infer_loadout_slot(self.name, desc),
             "stat_badge": self.stat_badge,

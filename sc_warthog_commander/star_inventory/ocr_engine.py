@@ -394,6 +394,7 @@ class InventoryAnalyzer:
         details: list[str] = []
         registered = False
         quantity = 1
+        quantity_detected = False
         stat_badge = ""
 
         for (ux, uy, uw, uh), text, conf in ocr_hits:
@@ -416,6 +417,7 @@ class InventoryAnalyzer:
             qty_m = _QTY_PATTERN.match(text.strip())
             if qty_m:
                 quantity = _extract_qty_from_match(qty_m)
+                quantity_detected = True
                 continue
 
             # Guarda badges de munição/durabilidade (ex.: "25/25", "0/60", "100%") sem poluir o nome
@@ -473,6 +475,7 @@ class InventoryAnalyzer:
             if m_qty:
                 if quantity <= 1:
                     quantity = _extract_qty_from_match(m_qty)
+                quantity_detected = True
                 main_name = _INLINE_QTY_PATTERN.sub("", main_name).strip(" -|")
 
             # Todas as restantes linhas formam a DESCRIÇÃO completa do item
@@ -494,6 +497,7 @@ class InventoryAnalyzer:
                 items.append(InventoryItem(
                     name=main_name,
                     quantity=quantity,
+                    quantity_detected=quantity_detected,
                     zone=inferred_zone,  # type: ignore
                     stat_badge=stat_badge,
                     registered_to_you=registered,
