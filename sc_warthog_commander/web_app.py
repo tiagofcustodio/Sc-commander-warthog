@@ -1872,21 +1872,27 @@ async def websocket_endpoint(websocket: WebSocket):
                     style=data.get("style") if "style" in data else None,
                     color=data.get("color") if "color" in data else None,
                     secondary_color=data.get("secondary_color") if "secondary_color" in data else None,
+                    fkeys_primary_color=data.get("fkeys_primary_color") if "fkeys_primary_color" in data else None,
+                    fkeys_secondary_color=data.get("fkeys_secondary_color") if "fkeys_secondary_color" in data else None,
+                    numrow_primary_color=data.get("numrow_primary_color") if "numrow_primary_color" in data else None,
+                    numrow_secondary_color=data.get("numrow_secondary_color") if "numrow_secondary_color" in data else None,
                     brightness=data.get("brightness") if "brightness" in data else None,
                     speed=data.get("speed") if "speed" in data else None,
                     sync_other_devices=data.get("sync_other_devices") if "sync_other_devices" in data else None,
+                    test_primary_pct=data.get("test_primary_pct") if "test_primary_pct" in data else None,
+                    test_secondary_pct=data.get("test_secondary_pct") if "test_secondary_pct" in data else None,
                 )
                 config["razer_chroma"] = razer_chroma.export_config()
                 save_config(config)
-                if data.get("log_event"):
-                    reactive_lighting.hold_manual_preview(5.0, "Manual Razer (5s)")
+                if data.get("log_event") or ("test_primary_pct" in data) or ("test_secondary_pct" in data):
+                    reactive_lighting.hold_manual_preview(6.0, "Manual Razer (Preview)")
                 st = razer_chroma.get_status()
                 await hub.broadcast({"type": "razer_status", **st})
                 if data.get("log_event"):
                     await hub.broadcast({
                         "type": "log",
                         "timestamp": time.strftime("%H:%M:%S"),
-                        "text": f"Razer Chroma: {st['style']} ({st['color']} • {st['brightness']}%)",
+                        "text": f"Razer Chroma: {st['style']} (F1-F12 {st['fkeys_primary_color']}/{st['fkeys_secondary_color']} • 1-0 {st['numrow_primary_color']}/{st['numrow_secondary_color']} • {st['brightness']}%)",
                         "key_hit": "⌨️ RAZER RGB",
                     })
 

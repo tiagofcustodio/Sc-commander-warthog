@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.5.2</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.2">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.2">
+  <title>SC COMMANDER v6.5.3</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.3">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.5.2">
+  <link rel="stylesheet" href="style.css?v=6.5.3">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.5.2</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.5.3</span>
         </div>
       </div>
 
@@ -1744,18 +1744,27 @@
                 <!-- Dispositivos Razer detetados via USB -->
                 <div id="razer-detected-hw-bar" class="lt-hw-chips-row"></div>
 
-                <!-- Visual mini-preview do teclado / tira Razer -->
+                <!-- Visual mini-preview ao vivo do teclado Razer (F1–F12 + 1–0 tecla a tecla!) -->
                 <div class="razer-preview-strip lt-razer-stage" id="razer-preview-strip">
                   <div class="lt-razer-stage-top">
                     <span id="razer-active-rule-lbl" style="font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,0.85);">Modo: Manual</span>
-                    <span id="razer-layout-hint-lbl" style="font-family: var(--font-mono); font-size: 9.5px; color: rgba(255,255,255,0.88); text-shadow: 0 1px 4px rgba(0,0,0,0.8);">F1–F12: Vida/Casco • 1–0: Escudos/O₂</span>
+                    <span id="razer-layout-hint-lbl" style="font-family: var(--font-mono); font-size: 9.5px; color: rgba(255,255,255,0.88); text-shadow: 0 1px 4px rgba(0,0,0,0.8);">F1–F12: Vida/Casco (F1=0% ➔ F12=100%) • 1–0: Escudos/O₂ (1=0% ➔ 0=100%)</span>
                   </div>
-                  <div class="lt-fkeys-bar" aria-hidden="true">
-                    <span>F1</span><span>F2</span><span>F3</span><span>F4</span><span>F5</span><span>F6</span><span>F7</span><span>F8</span><span>F9</span><span>F10</span><span>F11</span><span>F12</span>
+                  <div class="lt-keybar-row">
+                    <span class="lt-keybar-tag" id="razer-prev-fkeys-pct">❤️ 100%</span>
+                    <div id="razer-preview-fkeys" class="lt-fkeys-bar" aria-hidden="true">
+                      <span>F1</span><span>F2</span><span>F3</span><span>F4</span><span>F5</span><span>F6</span><span>F7</span><span>F8</span><span>F9</span><span>F10</span><span>F11</span><span>F12</span>
+                    </div>
+                  </div>
+                  <div class="lt-keybar-row">
+                    <span class="lt-keybar-tag" id="razer-prev-numrow-pct">🛡️ 100%</span>
+                    <div id="razer-preview-numrow" class="lt-numrow-bar" aria-hidden="true">
+                      <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span>
+                    </div>
                   </div>
                 </div>
 
-                <!-- Toggles & Quick Colors -->
+                <!-- Toggles -->
                 <div class="lt-toggle-strip">
                   <label class="sc-inline-toggle">
                     <input type="checkbox" id="chk-razer-enabled" checked onchange="sendRazerSettings(true)">
@@ -1767,7 +1776,70 @@
                   </label>
                 </div>
 
+                <!-- CORES INDEPENDENTES DAS BARRAS PER-KEY: F1–F12 & 1–0 (PRINCIPAL + SECUNDÁRIA) -->
+                <div id="razer-bars-config-grid" class="lt-bars-config-grid">
+                  <!-- BARRA 1: F1 A F12 -->
+                  <div class="lt-bar-cfg-card">
+                    <div class="lt-bar-cfg-head">
+                      <span>❤️ BARRA F1 – F12 (Vida / Casco)</span>
+                      <span class="lt-bar-cfg-sub">F1=0% ➔ F12=100%</span>
+                    </div>
+                    <div class="lt-bar-pickers-row">
+                      <label class="lt-bar-picker-item" title="Cor Principal da barra F1–F12 (vida cheia de F1 até F12)">
+                        <span>Principal (Cheia)</span>
+                        <div class="lt-bar-picker-ctrl">
+                          <input type="color" id="inp-razer-fkeys-primary" class="x56-color-input" value="#00E676" oninput="sendRazerSettings(false)">
+                          <code id="lbl-razer-fkeys-pri">#00E676</code>
+                        </div>
+                      </label>
+                      <label class="lt-bar-picker-item" title="Cor Secundária que se apodera de F12, F11, F10... à medida que perdes vida">
+                        <span>Secundária (Perdida)</span>
+                        <div class="lt-bar-picker-ctrl">
+                          <input type="color" id="inp-razer-fkeys-secondary" class="x56-color-input" value="#FF1E2D" oninput="sendRazerSettings(false)">
+                          <code id="lbl-razer-fkeys-sec">#FF1E2D</code>
+                        </div>
+                      </label>
+                    </div>
+                    <div class="lt-bar-test-row" title="Arrasta para testar ao vivo a Cor Secundária a apoderar-se de F12 ➔ F1 no teclado!">
+                      <span>🧪 Testar F1–F12:</span>
+                      <input type="range" id="sl-razer-test-fkeys" min="0" max="100" value="100" oninput="onRazerBarTestSlider('primary', this.value)">
+                      <strong id="lbl-razer-test-fkeys">100%</strong>
+                    </div>
+                  </div>
+
+                  <!-- BARRA 2: 1 A 0 -->
+                  <div class="lt-bar-cfg-card">
+                    <div class="lt-bar-cfg-head">
+                      <span>🛡️ BARRA 1 – 0 (Escudos / O₂)</span>
+                      <span class="lt-bar-cfg-sub">1=0% ➔ 0=100%</span>
+                    </div>
+                    <div class="lt-bar-pickers-row">
+                      <label class="lt-bar-picker-item" title="Cor Principal da barra 1–0 (escudos/O₂ cheios de 1 até 0)">
+                        <span>Principal (Cheia)</span>
+                        <div class="lt-bar-picker-ctrl">
+                          <input type="color" id="inp-razer-numrow-primary" class="x56-color-input" value="#00D2FF" oninput="sendRazerSettings(false)">
+                          <code id="lbl-razer-numrow-pri">#00D2FF</code>
+                        </div>
+                      </label>
+                      <label class="lt-bar-picker-item" title="Cor Secundária que se apodera de 0, 9, 8... à medida que perdes escudos/O₂">
+                        <span>Secundária (Perdida)</span>
+                        <div class="lt-bar-picker-ctrl">
+                          <input type="color" id="inp-razer-numrow-secondary" class="x56-color-input" value="#FF9900" oninput="sendRazerSettings(false)">
+                          <code id="lbl-razer-numrow-sec">#FF9900</code>
+                        </div>
+                      </label>
+                    </div>
+                    <div class="lt-bar-test-row" title="Arrasta para testar ao vivo a Cor Secundária a apoderar-se de 0 ➔ 1 no teclado!">
+                      <span>🧪 Testar 1–0:</span>
+                      <input type="range" id="sl-razer-test-numrow" min="0" max="100" value="100" oninput="onRazerBarTestSlider('secondary', this.value)">
+                      <strong id="lbl-razer-test-numrow">100%</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Cor Geral (para efeitos Sólido, Respirar, Onda, etc.) -->
                 <div class="lt-quick-swatches">
+                  <span style="font-family: var(--font-mono); font-size: 9.5px; color: var(--text-dim); font-weight: 700;">GERAL:</span>
                   <button type="button" class="rgb-mini-dot" style="background:#00D2FF;" onclick="applyQuickRazerColor('#00D2FF','#0044AA')" title="UEE Cyan"></button>
                   <button type="button" class="rgb-mini-dot" style="background:#FF1E2D;" onclick="applyQuickRazerColor('#FF1E2D','#550011')" title="Aegis Red"></button>
                   <button type="button" class="rgb-mini-dot" style="background:#FF9900;" onclick="applyQuickRazerColor('#FF9900','#552200')" title="Drake Amber"></button>
@@ -1775,8 +1847,8 @@
                   <button type="button" class="rgb-mini-dot" style="background:#A855F7;" onclick="applyQuickRazerColor('#A855F7','#2E1065')" title="Quantum Violet"></button>
                   <button type="button" class="rgb-mini-dot" style="background:#FFFFFF;" onclick="applyQuickRazerColor('#FFFFFF','#336699')" title="Branco Puro"></button>
                   <div class="lt-color-pair">
-                    <input type="color" id="inp-razer-color" class="x56-color-input" value="#00D2FF" oninput="sendRazerSettings(false)" title="Cor Primária">
-                    <input type="color" id="inp-razer-sec" class="x56-color-input" value="#0044AA" oninput="sendRazerSettings(false)" title="Cor Secundária">
+                    <input type="color" id="inp-razer-color" class="x56-color-input" value="#00D2FF" oninput="sendRazerSettings(false)" title="Cor Geral Primária (outros efeitos)">
+                    <input type="color" id="inp-razer-sec" class="x56-color-input" value="#0044AA" oninput="sendRazerSettings(false)" title="Cor Geral Secundária (outros efeitos)">
                     <span id="lbl-razer-hex" style="font-family: var(--font-mono); font-size: 11px; color: var(--sc-cyan); font-weight: 700;">#00D2FF</span>
                   </div>
                 </div>
@@ -2249,7 +2321,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.2</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.3</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -2363,6 +2435,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.5.2"></script>
+  <script src="app.js?v=6.5.3"></script>
 </body>
 </html>

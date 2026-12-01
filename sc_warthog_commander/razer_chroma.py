@@ -321,6 +321,22 @@ def blend_rgb(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tup
     )
 
 
+def _bar_lit_count(pct: float, total_keys: int) -> int:
+    """
+    Calcula quantas teclas ficam na Cor Principal (esquerda -> direita):
+      - 100% (>= 99.5%): todas as teclas na Cor Principal (ex.: F1..F12 ou 1..0)
+      - 0% (<= 0.0%):    todas as teclas na Cor Secundária
+      - Entre 0% e 100%: a Cor Secundária vai tomando conta a partir de F12, F11... (ou 0, 9...)
+    """
+    n = max(1, int(total_keys))
+    p = max(0.0, min(100.0, float(pct)))
+    if p >= 99.5:
+        return n
+    if p <= 0.0:
+        return 0
+    return max(1, min(n - 1, int(round((p / 100.0) * n))))
+
+
 def render_razer_keyboard_matrix(
     style: str,
     primary_rgb: tuple[int, int, int],
@@ -330,6 +346,7 @@ def render_razer_keyboard_matrix(
     speed: int = 5,
     telemetry_bars: Optional[dict] = None,
     layout: str = "full",
+    bar_colors: Optional[dict] = None,
 ) -> list[list[int]]:
     """Calcula a matriz 6x22 de cores BGR para qualquer teclado Razer (Full/TKL/75%/65%/60%)."""
     br = max(0.0, min(1.0, int(brightness) / 100.0))
@@ -440,30 +457,37 @@ def render_razer_keyboard_matrix(
         top_pct = max(0.0, min(100.0, float(bars.get("primary_pct", 100.0))))
         sub_pct = max(0.0, min(100.0, float(bars.get("secondary_pct", 100.0))))
 
-        # Resto do teclado fica apagado/neutro para que APENAS F1-F12 e 1-0 assumam as cores das barras!
-        # F1-F12 (Vida/Casco) -> Cor Primária escolhida pelo utilizador
-        # 1-0 (Escudos/O2)    -> Cor Secundária escolhida pelo utilizador
-        top_pulse = (0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 7.5 * spd))) if top_pct <= 25.0 else 1.0
-        top_bgr = rgb_to_razer_bgr(*scale_rgb(p_rgb, br * top_pulse))
-        sub_bgr = rgb_to_razer_bgr(*scale_rgb(s_rgb, br))
-        off_bgr = 0
+        bc = bar_colors or {}
+        fk_pri_rgb = bc.get("fkeys_primary") or p_rgb
+        fk_sec_rgb = bc.get("fkeys_secondary") or s_rgb
+        nr_pri_rgb = bc.get("numrow_primary") or p_rgb
+        nr_sec_rgb = bc.get("numrow_secondary") or s_rgb
+
+        # F1-F12 (Vida/Casco): começa na Cor Principal (F1=0% .. F12=100%); ao perder vida a Cor Secundária
+        # apodera-se progressivamente de F12, F11, F10... até F1!
+        # 1-0 (Escudos/O2):    mesmo comportamento independente (1=0% .. 0=100%, Cor Secundária toma 0, 9, 8... até 1).
+        top_pulse = (0.55 + 0.45 * (0.5 + 0.5 * math.sin(t * 7.5 * spd))) if (0.0 < top_pct <= 25.0) else 1.0
+        top_pri_bgr = rgb_to_razer_bgr(*scale_rgb(fk_pri_rgb, br * top_pulse))
+        top_sec_bgr = rgb_to_razer_bgr(*scale_rgb(fk_sec_rgb, br))
+        sub_pri_bgr = rgb_to_razer_bgr(*scale_rgb(nr_pri_rgb, br))
+        sub_sec_bgr = rgb_to_razer_bgr(*scale_rgb(nr_sec_rgb, br))
 
         if layout in ("60pct", "65pct"):
             # Teclados 60%/65% não têm linha F1-F12: usa 1..0 (row 1) para Vida e Q..P (row 2) para Escudos/O2!
-            lit_top = int(round((top_pct / 100.0) * 10))
+            lit_top = _bar_lit_count(top_pct, 10)
             for idx in range(10):
-                grid[1][2 + idx] = top_bgr if idx < lit_top else off_bgr
-            lit_sub = int(round((sub_pct / 100.0) * 10))
+                grid[1][2 + idx] = top_pri_bgr if idx < lit_top else top_sec_bgr
+            lit_sub = _bar_lit_count(sub_pct, 10)
             for idx in range(10):
-                grid[2][2 + idx] = sub_bgr if idx < lit_sub else off_bgr
+                grid[2][2 + idx] = sub_pri_bgr if idx < lit_sub else sub_sec_bgr
         else:
             # Teclados Full / TKL / 75%: F1..F12 (row 0, cols 3..14) + 1..0 (row 1, cols 2..11)
-            lit_top = int(round((top_pct / 100.0) * 12))
+            lit_top = _bar_lit_count(top_pct, 12)
             for idx in range(12):
-                grid[0][3 + idx] = top_bgr if idx < lit_top else off_bgr
-            lit_sub = int(round((sub_pct / 100.0) * 10))
+                grid[0][3 + idx] = top_pri_bgr if idx < lit_top else top_sec_bgr
+            lit_sub = _bar_lit_count(sub_pct, 10)
             for idx in range(10):
-                grid[1][2 + idx] = sub_bgr if idx < lit_sub else off_bgr
+                grid[1][2 + idx] = sub_pri_bgr if idx < lit_sub else sub_sec_bgr
         return grid
 
     col = rgb_to_razer_bgr(*scale_rgb(p_rgb, br))
@@ -478,6 +502,7 @@ def compute_representative_rgb(
     t: float,
     speed: int = 5,
     telemetry_bars: Optional[dict] = None,
+    bar_colors: Optional[dict] = None,
 ) -> tuple[int, int, int]:
     """Calcula a cor RGB representativa (para teclados single-zone, HID 90-byte e periféricos)."""
     br = max(0.0, min(1.0, int(brightness) / 100.0))
@@ -505,8 +530,11 @@ def compute_representative_rgb(
         rf, gf, bf = colorsys.hsv_to_rgb((t * 0.14 * spd) % 1.0, 0.92, br)
         return (int(rf * 255), int(gf * 255), int(bf * 255))
     if ef == "health_bar_fkeys":
-        # Periféricos sem teclas F1-F12 (tapete/keypad/rato) acompanham a Cor Primária escolhida
-        return scale_rgb(primary_rgb, br)
+        bc = bar_colors or {}
+        fk_pri = bc.get("fkeys_primary") or primary_rgb
+        fk_sec = bc.get("fkeys_secondary") or secondary_rgb
+        p_pct = max(0.0, min(100.0, float((telemetry_bars or {}).get("primary_pct", 100.0))))
+        return scale_rgb(blend_rgb(fk_sec, fk_pri, p_pct / 100.0), br)
     return scale_rgb(primary_rgb, br)
 
 
@@ -519,6 +547,7 @@ def render_razer_strip_colors(
     t: float,
     speed: int = 5,
     telemetry_bars: Optional[dict] = None,
+    bar_colors: Optional[dict] = None,
 ) -> list[tuple[int, int, int]]:
     """
     Renderiza lista de cores RGB por LED para tapetes multi-LED (ex.: Razer Firefly V2 = 19 LEDs,
@@ -531,17 +560,21 @@ def render_razer_strip_colors(
     if br <= 0.001:
         return [(0, 0, 0)] * n
     if n == 1 or ef == "solid":
-        rep = compute_representative_rgb(ef, primary_rgb, secondary_rgb, brightness, t, speed, telemetry_bars)
+        rep = compute_representative_rgb(ef, primary_rgb, secondary_rgb, brightness, t, speed, telemetry_bars, bar_colors=bar_colors)
         return [rep] * n
 
     out: list[tuple[int, int, int]] = []
     bars = telemetry_bars or {}
     if ef == "health_bar_fkeys":
-        # Barra perimetral de Vida/Casco nos LEDs do tapete (ex.: 19 LEDs do Firefly V2!)
+        # Barra perimetral de Vida/Casco nos LEDs do tapete (ex.: 19 LEDs do Firefly V2!):
+        # Cor Principal F1-F12 (cheia) e Cor Secundária F1-F12 a apoderar-se do fim para o início!
+        bc = bar_colors or {}
+        fk_pri = bc.get("fkeys_primary") or primary_rgb
+        fk_sec = bc.get("fkeys_secondary") or secondary_rgb
         p_pct = max(0.0, min(100.0, float(bars.get("primary_pct", 100.0))))
-        lit = int(round((p_pct / 100.0) * n))
-        p_col = scale_rgb(primary_rgb, br)
-        s_col = scale_rgb(secondary_rgb, br * 0.45)
+        lit = _bar_lit_count(p_pct, n)
+        p_col = scale_rgb(fk_pri, br)
+        s_col = scale_rgb(fk_sec, br)
         for i in range(n):
             out.append(p_col if i < lit else s_col)
         return out
@@ -1507,6 +1540,10 @@ class RazerChromaController:
         self.manual_style: str = str(cfg.get("style", "health_bar_fkeys") or "solid")
         self.manual_color: str = str(cfg.get("color", "#00D2FF") or "#00D2FF").upper()
         self.manual_secondary: str = str(cfg.get("secondary_color", "#0044AA") or "#0044AA").upper()
+        self.fkeys_primary_color: str = str(cfg.get("fkeys_primary_color", "#00E676") or "#00E676").upper()
+        self.fkeys_secondary_color: str = str(cfg.get("fkeys_secondary_color", "#FF1E2D") or "#FF1E2D").upper()
+        self.numrow_primary_color: str = str(cfg.get("numrow_primary_color", "#00D2FF") or "#00D2FF").upper()
+        self.numrow_secondary_color: str = str(cfg.get("numrow_secondary_color", "#FF9900") or "#FF9900").upper()
         self.brightness: int = max(0, min(100, int(cfg.get("brightness", 85))))
         self.speed: int = max(1, min(10, int(cfg.get("speed", 5))))
 
@@ -1759,9 +1796,15 @@ class RazerChromaController:
         style: Optional[str] = None,
         color: Optional[str] = None,
         secondary_color: Optional[str] = None,
+        fkeys_primary_color: Optional[str] = None,
+        fkeys_secondary_color: Optional[str] = None,
+        numrow_primary_color: Optional[str] = None,
+        numrow_secondary_color: Optional[str] = None,
         brightness: Optional[int] = None,
         speed: Optional[int] = None,
         sync_other_devices: Optional[bool] = None,
+        test_primary_pct: Optional[float] = None,
+        test_secondary_pct: Optional[float] = None,
     ):
         need_reconn = False
         with self._lock:
@@ -1776,12 +1819,24 @@ class RazerChromaController:
                 self.manual_color = str(color).strip().upper()
             if secondary_color is not None:
                 self.manual_secondary = str(secondary_color).strip().upper()
+            if fkeys_primary_color is not None:
+                self.fkeys_primary_color = str(fkeys_primary_color).strip().upper()
+            if fkeys_secondary_color is not None:
+                self.fkeys_secondary_color = str(fkeys_secondary_color).strip().upper()
+            if numrow_primary_color is not None:
+                self.numrow_primary_color = str(numrow_primary_color).strip().upper()
+            if numrow_secondary_color is not None:
+                self.numrow_secondary_color = str(numrow_secondary_color).strip().upper()
             if brightness is not None:
                 self.brightness = max(0, min(100, int(brightness)))
             if speed is not None:
                 self.speed = max(1, min(10, int(speed)))
             if sync_other_devices is not None:
                 self.sync_other_devices = bool(sync_other_devices)
+            if test_primary_pct is not None:
+                self._telemetry_bars["primary_pct"] = max(0.0, min(100.0, float(test_primary_pct)))
+            if test_secondary_pct is not None:
+                self._telemetry_bars["secondary_pct"] = max(0.0, min(100.0, float(test_secondary_pct)))
 
             self._active_style = self.manual_style
             self._active_color = self.manual_color
@@ -1836,6 +1891,10 @@ class RazerChromaController:
                 "style": self.manual_style,
                 "color": self.manual_color,
                 "secondary_color": self.manual_secondary,
+                "fkeys_primary_color": self.fkeys_primary_color,
+                "fkeys_secondary_color": self.fkeys_secondary_color,
+                "numrow_primary_color": self.numrow_primary_color,
+                "numrow_secondary_color": self.numrow_secondary_color,
                 "brightness": self.brightness,
                 "speed": self.speed,
             }
@@ -1876,6 +1935,11 @@ class RazerChromaController:
                 "manual_style": self.manual_style,
                 "color": self._active_color,
                 "secondary_color": self._active_secondary,
+                "fkeys_primary_color": self.fkeys_primary_color,
+                "fkeys_secondary_color": self.fkeys_secondary_color,
+                "numrow_primary_color": self.numrow_primary_color,
+                "numrow_secondary_color": self.numrow_secondary_color,
+                "telemetry_bars": dict(self._telemetry_bars),
                 "brightness": self._active_brightness,
                 "speed": self._active_speed,
                 "sync_other_devices": self.sync_other_devices,
@@ -1891,6 +1955,12 @@ class RazerChromaController:
             style = self._active_style
             p_rgb = hex_to_rgb(self._active_color)
             s_rgb = hex_to_rgb(self._active_secondary, (0, 20, 60))
+            bar_colors = {
+                "fkeys_primary": hex_to_rgb(self.fkeys_primary_color, (0, 230, 118)),
+                "fkeys_secondary": hex_to_rgb(self.fkeys_secondary_color, (255, 30, 45)),
+                "numrow_primary": hex_to_rgb(self.numrow_primary_color, (0, 210, 255)),
+                "numrow_secondary": hex_to_rgb(self.numrow_secondary_color, (255, 153, 0)),
+            }
             br = self._active_brightness
             spd = self._active_speed
             sync_other = self.sync_other_devices
@@ -1901,13 +1971,13 @@ class RazerChromaController:
 
         try:
             if backend == "synapse" and uri:
-                rep_rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
+                rep_rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars, bar_colors=bar_colors)
                 rep_bgr = rgb_to_razer_bgr(*rep_rgb)
                 if style == "solid" or layout == "single_zone" or static_only:
                     self._http_json("PUT", f"{uri}/keyboard", {"effect": "CHROMA_STATIC", "param": {"color": rep_bgr}}, timeout=0.9)
                     avg_bgr = rep_bgr
                 else:
-                    mat = render_razer_keyboard_matrix(style, p_rgb, s_rgb, br, t, spd, bars, layout=layout)
+                    mat = render_razer_keyboard_matrix(style, p_rgb, s_rgb, br, t, spd, bars, layout=layout, bar_colors=bar_colors)
                     res = self._http_json("PUT", f"{uri}/keyboard", {"effect": "CHROMA_CUSTOM", "param": mat}, timeout=0.9)
                     # Se um teclado antigo/single-zone rejeitar CHROMA_CUSTOM, faz fallback limpo para CHROMA_STATIC!
                     if isinstance(res, dict) and int(res.get("result", 0) or 0) != 0:
@@ -1934,12 +2004,12 @@ class RazerChromaController:
                             pass
 
             elif backend in ("razer_usb", "hid_lamparray"):
-                rep_rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
+                rep_rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars, bar_colors=bar_colors)
                 any_ok = False
                 if self._razer90_writers:
                     mat = None
                     if style != "solid":
-                        mat = render_razer_keyboard_matrix(style, p_rgb, s_rgb, br, t, spd, bars, layout=layout)
+                        mat = render_razer_keyboard_matrix(style, p_rgb, s_rgb, br, t, spd, bars, layout=layout, bar_colors=bar_colors)
                     for w90 in self._razer90_writers:
                         if w90.is_peripheral and not sync_other:
                             continue
@@ -1948,7 +2018,7 @@ class RazerChromaController:
                                 any_ok = True
                         elif w90.proto in ("ext_strip_custom", "legacy_strip_custom") and w90.strip_leds > 1:
                             strip_cols = render_razer_strip_colors(
-                                w90.strip_leds, style, p_rgb, s_rgb, br, t, spd, bars
+                                w90.strip_leds, style, p_rgb, s_rgb, br, t, spd, bars, bar_colors=bar_colors
                             )
                             if w90.push_strip(strip_cols):
                                 any_ok = True
@@ -1957,9 +2027,9 @@ class RazerChromaController:
                                 any_ok = True
                 if self._lamparray_writers:
                     c1 = rep_rgb
-                    c2 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.35, spd, bars)
-                    c3 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.70, spd, bars)
-                    c4 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 1.05, spd, bars)
+                    c2 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.35, spd, bars, bar_colors=bar_colors)
+                    c3 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.70, spd, bars, bar_colors=bar_colors)
+                    c4 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 1.05, spd, bars, bar_colors=bar_colors)
                     for w in self._lamparray_writers:
                         if w.push_zones([c1, c2, c3, c4]):
                             any_ok = True
@@ -1967,7 +2037,7 @@ class RazerChromaController:
                     self._disconnect_session()
 
             elif backend == "openrgb":
-                rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
+                rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars, bar_colors=bar_colors)
                 if not self._openrgb_client.push_solid(*rgb):
                     self._disconnect_session()
             self._last_push_ts = t
@@ -2007,7 +2077,11 @@ class RazerChromaController:
                         self._disconnect_session()
                         continue
 
-            is_animated = self._active_style not in ("solid", "health_bar_fkeys")
+            low_hp_pulse = (
+                self._active_style == "health_bar_fkeys"
+                and 0.0 < float(self._telemetry_bars.get("primary_pct", 100.0)) <= 25.0
+            )
+            is_animated = (self._active_style not in ("solid", "health_bar_fkeys")) or low_hp_pulse
             # Refresh contínuo anti-sobreposição (0.28s) para impedir Wallpaper Engine / outros serviços de roubar as luzes!
             need_keepalive_push = (now - self._last_push_ts >= 0.28)
             if self._dirty or is_animated or need_keepalive_push:

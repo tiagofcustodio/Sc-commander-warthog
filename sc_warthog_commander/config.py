@@ -159,6 +159,10 @@ DEFAULT_RAZER_CHROMA = {
     "style": "health_bar_fkeys",
     "color": "#00D2FF",
     "secondary_color": "#0044AA",
+    "fkeys_primary_color": "#00E676",
+    "fkeys_secondary_color": "#FF1E2D",
+    "numrow_primary_color": "#00D2FF",
+    "numrow_secondary_color": "#FF9900",
     "brightness": 85,
     "speed": 5,
 }

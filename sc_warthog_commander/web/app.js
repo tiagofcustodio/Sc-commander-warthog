@@ -6963,6 +6963,15 @@ function applyScTelemetryUpdate(payload) {
       envSum.style.color = 'rgba(165, 226, 250, 0.85)';
     }
   }
+
+  // Sincroniza a pré-visualização ao vivo das barras F1–F12 e 1–0 com a telemetria Star Citizen
+  if (typeof updateRazerBarsPreview === 'function') {
+    const inVeh = !!sh.in_vehicle;
+    const pPct = inVeh ? Number(sh.hull_hp_pct ?? 100) : Number(pl.health_pct ?? 100);
+    const sPct = inVeh ? Number(sh.shield_pct ?? 100) : Number(pl.oxygen_pct ?? 100);
+    razerState.telemetry_bars = { primary_pct: pPct, secondary_pct: sPct };
+    updateRazerBarsPreview();
+  }
 }
 
 function saveScGrpcConfig() {
@@ -7064,8 +7073,8 @@ function applyRazerStatus(data) {
   if (layoutHint) {
     const lay = razerState.keyboard_layout || 'full';
     layoutHint.textContent = (lay === '60pct' || lay === '65pct')
-      ? 'Layout 60%/65%: 1–0 Primária (Vida) • Q–P Secundária (Escudos/O₂)'
-      : 'F1–F12: Primária (Vida/Casco) • 1–0: Secundária (Escudos/O₂)';
+      ? 'Layout 60%/65%: 1–0 (Vida) • Q–P (Escudos/O₂) — Secundária toma da direita p/ esquerda'
+      : 'F1–F12 (Vida: F1=0% ➔ F12=100%) • 1–0 (Escudos/O₂: 1=0% ➔ 0=100%)';
   }
 
   const chkEn = document.getElementById('chk-razer-enabled');
@@ -7075,12 +7084,24 @@ function applyRazerStatus(data) {
   const inpCol = document.getElementById('inp-razer-color');
   const inpSec = document.getElementById('inp-razer-sec');
   const lblHex = document.getElementById('lbl-razer-hex');
+  const inpFkPri = document.getElementById('inp-razer-fkeys-primary');
+  const inpFkSec = document.getElementById('inp-razer-fkeys-secondary');
+  const inpNrPri = document.getElementById('inp-razer-numrow-primary');
+  const inpNrSec = document.getElementById('inp-razer-numrow-secondary');
+  const lblFkPri = document.getElementById('lbl-razer-fkeys-pri');
+  const lblFkSec = document.getElementById('lbl-razer-fkeys-sec');
+  const lblNrPri = document.getElementById('lbl-razer-numrow-pri');
+  const lblNrSec = document.getElementById('lbl-razer-numrow-sec');
   const slBr = document.getElementById('sl-razer-br');
   const lblBr = document.getElementById('lbl-razer-br');
   const slSpd = document.getElementById('sl-razer-spd');
   const lblSpd = document.getElementById('lbl-razer-spd');
   const ruleLbl = document.getElementById('razer-active-rule-lbl');
-  const strip = document.getElementById('razer-preview-strip');
+
+  const fkPri = (razerState.fkeys_primary_color || '#00E676').toUpperCase();
+  const fkSec = (razerState.fkeys_secondary_color || '#FF1E2D').toUpperCase();
+  const nrPri = (razerState.numrow_primary_color || '#00D2FF').toUpperCase();
+  const nrSec = (razerState.numrow_secondary_color || '#FF9900').toUpperCase();
 
   if (chkEn) chkEn.checked = !!razerState.enabled;
   if (chkSync) chkSync.checked = !!razerState.sync_other_devices;
@@ -7089,20 +7110,130 @@ function applyRazerStatus(data) {
   if (inpCol && razerState.color && document.activeElement !== inpCol) inpCol.value = razerState.color;
   if (inpSec && razerState.secondary_color && document.activeElement !== inpSec) inpSec.value = razerState.secondary_color;
   if (lblHex) lblHex.textContent = (razerState.color || '#00D2FF').toUpperCase();
+  if (inpFkPri && document.activeElement !== inpFkPri) inpFkPri.value = fkPri;
+  if (inpFkSec && document.activeElement !== inpFkSec) inpFkSec.value = fkSec;
+  if (inpNrPri && document.activeElement !== inpNrPri) inpNrPri.value = nrPri;
+  if (inpNrSec && document.activeElement !== inpNrSec) inpNrSec.value = nrSec;
+  if (lblFkPri) lblFkPri.textContent = fkPri;
+  if (lblFkSec) lblFkSec.textContent = fkSec;
+  if (lblNrPri) lblNrPri.textContent = nrPri;
+  if (lblNrSec) lblNrSec.textContent = nrSec;
   if (slBr && document.activeElement !== slBr) slBr.value = razerState.brightness ?? 85;
   if (lblBr) lblBr.textContent = `${razerState.brightness ?? 85}%`;
   if (slSpd && document.activeElement !== slSpd) slSpd.value = razerState.speed ?? 5;
   if (lblSpd) lblSpd.textContent = String(razerState.speed ?? 5);
-  if (ruleLbl) ruleLbl.textContent = `Ativo: ${razerState.active_rule || 'Manual'} (${razerState.style || 'solid'})`;
-  if (strip) {
-    const c1 = razerState.color || '#00D2FF';
-    const c2 = razerState.secondary_color || '#0044AA';
-    strip.style.background = `linear-gradient(90deg, ${c1}cc, ${c2}cc)`;
-    strip.style.boxShadow = `0 0 18px ${c1}55`;
+  if (ruleLbl) ruleLbl.textContent = `Ativo: ${razerState.active_rule || 'Manual'} (${razerState.style || 'health_bar_fkeys'})`;
+
+  const bars = razerState.telemetry_bars || {};
+  const slTestFk = document.getElementById('sl-razer-test-fkeys');
+  const slTestNr = document.getElementById('sl-razer-test-numrow');
+  if (slTestFk && document.activeElement !== slTestFk && typeof bars.primary_pct === 'number') {
+    const pVal = Math.round(bars.primary_pct);
+    slTestFk.value = String(pVal);
+    const l = document.getElementById('lbl-razer-test-fkeys');
+    if (l) l.textContent = `${pVal}%`;
   }
+  if (slTestNr && document.activeElement !== slTestNr && typeof bars.secondary_pct === 'number') {
+    const sVal = Math.round(bars.secondary_pct);
+    slTestNr.value = String(sVal);
+    const l = document.getElementById('lbl-razer-test-numrow');
+    if (l) l.textContent = `${sVal}%`;
+  }
+  updateRazerBarsPreview();
 }
 
-function sendRazerSettings(immediate = false, logEvent = false) {
+function _razerBarLitCount(pct, totalKeys) {
+  const n = Math.max(1, totalKeys);
+  const p = Math.max(0, Math.min(100, Number(pct)));
+  if (p >= 99.5) return n;
+  if (p <= 0) return 0;
+  return Math.max(1, Math.min(n - 1, Math.round((p / 100) * n)));
+}
+
+function updateRazerBarsPreview(override = null) {
+  const strip = document.getElementById('razer-preview-strip');
+  const fkRow = document.getElementById('razer-preview-fkeys');
+  const nrRow = document.getElementById('razer-preview-numrow');
+  const fkPctLbl = document.getElementById('razer-prev-fkeys-pct');
+  const nrPctLbl = document.getElementById('razer-prev-numrow-pct');
+
+  const style = (override?.style) || document.getElementById('sel-razer-style')?.value || razerState.style || 'health_bar_fkeys';
+  const genPri = (override?.color) || (document.getElementById('inp-razer-color')?.value || razerState.color || '#00D2FF').toUpperCase();
+  const genSec = (override?.secondary_color) || (document.getElementById('inp-razer-sec')?.value || razerState.secondary_color || '#0044AA').toUpperCase();
+  const fkPri = (override?.fkeys_primary_color) || (document.getElementById('inp-razer-fkeys-primary')?.value || razerState.fkeys_primary_color || '#00E676').toUpperCase();
+  const fkSec = (override?.fkeys_secondary_color) || (document.getElementById('inp-razer-fkeys-secondary')?.value || razerState.fkeys_secondary_color || '#FF1E2D').toUpperCase();
+  const nrPri = (override?.numrow_primary_color) || (document.getElementById('inp-razer-numrow-primary')?.value || razerState.numrow_primary_color || '#00D2FF').toUpperCase();
+  const nrSec = (override?.numrow_secondary_color) || (document.getElementById('inp-razer-numrow-secondary')?.value || razerState.numrow_secondary_color || '#FF9900').toUpperCase();
+
+  const bars = razerState.telemetry_bars || { primary_pct: 100, secondary_pct: 100 };
+  const pPct = Math.max(0, Math.min(100, Number(override?.primary_pct ?? bars.primary_pct ?? 100)));
+  const sPct = Math.max(0, Math.min(100, Number(override?.secondary_pct ?? bars.secondary_pct ?? 100)));
+
+  if (fkPctLbl) fkPctLbl.textContent = `❤️ ${Math.round(pPct)}%`;
+  if (nrPctLbl) nrPctLbl.textContent = `🛡️ ${Math.round(sPct)}%`;
+
+  if (strip) {
+    if (style === 'health_bar_fkeys') {
+      strip.style.background = `linear-gradient(180deg, rgba(6, 15, 26, 0.94), rgba(4, 10, 18, 0.96))`;
+      strip.style.boxShadow = `0 0 18px ${fkPri}33, inset 0 0 18px ${nrPri}22`;
+    } else {
+      strip.style.background = `linear-gradient(90deg, ${genPri}cc, ${genSec}cc)`;
+      strip.style.boxShadow = `0 0 18px ${genPri}55`;
+    }
+  }
+
+  const paintRow = (rowEl, pct, priCol, secCol) => {
+    if (!rowEl) return;
+    const keys = rowEl.querySelectorAll('span');
+    const lit = _razerBarLitCount(pct, keys.length);
+    keys.forEach((kEl, idx) => {
+      if (style === 'health_bar_fkeys') {
+        const col = idx < lit ? priCol : secCol;
+        kEl.style.background = col;
+        kEl.style.borderColor = col;
+        kEl.style.boxShadow = `0 0 9px ${col}aa`;
+        kEl.style.color = '#ffffff';
+      } else {
+        kEl.style.background = 'rgba(6, 12, 20, 0.58)';
+        kEl.style.borderColor = 'rgba(255, 255, 255, 0.22)';
+        kEl.style.boxShadow = 'none';
+        kEl.style.color = 'rgba(255, 255, 255, 0.9)';
+      }
+    });
+  };
+
+  paintRow(fkRow, pPct, fkPri, fkSec);
+  paintRow(nrRow, sPct, nrPri, nrSec);
+}
+
+function onRazerBarTestSlider(which, rawVal) {
+  const val = Math.max(0, Math.min(100, parseInt(rawVal, 10) || 0));
+  if (!razerState.telemetry_bars) razerState.telemetry_bars = { primary_pct: 100, secondary_pct: 100 };
+  if (which === 'primary') {
+    razerState.telemetry_bars.primary_pct = val;
+    const lbl = document.getElementById('lbl-razer-test-fkeys');
+    if (lbl) lbl.textContent = `${val}%`;
+  } else {
+    razerState.telemetry_bars.secondary_pct = val;
+    const lbl = document.getElementById('lbl-razer-test-numrow');
+    if (lbl) lbl.textContent = `${val}%`;
+  }
+  const selSty = document.getElementById('sel-razer-style');
+  if (selSty && selSty.value !== 'health_bar_fkeys') {
+    selSty.value = 'health_bar_fkeys';
+  }
+  updateRazerBarsPreview({
+    style: 'health_bar_fkeys',
+    primary_pct: razerState.telemetry_bars.primary_pct,
+    secondary_pct: razerState.telemetry_bars.secondary_pct
+  });
+  sendRazerSettings(false, false, {
+    test_primary_pct: razerState.telemetry_bars.primary_pct,
+    test_secondary_pct: razerState.telemetry_bars.secondary_pct
+  });
+}
+
+function sendRazerSettings(immediate = false, logEvent = false, extraPayload = null) {
   const payload = {
     type: 'set_razer_settings',
     enabled: !!document.getElementById('chk-razer-enabled')?.checked,
@@ -7111,24 +7242,29 @@ function sendRazerSettings(immediate = false, logEvent = false) {
     style: document.getElementById('sel-razer-style')?.value || 'health_bar_fkeys',
     color: (document.getElementById('inp-razer-color')?.value || '#00D2FF').toUpperCase(),
     secondary_color: (document.getElementById('inp-razer-sec')?.value || '#0044AA').toUpperCase(),
+    fkeys_primary_color: (document.getElementById('inp-razer-fkeys-primary')?.value || '#00E676').toUpperCase(),
+    fkeys_secondary_color: (document.getElementById('inp-razer-fkeys-secondary')?.value || '#FF1E2D').toUpperCase(),
+    numrow_primary_color: (document.getElementById('inp-razer-numrow-primary')?.value || '#00D2FF').toUpperCase(),
+    numrow_secondary_color: (document.getElementById('inp-razer-numrow-secondary')?.value || '#FF9900').toUpperCase(),
     brightness: parseInt(document.getElementById('sl-razer-br')?.value || '85', 10),
     speed: parseInt(document.getElementById('sl-razer-spd')?.value || '5', 10),
-    log_event: !!logEvent
+    log_event: !!logEvent,
+    ...(extraPayload || {})
   };
   document.getElementById('lbl-razer-hex') && (document.getElementById('lbl-razer-hex').textContent = payload.color);
+  document.getElementById('lbl-razer-fkeys-pri') && (document.getElementById('lbl-razer-fkeys-pri').textContent = payload.fkeys_primary_color);
+  document.getElementById('lbl-razer-fkeys-sec') && (document.getElementById('lbl-razer-fkeys-sec').textContent = payload.fkeys_secondary_color);
+  document.getElementById('lbl-razer-numrow-pri') && (document.getElementById('lbl-razer-numrow-pri').textContent = payload.numrow_primary_color);
+  document.getElementById('lbl-razer-numrow-sec') && (document.getElementById('lbl-razer-numrow-sec').textContent = payload.numrow_secondary_color);
   document.getElementById('lbl-razer-br') && (document.getElementById('lbl-razer-br').textContent = `${payload.brightness}%`);
   document.getElementById('lbl-razer-spd') && (document.getElementById('lbl-razer-spd').textContent = String(payload.speed));
-  const strip = document.getElementById('razer-preview-strip');
-  if (strip) {
-    strip.style.background = `linear-gradient(90deg, ${payload.color}cc, ${payload.secondary_color}cc)`;
-    strip.style.boxShadow = `0 0 18px ${payload.color}55`;
-  }
+  updateRazerBarsPreview(payload);
 
   const dispatch = () => {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
   };
   if (_razerSendTimer) { clearTimeout(_razerSendTimer); _razerSendTimer = null; }
-  if (immediate) dispatch(); else _razerSendTimer = setTimeout(dispatch, 80);
+  if (immediate) dispatch(); else _razerSendTimer = setTimeout(dispatch, 65);
 }
 
 function reconnectRazer() {
@@ -8455,6 +8591,7 @@ window.StarInventoryBridge = {
 
 window.addEventListener('DOMContentLoaded', () => {
   renderStarInventory();
+  if (typeof updateRazerBarsPreview === 'function') updateRazerBarsPreview();
   const siModal = document.getElementById('si-item-modal');
   if (siModal) {
     siModal.addEventListener('click', (e) => {
