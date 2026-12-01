@@ -154,6 +154,7 @@ DEFAULT_SC_GRPC_TELEMETRY = {
 
 DEFAULT_RAZER_CHROMA = {
     "enabled": True,
+    "mode": "auto",
     "sync_other_devices": True,
     "style": "health_bar_fkeys",
     "color": "#00D2FF",

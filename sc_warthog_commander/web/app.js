@@ -5760,7 +5760,7 @@ function openUpdatePromptModal(data) {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
 
-  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.3.0').replace(/^v/i, '');
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.3.1').replace(/^v/i, '');
   if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
   if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
   if (stEl) {
@@ -5963,7 +5963,7 @@ function exportCompleteMappingsPDF() {
   const modeLabel = singleModeEnabled
     ? '🔒 Modo Único (Teclas Iguais para Tudo)'
     : (cachedModesSummary.find(p => p.id === currentProfile)?.name || currentProfile);
-  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.3.0').trim();
+  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.3.1').trim();
   const nowStr = new Date().toLocaleString('pt-PT');
 
   const thrImgSrc = document.getElementById('vmap-img-throttle')?.getAttribute('src') || '/x56_throttle.png';
@@ -6186,15 +6186,19 @@ const LIGHT_STYLE_OPTIONS = [
 
 let scTelemetryState = null;
 let razerState = {
-  enabled: true, connected: false, status: 'offline', style: 'health_bar_fkeys',
-  manual_style: 'health_bar_fkeys', color: '#00D2FF', secondary_color: '#0044AA',
-  brightness: 85, speed: 5, sync_other_devices: true, active_rule: 'Manual'
+  enabled: true, connected: false, status: 'offline', mode: 'auto', backend: 'auto',
+  style: 'health_bar_fkeys', manual_style: 'health_bar_fkeys', color: '#00D2FF', secondary_color: '#0044AA',
+  brightness: 85, speed: 5, sync_other_devices: true, active_rule: 'Manual',
+  active_keyboard_name: '', keyboard_layout: 'full', detected_keyboards: [], detected_peripherals: []
 };
 let ambilightState = {
   enabled: true, connected: false, status: 'offline', mode: 'auto', backend: 'auto',
   host: '', port: 1925, group_id: '1', style: 'solid', manual_style: 'solid',
-  color: '#00D2FF', secondary_color: '#003388', brightness: 90, speed: 5, active_rule: 'Manual'
+  color: '#00D2FF', secondary_color: '#003388', brightness: 90, speed: 5, active_rule: 'Manual',
+  detected_monitors: [], has_ambilight_monitor: false, ambilight_monitor_name: ''
 };
+let forceShowAmbilightManual = false;
+let _lastAmbiVisibleFlag = null;
 let reactiveLightingState = {
   reactive_enabled: true,
   active_rule_id: '',
@@ -6297,6 +6301,13 @@ function applyScTelemetryUpdate(payload) {
     qChip.textContent = fl.quantum_active ? '🌌 QUANTUM: ATIVO' : 'QUANTUM: OFF';
     qChip.className = 'sc-mini-chip' + (fl.quantum_active ? ' alert' : '');
   }
+  const brChip = document.getElementById('telem-breathable-chip');
+  if (brChip) {
+    const okAtm = env.breathable_atmosphere !== false;
+    brChip.textContent = okAtm ? '🌬️ O₂ ATM: SIM' : '⚠️ ATM NÃO RESPIRÁVEL';
+    brChip.className = 'sc-mini-chip ' + (okAtm ? 'ok' : 'alert');
+  }
+  setText('telem-gravity-chip', `🌍 ${Number(env.gravity_g ?? 1.0).toFixed(2)} G`);
 
   // Ship Systems
   const sh = t.ship || {};
@@ -6344,7 +6355,17 @@ function applyScTelemetryUpdate(payload) {
   _setBar('bar-telem-oxygen', 'val-telem-oxygen', pl.oxygen_pct ?? 100, 'cyan');
   _setBar('bar-telem-hunger', 'val-telem-hunger', pl.hunger_pct ?? 100, 'amber');
   _setBar('bar-telem-thirst', 'val-telem-thirst', pl.thirst_pct ?? 100, 'cyan');
+  const locMap = { ON_FOOT: '🚶 A PÉ', EVA: '👨‍🚀 EVA', SEATED: '🪑 SENTADO' };
+  const locTxt = pl.crew_role ? `✈️ ${pl.crew_role}` : (locMap[pl.locomotion] || `🚶 ${pl.locomotion || 'A PÉ'}`);
+  setText('telem-locomotion', locTxt);
+  setText('telem-heart-rate', `💓 ${Math.round(Number(pl.heart_rate_bpm ?? 60))} BPM`);
+  setText('telem-body-temp', `🌡️ ${Number(pl.body_temp_c ?? 36.5).toFixed(1)} °C`);
   setText('telem-balance', `${Number(pl.balance_auec || 0).toLocaleString('pt-PT')} aUEC`);
+
+  const rawPre = document.getElementById('sc-grpc-raw-pre');
+  if (rawPre && !rawPre.classList.contains('hidden')) {
+    rawPre.textContent = JSON.stringify(t.raw_preview || {}, null, 2);
+  }
 
   const pState = document.getElementById('telem-player-state');
   if (pState) {
@@ -6392,7 +6413,16 @@ function simulateScTelemetry(scenario) {
   }
 }
 
-// ---------------- RAZER CHROMA UI ----------------
+function toggleRawGrpcInspector() {
+  const pre = document.getElementById('sc-grpc-raw-pre');
+  if (!pre) return;
+  pre.classList.toggle('hidden');
+  if (!pre.classList.contains('hidden') && scTelemetryState) {
+    pre.textContent = JSON.stringify(scTelemetryState.raw_preview || scTelemetryState, null, 2);
+  }
+}
+
+// ---------------- RAZER CHROMA UI (SUPORTE UNIVERSAL) ----------------
 function applyRazerStatus(data) {
   if (!data) return;
   razerState = { ...razerState, ...data };
@@ -6402,19 +6432,48 @@ function applyRazerStatus(data) {
   if (pill) {
     if (razerState.status === 'ready') {
       pill.className = 'sc-status-pill online';
-      pill.textContent = '● CHROMA SDK ATIVO';
+      const bkLbl = { synapse: 'SYNAPSE SDK', hid_lamparray: 'USB LAMPARRAY', razer_usb: 'RAZER USB HID', openrgb: 'OPENRGB' }[razerState.backend] || 'RAZER ATIVO';
+      pill.textContent = `● ${bkLbl}`;
     } else if (razerState.status === 'disabled') {
       pill.className = 'sc-status-pill';
       pill.textContent = '● DESATIVADO';
     } else {
       pill.className = 'sc-status-pill warn';
-      pill.textContent = '● SYNAPSE OFFLINE';
+      pill.textContent = '● OFFLINE';
     }
   }
   if (msg && razerState.message) msg.textContent = razerState.message;
 
+  // Mostra todos os teclados e periféricos Razer detetados via USB
+  const hwBar = document.getElementById('razer-detected-hw-bar');
+  if (hwBar) {
+    const kbs = Array.isArray(razerState.detected_keyboards) ? razerState.detected_keyboards : [];
+    const periphs = Array.isArray(razerState.detected_peripherals) ? razerState.detected_peripherals : [];
+    const chips = [];
+    kbs.forEach(k => {
+      const lay = String(k.layout || 'full').toUpperCase();
+      const leds = k.lamp_count ? ` • ${k.lamp_count} LEDs` : '';
+      chips.push(`<span class="sc-hw-chip razer">⌨️ ${_pdfEscapeHtml(k.name)} [${_pdfEscapeHtml(lay)}${leds}]</span>`);
+    });
+    periphs.forEach(p => {
+      chips.push(`<span class="sc-hw-chip">🖱️ ${_pdfEscapeHtml(p.name)}</span>`);
+    });
+    hwBar.innerHTML = chips.length
+      ? chips.join('')
+      : '<span class="sc-hw-chip">Nenhum teclado Razer USB detetado (Synapse/OpenRGB ainda podem ligar)</span>';
+  }
+
+  const layoutHint = document.getElementById('razer-layout-hint-lbl');
+  if (layoutHint) {
+    const lay = razerState.keyboard_layout || 'full';
+    layoutHint.textContent = (lay === '60pct' || lay === '65pct')
+      ? 'Layout 60%/65%: 1–0 Vida/Casco • Q–P Escudos/O₂'
+      : 'F1–F12: Vida/Casco • 1–0: Escudos/O₂';
+  }
+
   const chkEn = document.getElementById('chk-razer-enabled');
   const chkSync = document.getElementById('chk-razer-sync-all');
+  const selMode = document.getElementById('sel-razer-mode');
   const selSty = document.getElementById('sel-razer-style');
   const inpCol = document.getElementById('inp-razer-color');
   const inpSec = document.getElementById('inp-razer-sec');
@@ -6428,6 +6487,7 @@ function applyRazerStatus(data) {
 
   if (chkEn) chkEn.checked = !!razerState.enabled;
   if (chkSync) chkSync.checked = !!razerState.sync_other_devices;
+  if (selMode && razerState.mode) selMode.value = razerState.mode;
   if (selSty && razerState.manual_style) selSty.value = razerState.manual_style;
   if (inpCol && razerState.color && document.activeElement !== inpCol) inpCol.value = razerState.color;
   if (inpSec && razerState.secondary_color && document.activeElement !== inpSec) inpSec.value = razerState.secondary_color;
@@ -6449,6 +6509,7 @@ function sendRazerSettings(immediate = false, logEvent = false) {
   const payload = {
     type: 'set_razer_settings',
     enabled: !!document.getElementById('chk-razer-enabled')?.checked,
+    mode: document.getElementById('sel-razer-mode')?.value || 'auto',
     sync_other_devices: !!document.getElementById('chk-razer-sync-all')?.checked,
     style: document.getElementById('sel-razer-style')?.value || 'health_bar_fkeys',
     color: (document.getElementById('inp-razer-color')?.value || '#00D2FF').toUpperCase(),
@@ -6490,9 +6551,61 @@ function onAmbilightModeUiChange() {
   }
 }
 
+function _shouldShowAmbilightSection() {
+  return !!(ambilightState.has_ambilight_monitor || ambilightState.connected || forceShowAmbilightManual);
+}
+
+function toggleManualAmbilightReveal() {
+  forceShowAmbilightManual = !forceShowAmbilightManual;
+  _syncAmbilightVisibilityUI();
+}
+
+function _syncAmbilightVisibilityUI() {
+  const showAmbi = _shouldShowAmbilightSection();
+  const card = document.getElementById('card-philips-ambilight');
+  const grid = document.getElementById('sc-hw-lighting-grid');
+  const btnManual = document.getElementById('btn-show-manual-ambilight');
+  const chipsEl = document.getElementById('sc-detected-monitors-chips');
+
+  if (card) card.style.display = showAmbi ? '' : 'none';
+  if (grid) grid.classList.toggle('no-ambilight', !showAmbi);
+  if (btnManual) {
+    const hasHw = !!(ambilightState.has_ambilight_monitor || ambilightState.connected);
+    btnManual.classList.toggle('hidden', hasHw);
+    btnManual.textContent = forceShowAmbilightManual ? '➖ Ocultar Ambilight Manual' : '➕ Configurar Ambilight LAN/Hue';
+  }
+
+  if (chipsEl) {
+    const mons = Array.isArray(ambilightState.detected_monitors) ? ambilightState.detected_monitors : [];
+    if (!mons.length) {
+      chipsEl.innerHTML = '<span class="sc-hw-chip">Nenhum monitor com Ambilight detetado (secção Ambilight ocultada automaticamente)</span>';
+    } else {
+      const parts = mons.map(m => {
+        if (m.has_ambilight) {
+          const extra = m.lamp_count ? ` • ✨ Ambiglow (${m.lamp_count} LEDs)` : ' • ✨ Ambilight/Ambiglow';
+          return `<span class="sc-hw-chip ambi" title="${_pdfEscapeHtml(m.ambilight_reason || '')}">🖥️ ${_pdfEscapeHtml(m.display_name)}${extra}</span>`;
+        }
+        return `<span class="sc-hw-chip">🖥️ ${_pdfEscapeHtml(m.display_name)} (sem Ambilight)</span>`;
+      });
+      if (!ambilightState.has_ambilight_monitor && !ambilightState.connected) {
+        parts.push('<span class="sc-hw-chip" style="color:var(--mil-amber); border-color:rgba(240,164,38,0.4);">Secção Ambilight oculta (monitor sem luz ambiente)</span>');
+      }
+      chipsEl.innerHTML = parts.join('');
+    }
+  }
+
+  // Re-renderiza as regras reativas se a visibilidade do Ambilight mudou (mostra/oculta checkbox 🖥️ PH!)
+  if (_lastAmbiVisibleFlag !== showAmbi) {
+    _lastAmbiVisibleFlag = showAmbi;
+    _lastRulesStructureSig = '';
+    renderReactiveRulesList();
+  }
+}
+
 function applyAmbilightStatus(data) {
   if (!data) return;
   ambilightState = { ...ambilightState, ...data };
+  _syncAmbilightVisibilityUI();
 
   const pill = document.getElementById('ambilight-status-pill');
   const msg = document.getElementById('ambilight-status-msg');
@@ -6686,9 +6799,9 @@ function renderReactiveRulesList() {
           <label class="reactive-target-chk" title="Aplicar ao Teclado Razer Chroma">
             <input type="checkbox" ${tgt.razer ? 'checked' : ''} onchange="onReactiveRuleTargetChanged('${r.id}', 'razer', this.checked)">⌨️ RZ
           </label>
-          <label class="reactive-target-chk" title="Aplicar ao Monitor Philips Ambilight">
+          ${_shouldShowAmbilightSection() ? `<label class="reactive-target-chk" title="Aplicar ao Monitor Philips Ambilight">
             <input type="checkbox" ${tgt.ambilight ? 'checked' : ''} onchange="onReactiveRuleTargetChanged('${r.id}', 'ambilight', this.checked)">🖥️ PH
-          </label>
+          </label>` : ''}
           <label class="reactive-target-chk" title="Aplicar ao HOTAS Logitech X56 RGB">
             <input type="checkbox" ${tgt.x56 ? 'checked' : ''} onchange="onReactiveRuleTargetChanged('${r.id}', 'x56', this.checked)">🕹️ X56
           </label>

@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AEGIS // HOTAS SC Commander v6.3.0 — UEE MIL-GLASS</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.3.0">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.3.0">
+  <title>AEGIS // HOTAS SC Commander v6.3.1 — UEE MIL-GLASS</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.3.1">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.3.1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.3.0">
+  <link rel="stylesheet" href="style.css?v=6.3.1">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>HOTAS MFD</h1>
-          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.3.0</span>
+          <span class="mil-version-tag" id="app-version-tag">UEE // MIL-GLASS v6.3.1</span>
         </div>
       </div>
 
@@ -933,6 +933,8 @@
                   <div style="display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap;">
                     <span id="telem-flight-mode" class="sc-mini-chip">MODO: STANDBY</span>
                     <span id="telem-quantum-chip" class="sc-mini-chip">QUANTUM: OFF</span>
+                    <span id="telem-breathable-chip" class="sc-mini-chip ok">🌬️ O₂ ATM: SIM</span>
+                    <span id="telem-gravity-chip" class="sc-mini-chip">🌍 1.00 G</span>
                   </div>
                 </div>
 
@@ -1001,14 +1003,19 @@
                     <div class="sc-bar-track"><div id="bar-telem-thirst" class="sc-bar-fill cyan" style="width: 100%;"></div></div>
                     <strong id="val-telem-thirst">100%</strong>
                   </div>
-                  <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; font-family: var(--font-mono); font-size: 11px; padding: 5px 8px; background: rgba(4,9,15,0.65); border: 1px solid rgba(72,220,255,0.16);">
+                  <div style="display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
+                    <span id="telem-locomotion" class="sc-mini-chip">🚶 A PÉ</span>
+                    <span id="telem-heart-rate" class="sc-mini-chip">💓 60 BPM</span>
+                    <span id="telem-body-temp" class="sc-mini-chip">🌡️ 36.5 °C</span>
+                  </div>
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-family: var(--font-mono); font-size: 11px; padding: 5px 8px; background: rgba(4,9,15,0.65); border: 1px solid rgba(72,220,255,0.16);">
                     <span style="color: var(--text-secondary);">Saldo Carteira:</span>
                     <strong id="telem-balance" style="color: var(--mil-amber);">0 aUEC</strong>
                   </div>
                 </div>
               </div>
 
-              <!-- SIMULADOR DE CENÁRIOS PARA TESTAR RAZER + PHILIPS AMBILIGHT SEM ENTRAR NO SC -->
+              <!-- SIMULADOR DE CENÁRIOS + INSPETOR RAW gRPC -->
               <div class="sc-sim-bar">
                 <span style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">🧪 SIMULAR TELEMETRIA (TESTAR LUZES AGORA):</span>
                 <button type="button" class="x56-preset-chip" style="border-color: rgba(255,0,34,0.6); color: #ff6b81;" onclick="simulateScTelemetry('player_damage')">🩸 Dano Pessoal</button>
@@ -1021,26 +1028,45 @@
                 <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('quantum')">🌌 Quantum</button>
                 <button type="button" class="x56-preset-chip" onclick="simulateScTelemetry('on_foot')">🚶 A Pé</button>
                 <button type="button" class="x56-preset-chip" style="border-color: rgba(56,226,157,0.55); color: var(--mil-green);" onclick="simulateScTelemetry('normal')">✅ Normal</button>
+                <button type="button" class="btn-secondary" style="margin-left: auto; padding: 3px 8px; font-size: 10px;" onclick="toggleRawGrpcInspector()">🔍 Raw gRPC</button>
+              </div>
+              <pre id="sc-grpc-raw-pre" class="sc-raw-inspector-pre hidden">A aguardar pacotes do Star Citizen (127.0.0.1:2942)...</pre>
+            </div>
+
+            <!-- BARRA DE MONITORES DETETADOS (OCULTA AMBILIGHT SE MONITOR NÃO TIVER AMBIENT LIGHT) -->
+            <div id="sc-detected-monitors-bar" class="sc-detected-monitors-bar">
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <span style="color: var(--sc-cyan); font-weight: 700;">🖥️ MONITORES DETETADOS:</span>
+                <div id="sc-detected-monitors-chips" style="display: flex; gap: 6px; flex-wrap: wrap;">
+                  <span class="sc-hw-chip">A detetar monitores...</span>
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 6px;">
+                <button type="button" id="btn-show-manual-ambilight" class="btn-secondary hidden" style="padding: 3px 8px; font-size: 10px;" onclick="toggleManualAmbilightReveal()">➕ Configurar Ambilight LAN/Hue</button>
+                <button type="button" class="btn-secondary" style="padding: 3px 8px; font-size: 10px;" onclick="rescanAmbilight(); reconnectRazer();" title="Re-detetar monitores e teclados Razer">🔄 Re-detetar Hardware</button>
               </div>
             </div>
 
             <!-- SECÇÃO 2: HARDWARE RGB — RAZER CHROMA + MONITOR PHILIPS AMBILIGHT -->
-            <div class="sc-hw-lighting-grid">
+            <div id="sc-hw-lighting-grid" class="sc-hw-lighting-grid">
 
-              <!-- CARD A: TECLADO RAZER CHROMA (SDK REST 54235) -->
+              <!-- CARD A: TECLADO RAZER CHROMA (UNIVERSAL: SYNAPSE 3/4 + HID LAMPARRAY + USB + OPENRGB) -->
               <div id="card-razer-chroma" class="glass-panel hud-brackets sc-hw-card">
                 <div class="sc-panel-top-row">
                   <div>
-                    <div class="deck-section-title" style="margin: 0; font-size: 13px;">⌨️ Teclado Razer Chroma (6×22 Per-Key SDK)</div>
-                    <div id="razer-status-msg" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">A procurar Razer Synapse Chroma SDK (porta 54235)...</div>
+                    <div class="deck-section-title" style="margin: 0; font-size: 13px;">⌨️ Teclados Razer Chroma (Suporte Universal)</div>
+                    <div id="razer-status-msg" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">A procurar teclados Razer (Synapse 3/4 / USB HID LampArray / USB Direto)...</div>
                   </div>
                   <span id="razer-status-pill" class="sc-status-pill offline">● OFFLINE</span>
                 </div>
 
+                <!-- Dispositivos Razer detetados via USB -->
+                <div id="razer-detected-hw-bar" style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center;"></div>
+
                 <!-- Visual mini-preview do teclado Razer -->
                 <div class="razer-preview-strip" id="razer-preview-strip">
                   <span id="razer-active-rule-lbl" style="font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: #fff; text-shadow: 0 1px 4px #000;">Modo: Manual</span>
-                  <span style="font-family: var(--font-mono); font-size: 9.5px; color: rgba(255,255,255,0.85);">F1–F12: Vida/Casco • 1–0: Escudos/O₂</span>
+                  <span id="razer-layout-hint-lbl" style="font-family: var(--font-mono); font-size: 9.5px; color: rgba(255,255,255,0.85);">F1–F12: Vida/Casco • 1–0: Escudos/O₂</span>
                 </div>
 
                 <div class="sc-hw-controls-grid">
@@ -1050,8 +1076,19 @@
                   </label>
                   <label class="sc-inline-toggle">
                     <input type="checkbox" id="chk-razer-sync-all" checked onchange="sendRazerSettings(true)">
-                    <span>Sincronizar Rato/Headset/Tapete</span>
+                    <span>Sincronizar Keypad/Rato/Headset/Tapete</span>
                   </label>
+                </div>
+
+                <div class="form-group" style="margin: 0;">
+                  <label>Motor / Protocolo Razer (compatível com todos os teclados Razer):</label>
+                  <select id="sel-razer-mode" class="form-input" style="font-size: 11px; padding: 4px 8px;" onchange="sendRazerSettings(true)">
+                    <option value="auto">🔄 Automático (Synapse 3/4 ➔ USB LampArray ➔ Razer USB ➔ OpenRGB)</option>
+                    <option value="synapse">⚡ Razer Synapse 3/4 Chroma SDK (Per-Key + Periféricos)</option>
+                    <option value="hid_lamparray">🔌 USB HID LampArray Direto (BlackWidow V3/V4, Huntsman, Ornata V3 — sem Synapse)</option>
+                    <option value="razer_usb">🛠️ USB HID Direto Razer 90-byte (Legacy / Universal)</option>
+                    <option value="openrgb">🌈 OpenRGB SDK Local (127.0.0.1:6742)</option>
+                  </select>
                 </div>
 
                 <div class="sc-hw-controls-grid">
@@ -1483,7 +1520,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.3.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.3.1</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -1509,6 +1546,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.3.0"></script>
+  <script src="app.js?v=6.3.1"></script>
 </body>
 </html>

@@ -16,6 +16,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import math
+import re
 import socket
 import struct
 import time
@@ -24,6 +25,116 @@ import urllib.request
 from typing import Callable, Optional
 
 from razer_chroma import hex_to_rgb, scale_rgb, blend_rgb
+
+try:
+    import winreg
+except Exception:
+    winreg = None
+
+
+# VIDs de periféricos (teclados, ratos, headsets) que NUNCA devem ser confundidos com monitores Ambilight!
+_NON_MONITOR_VIDS = {
+    0x1532,  # Razer
+    0x046D,  # Logitech
+    0x1B1C,  # Corsair
+    0x1038,  # SteelSeries
+    0x2516,  # Cooler Master
+    0x0951,  # Kingston / HyperX
+    0x03F0,  # HP / HyperX
+    0x3434,  # Keychron
+    0x31E3,  # Wooting
+    0x04D9,  # Holtek keyboards
+    0x0C45,  # Microdia keyboards
+    0x320F,  # Glorious / OEM keyboards
+    0x258A,  # SINO WEALTH keyboards
+}
+_NON_MONITOR_NAME_WORDS = (
+    "keyboard", "mouse", "headset", "keypad", "blackwidow", "huntsman", "ornata",
+    "cynosa", "deathstalker", "orbweaver", "tartarus", "goliathus", "razer", "logitech",
+    "corsair", "steelseries", "hyperx", "wooting", "keychron", "controller", "gamepad",
+)
+_MONITOR_VIDS = {0x0CF2, 0x0471, 0x2109, 0x1D5C, 0x0BDA}
+_MONITOR_NAME_WORDS = (
+    "philips", "evnia", "ambiglow", "ambilight", "monitor", "display", "ultragear",
+    "odyssey", "alienware", "momentum", "oled",
+)
+
+_PNP_MANUFACTURERS = {
+    "PHL": "Philips",
+    "AOC": "AOC",
+    "SAM": "Samsung",
+    "GSM": "LG",
+    "DEL": "Dell",
+    "AUS": "ASUS",
+    "ACI": "ASUS",
+    "MSI": "MSI",
+    "ACR": "Acer",
+    "BNQ": "BenQ",
+    "GBT": "Gigabyte",
+    "LEN": "Lenovo",
+    "HPN": "HP",
+    "HWP": "HP",
+    "VSC": "ViewSonic",
+    "SNY": "Sony",
+    "AWM": "Alienware",
+    "IIY": "iiyama",
+    "ENC": "EIZO",
+    "NEC": "NEC",
+    "LGD": "LG Display",
+    "BOE": "BOE",
+    "CSO": "CSOT",
+}
+
+# Padrões de modelos de monitores Philips/outros que possuem Ambiglow / Ambilight embutido
+_PHILIPS_AMBILIGHT_MODEL_RE = re.compile(
+    r"(EVNIA|AMBIGLOW|AMBILIGHT|MOMENTUM|\d{2}M2[CN]\d+|\d{2}M1[CN]\d+|559M|436M|326M|276C|328M|49M2|34M2|42M2|27M2)",
+    re.IGNORECASE,
+)
+
+
+class _DISPLAY_DEVICEW(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("DeviceName", wintypes.WCHAR * 32),
+        ("DeviceString", wintypes.WCHAR * 128),
+        ("StateFlags", wintypes.DWORD),
+        ("DeviceID", wintypes.WCHAR * 128),
+        ("DeviceKey", wintypes.WCHAR * 128),
+    ]
+
+
+def _parse_edid(edid: bytes) -> Optional[dict]:
+    if not edid or len(edid) < 128:
+        return None
+    mfg_raw = (edid[8] << 8) | edid[9]
+    c1 = chr(((mfg_raw >> 10) & 0x1F) + 64)
+    c2 = chr(((mfg_raw >> 5) & 0x1F) + 64)
+    c3 = chr((mfg_raw & 0x1F) + 64)
+    mfg = f"{c1}{c2}{c3}"
+    prod_code = edid[10] | (edid[11] << 8)
+    model_name = ""
+    for off in (54, 72, 90, 108):
+        blk = edid[off:off + 18]
+        if blk[0] == 0 and blk[1] == 0 and blk[2] == 0 and blk[3] == 0xFC:
+            model_name = blk[5:18].decode("ascii", errors="ignore").strip("\x00\n\r ")
+            break
+    return {"mfg": mfg, "product_hex": f"{prod_code:04X}", "model": model_name}
+
+
+def _is_monitor_lamparray_device(vid: int, prod_name: str, lamp_kind: int) -> bool:
+    """Garante que apenas monitores/dispositivos de luz ambiente (e NUNCA teclados/ratos) sejam aceites."""
+    nlow = (prod_name or "").lower()
+    if vid in _NON_MONITOR_VIDS:
+        return False
+    if any(w in nlow for w in _NON_MONITOR_NAME_WORDS):
+        return False
+    # LampArrayKind: 1=Keyboard, 2=Mouse, 3=GameController, 8=Headset -> rejeita sempre!
+    if lamp_kind in (1, 2, 3, 8):
+        return False
+    # Aceita se for VID conhecido de monitor, ou nome de monitor, ou LampArrayKind Scene(5)/Display(10)
+    if vid in _MONITOR_VIDS or any(w in nlow for w in _MONITOR_NAME_WORDS) or lamp_kind in (5, 10):
+        return True
+    return False
 
 
 AMBILIGHT_MODES = {
@@ -305,13 +416,28 @@ class HIDLampArrayBackend:
                                 prod_name = ""
                                 if self._hid.HidD_GetProductString(h, name_buf, ctypes.sizeof(name_buf)):
                                     prod_name = name_buf.value.strip()
-                                # Prioriza monitores Philips / Evnia (VID 0x0CF2, 0x0471 ou nome Philips/Evnia/Ambiglow)
-                                is_philips = (
-                                    attrs.VendorID in (0x0CF2, 0x0471)
-                                    or any(k in prod_name.lower() for k in ("philips", "evnia", "ambiglow", "ambilight", "monitor"))
-                                )
-                                candidates.append((0 if is_philips else 1, dev_path, attrs.VendorID, attrs.ProductID, prod_name or "HID LampArray Monitor"))
-                                matched = True
+                                # Lê LampCount + LampArrayKind (byte 15) para distinguir monitores (5/10) de teclados (1)!
+                                lamp_kind = 0
+                                lamp_cnt = 0
+                                flen = max(32, int(caps.FeatureReportByteLength or 65))
+                                try:
+                                    fbuf = ctypes.create_string_buffer(flen)
+                                    fbuf[0] = 1
+                                    if self._hid.HidD_GetFeature(h, fbuf, flen):
+                                        lc = struct.unpack_from("<H", fbuf, 1)[0]
+                                        if 1 <= lc <= 1024:
+                                            lamp_cnt = lc
+                                        if flen >= 19:
+                                            lamp_kind = struct.unpack_from("<I", fbuf, 15)[0]
+                                except Exception:
+                                    pass
+                                if _is_monitor_lamparray_device(attrs.VendorID, prod_name, lamp_kind):
+                                    is_philips = (
+                                        attrs.VendorID in (0x0CF2, 0x0471)
+                                        or any(k in prod_name.lower() for k in ("philips", "evnia", "ambiglow", "ambilight"))
+                                    )
+                                    candidates.append((0 if is_philips else 1, dev_path, attrs.VendorID, attrs.ProductID, prod_name or "Monitor Ambilight HID", lamp_cnt))
+                                    matched = True
                         self._hid.HidD_FreePreparsedData(preparsed)
                 finally:
                     self._kernel32.CloseHandle(h)
@@ -322,7 +448,7 @@ class HIDLampArrayBackend:
             return False
 
         candidates.sort(key=lambda x: x[0])
-        _, best_path, vid, pid, prod_name = candidates[0]
+        _, best_path, vid, pid, prod_name, _lc = candidates[0]
         h = self._kernel32.CreateFileW(
             best_path, self.GENERIC_READ | self.GENERIC_WRITE,
             self.FILE_SHARE_READ | self.FILE_SHARE_WRITE, None, self.OPEN_EXISTING, 0, None
@@ -425,6 +551,192 @@ class HIDLampArrayBackend:
             except Exception:
                 pass
             self.handle = None
+
+    def enumerate_monitor_lamparrays(self) -> list[dict]:
+        """Devolve todos os monitores USB HID LampArray detetados (sem manter handle aberto)."""
+        found = []
+        if not self._hid:
+            return found
+        hid_guid = _GUID()
+        self._hid.HidD_GetHidGuid(ctypes.byref(hid_guid))
+        dev_info = self._setupapi.SetupDiGetClassDevsW(
+            ctypes.byref(hid_guid), None, None, self.DIGCF_PRESENT | self.DIGCF_DEVICEINTERFACE
+        )
+        if not dev_info or dev_info == self.INVALID_HANDLE_VALUE:
+            return found
+        seen = set()
+        try:
+            idx = 0
+            while True:
+                if_data = _SP_DEVICE_INTERFACE_DATA()
+                if_data.cbSize = ctypes.sizeof(_SP_DEVICE_INTERFACE_DATA)
+                if not self._setupapi.SetupDiEnumDeviceInterfaces(dev_info, None, ctypes.byref(hid_guid), idx, ctypes.byref(if_data)):
+                    break
+                idx += 1
+                req_size = wintypes.DWORD(0)
+                self._setupapi.SetupDiGetDeviceInterfaceDetailW(dev_info, ctypes.byref(if_data), None, 0, ctypes.byref(req_size), None)
+                if req_size.value <= 4:
+                    continue
+                buf = ctypes.create_string_buffer(req_size.value)
+                struct.pack_into("<I", buf, 0, 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6)
+                if not self._setupapi.SetupDiGetDeviceInterfaceDetailW(dev_info, ctypes.byref(if_data), buf, req_size.value, None, None):
+                    continue
+                dev_path = ctypes.wstring_at(ctypes.addressof(buf) + 4)
+                h = self._kernel32.CreateFileW(dev_path, 0, self.FILE_SHARE_READ | self.FILE_SHARE_WRITE, None, self.OPEN_EXISTING, 0, None)
+                if not h or h == self.INVALID_HANDLE_VALUE:
+                    continue
+                try:
+                    preparsed = ctypes.c_void_p(0)
+                    if self._hid.HidD_GetPreparsedData(h, ctypes.byref(preparsed)):
+                        caps = _HIDP_CAPS()
+                        if self._hid.HidP_GetCaps(preparsed, ctypes.byref(caps)) == 0x00110000 and caps.UsagePage == 0x59:
+                            attrs = _HIDD_ATTRIBUTES()
+                            attrs.Size = ctypes.sizeof(attrs)
+                            self._hid.HidD_GetAttributes(h, ctypes.byref(attrs))
+                            nbuf = ctypes.create_unicode_buffer(256)
+                            pname = nbuf.value.strip() if self._hid.HidD_GetProductString(h, nbuf, ctypes.sizeof(nbuf)) else ""
+                            lamp_kind = 0
+                            lamp_cnt = 0
+                            h_rw = self._kernel32.CreateFileW(
+                                dev_path, self.GENERIC_READ | self.GENERIC_WRITE,
+                                self.FILE_SHARE_READ | self.FILE_SHARE_WRITE, None, self.OPEN_EXISTING, 0, None
+                            )
+                            if h_rw and h_rw != self.INVALID_HANDLE_VALUE:
+                                try:
+                                    flen = max(32, int(caps.FeatureReportByteLength or 65))
+                                    fbuf = ctypes.create_string_buffer(flen)
+                                    fbuf[0] = 1
+                                    if self._hid.HidD_GetFeature(h_rw, fbuf, flen):
+                                        lc = struct.unpack_from("<H", fbuf, 1)[0]
+                                        if 1 <= lc <= 1024:
+                                            lamp_cnt = lc
+                                        if flen >= 19:
+                                            lamp_kind = struct.unpack_from("<I", fbuf, 15)[0]
+                                except Exception:
+                                    pass
+                                finally:
+                                    self._kernel32.CloseHandle(h_rw)
+                            if _is_monitor_lamparray_device(attrs.VendorID, pname, lamp_kind):
+                                key = (attrs.VendorID, attrs.ProductID)
+                                if key not in seen:
+                                    seen.add(key)
+                                    found.append({
+                                        "vid_hex": f"{attrs.VendorID:04X}",
+                                        "pid_hex": f"{attrs.ProductID:04X}",
+                                        "name": pname or "Monitor Ambilight HID",
+                                        "lamp_count": lamp_cnt,
+                                        "lamp_kind": lamp_kind,
+                                    })
+                        self._hid.HidD_FreePreparsedData(preparsed)
+                finally:
+                    self._kernel32.CloseHandle(h)
+        finally:
+            self._setupapi.SetupDiDestroyDeviceInfoList(dev_info)
+        return found
+
+
+def detect_user_monitors(hid_backend: Optional[HIDLampArrayBackend] = None) -> dict:
+    """
+    Deteta os monitores ligados no Windows (via EnumDisplayDevicesW + EDID do Registo)
+    e cruza com dispositivos USB HID LampArray de monitor (ex.: Philips Evnia Ambiglow).
+    Devolve {monitors: [...], has_ambilight_monitor: bool, ambilight_monitor_name: str}.
+    """
+    usb_monitors = (hid_backend or HIDLampArrayBackend()).enumerate_monitor_lamparrays()
+    monitors: list[dict] = []
+
+    try:
+        user32 = ctypes.windll.user32
+        i = 0
+        while True:
+            dd = _DISPLAY_DEVICEW()
+            dd.cb = ctypes.sizeof(dd)
+            if not user32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
+                break
+            i += 1
+            if not (dd.StateFlags & 0x1):  # DISPLAY_DEVICE_ACTIVE
+                continue
+            j = 0
+            while True:
+                dm = _DISPLAY_DEVICEW()
+                dm.cb = ctypes.sizeof(dm)
+                if not user32.EnumDisplayDevicesW(dd.DeviceName, j, ctypes.byref(dm), 1):
+                    break
+                j += 1
+                if not (dm.StateFlags & 0x1):
+                    continue
+                mfg_code = ""
+                mfg_name = ""
+                model = ""
+                parts = str(dm.DeviceID or "").replace("\\\\?\\", "").split("#")
+                if len(parts) >= 3 and parts[0].upper() == "DISPLAY" and winreg is not None:
+                    reg_path = f"SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\{parts[1]}\\{parts[2]}\\Device Parameters"
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, reg_path) as rk:
+                            edid, _ = winreg.QueryValueEx(rk, "EDID")
+                            info = _parse_edid(edid)
+                            if info:
+                                mfg_code = info["mfg"]
+                                mfg_name = _PNP_MANUFACTURERS.get(mfg_code, mfg_code)
+                                model = info["model"]
+                    except Exception:
+                        pass
+                display_name = f"{mfg_name} {model}".strip() or dm.DeviceString or dd.DeviceName
+
+                # Verifica correspondência com USB HID LampArray (ex.: EDID '34M2C5501' dentro de 'Philips Evnia Gaming Monitor 34M2C5501A')
+                matched_usb = None
+                for um in usb_monitors:
+                    uname = um["name"].lower()
+                    if (model and model.lower() in uname) or (mfg_code == "PHL" and ("philips" in uname or "evnia" in uname)):
+                        matched_usb = um
+                        break
+
+                has_ambi = False
+                reason = ""
+                lamp_cnt = 0
+                if matched_usb:
+                    has_ambi = True
+                    lamp_cnt = int(matched_usb.get("lamp_count", 0))
+                    display_name = matched_usb["name"]
+                    reason = f"USB HID Ambiglow/LampArray ({lamp_cnt} LEDs)" if lamp_cnt else "USB HID Ambiglow/LampArray"
+                elif mfg_code == "PHL" and _PHILIPS_AMBILIGHT_MODEL_RE.search(model or display_name):
+                    has_ambi = True
+                    reason = "Monitor Philips Ambiglow/Ambilight (liga o cabo USB Upstream ou IP JointSpace)"
+
+                monitors.append({
+                    "display_device": dd.DeviceName,
+                    "manufacturer_code": mfg_code,
+                    "manufacturer": mfg_name or "Monitor",
+                    "model": model or dm.DeviceString,
+                    "display_name": display_name,
+                    "has_ambilight": has_ambi,
+                    "ambilight_reason": reason,
+                    "usb_hid_connected": bool(matched_usb),
+                    "lamp_count": lamp_cnt,
+                })
+    except Exception:
+        pass
+
+    # Se existir um USB HID LampArray de monitor que não correspondeu a nenhum EDID (ex.: fita dedicada), inclui-o!
+    for um in usb_monitors:
+        if not any(m["display_name"].lower() == um["name"].lower() for m in monitors):
+            monitors.append({
+                "display_device": "USB HID",
+                "manufacturer_code": "USB",
+                "manufacturer": "Philips" if ("philips" in um["name"].lower() or "evnia" in um["name"].lower()) else "Monitor",
+                "model": um["name"],
+                "display_name": um["name"],
+                "has_ambilight": True,
+                "ambilight_reason": f"USB HID LampArray ({um.get('lamp_count', 0)} LEDs)",
+                "usb_hid_connected": True,
+                "lamp_count": int(um.get("lamp_count", 0)),
+            })
+
+    ambi_mons = [m for m in monitors if m.get("has_ambilight")]
+    return {
+        "monitors": monitors,
+        "has_ambilight_monitor": len(ambi_mons) > 0,
+        "ambilight_monitor_name": ambi_mons[0]["display_name"] if ambi_mons else "",
+    }
 
 
 # ==============================================================================
@@ -550,9 +862,13 @@ class PhilipsAmbilightController:
         self._openrgb_backend = OpenRGBBackend()
         self._active_backend: str = ""
         self._connected: bool = False
-        self._status_msg: str = "A procurar Monitor Philips Ambiglow (USB HID LampArray)..."
+        self._status_msg: str = "A detetar monitores e Philips Ambiglow (USB HID LampArray)..."
         self._last_scan_ts: float = 0.0
         self._jointspace_manual_set: bool = False
+
+        self._detected_monitors: list[dict] = []
+        self._has_ambilight_monitor: bool = False
+        self._ambilight_monitor_name: str = ""
 
         self._active_style: str = self.manual_style
         self._active_color: str = self.manual_color
@@ -564,10 +880,18 @@ class PhilipsAmbilightController:
         self._dirty: bool = True
 
         self.on_status_change: Optional[Callable[[dict], None]] = None
+        self._refresh_monitors()
 
         self._stop_evt = threading.Event()
         self._thread = threading.Thread(target=self._worker_loop, daemon=True)
         self._thread.start()
+
+    def _refresh_monitors(self):
+        info = detect_user_monitors(self._hid_backend)
+        with self._lock:
+            self._detected_monitors = info["monitors"]
+            self._has_ambilight_monitor = bool(info["has_ambilight_monitor"])
+            self._ambilight_monitor_name = info["ambilight_monitor_name"]
 
     def _notify_status(self):
         if self.on_status_change:
@@ -766,6 +1090,7 @@ class PhilipsAmbilightController:
         self._openrgb_backend.close()
         self._active_backend = ""
         self._jointspace_manual_set = False
+        self._refresh_monitors()
 
         # 1. USB HID LampArray (Philips Evnia Ambiglow)
         if mode in ("auto", "hid_lamparray"):
@@ -958,12 +1283,20 @@ class PhilipsAmbilightController:
 
     def get_status(self) -> dict:
         with self._lock:
+            has_ambi = bool(
+                self._has_ambilight_monitor
+                or self._connected
+                or (self.mode in ("jointspace", "hue_bridge") and bool(self.host))
+            )
             return {
                 "enabled": self.enabled,
                 "connected": self._connected,
                 "backend": self._active_backend or self.mode,
                 "status": "ready" if (self.enabled and self._connected) else ("disabled" if not self.enabled else "offline"),
                 "message": self._status_msg if self.enabled else "Philips Ambilight desativado",
+                "detected_monitors": list(self._detected_monitors),
+                "has_ambilight_monitor": has_ambi,
+                "ambilight_monitor_name": self._ambilight_monitor_name or self._hid_backend.device_name,
                 "mode": self.mode,
                 "host": self.host,
                 "port": self.port,

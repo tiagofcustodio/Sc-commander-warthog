@@ -2580,11 +2580,19 @@ input[type="range"] {
   box-shadow: 0 0 8px var(--mil-amber);
 }
 
+#tab-lighting {
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+  scrollbar-gutter: stable;
+}
+
 .sc-lighting-shell {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding-bottom: 18px;
+  padding-bottom: 32px;
+  flex: 0 0 auto;
 }
 
 .sc-telem-panel,
@@ -2832,6 +2840,59 @@ input[type="range"] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+}
+.sc-hw-lighting-grid.no-ambilight {
+  grid-template-columns: 1fr;
+}
+
+.sc-detected-monitors-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: rgba(6, 12, 20, 0.82);
+  border: 1px solid rgba(72, 220, 255, 0.22);
+  border-left: 3px solid var(--sc-cyan);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.sc-hw-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: rgba(15, 25, 36, 0.85);
+  border: 1px solid rgba(146, 173, 184, 0.3);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.sc-hw-chip.ambi {
+  color: var(--mil-green);
+  border-color: rgba(56, 226, 157, 0.55);
+  background: rgba(56, 226, 157, 0.12);
+}
+.sc-hw-chip.razer {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.45);
+  background: rgba(74, 222, 128, 0.1);
+}
+
+.sc-raw-inspector-pre {
+  margin-top: 4px;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 10px;
+  background: rgba(3, 7, 12, 0.92);
+  border: 1px solid rgba(72, 220, 255, 0.2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #8be9fd;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .sc-hw-controls-grid {

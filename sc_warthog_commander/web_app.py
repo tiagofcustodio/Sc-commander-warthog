@@ -223,6 +223,7 @@ def _apply_imported_backup(raw_text: str) -> tuple[bool, str]:
     rz_cfg = config.get("razer_chroma") or {}
     razer_chroma.update_manual_settings(
         enabled=rz_cfg.get("enabled", True),
+        mode=rz_cfg.get("mode", "auto"),
         style=rz_cfg.get("style", "health_bar_fkeys"),
         color=rz_cfg.get("color", "#00D2FF"),
         secondary_color=rz_cfg.get("secondary_color", "#0044AA"),
@@ -1762,6 +1763,7 @@ async def websocket_endpoint(websocket: WebSocket):
             elif msg_type == "set_razer_settings":
                 razer_chroma.update_manual_settings(
                     enabled=data.get("enabled") if "enabled" in data else None,
+                    mode=data.get("mode") if "mode" in data else None,
                     style=data.get("style") if "style" in data else None,
                     color=data.get("color") if "color" in data else None,
                     secondary_color=data.get("secondary_color") if "secondary_color" in data else None,
