@@ -62,22 +62,30 @@ def _find_console_hwnds() -> list[int]:
 
 
 def _find_dashboard_hwnds() -> list[int]:
-    """Encontra a janela do Dashboard (Edge --app, Chrome ou Browser com Warthog SC Commander)."""
+    """Encontra a janela real do Dashboard (Edge --app, Chrome, Brave ou Firefox — nunca pastas Explorer nem janelas ocultas Chrome_WidgetWin_0)."""
     hwnds = []
     console_set = set(_find_console_hwnds())
     legacy = _get_legacy_console_hwnd()
     if legacy:
         console_set.add(legacy)
 
+    browser_classes = {
+        "Chrome_WidgetWin_1",
+        "MozillaWindowClass",
+        "ApplicationFrameWindow",
+        "OperaWindowClass",
+        "Brave_WidgetWin_1",
+    }
+
     def _enum_cb(hwnd, _):
         try:
             if hwnd in console_set:
                 return True
             cls = win32gui.GetClassName(hwnd) or ""
-            if cls in ("WarthogSCTrayClass", "CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass"):
+            if cls not in browser_classes:
                 return True
             title = (win32gui.GetWindowText(hwnd) or "").lower()
-            if any(k in title for k in ("sc commander", "warthog sc commander", "hotas sc commander", "warthog commander", "aegis // warthog", "aegis // hotas", "127.0.0.1:8765")):
+            if any(k in title for k in ("sc commander", "warthog sc commander", "hotas sc commander", "warthog commander", "aegis // warthog", "aegis // hotas", "127.0.0.1:876")):
                 if hwnd not in hwnds:
                     hwnds.append(hwnd)
         except Exception:
@@ -170,7 +178,7 @@ class WarthogTrayIcon:
     def restore_or_open_dashboard(self):
         targets = [h for h in self._hidden_dash_hwnds if win32gui.IsWindow(h)]
         if not targets:
-            targets = _find_dashboard_hwnds()
+            targets = [h for h in _find_dashboard_hwnds() if win32gui.IsWindowVisible(h)]
         if targets:
             for h in targets:
                 win32gui.ShowWindow(h, win32con.SW_SHOW)

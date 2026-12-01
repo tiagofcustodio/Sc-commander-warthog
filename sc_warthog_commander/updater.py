@@ -24,7 +24,7 @@ from typing import Optional, Tuple
 
 from config import get_app_dir
 
-APP_VERSION = "6.4.5"
+APP_VERSION = "6.4.6"
 APP_DIR = get_app_dir()
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 STATE_FILE = os.path.join(APP_DIR, "update_state.json")
@@ -622,9 +622,12 @@ if (-not $replaced) {{
     exit 1
 }}
 
-Write-UpdLog "[4/4] Executavel atualizado! A iniciar a nova versao '$ExeName'..."
+Write-UpdLog "[4/4] Executavel atualizado! A desbloquear (Mark-of-the-Web) e iniciar '$ExeName'..."
+try {{
+    Unblock-File -LiteralPath $Target -ErrorAction SilentlyContinue
+}} catch {{}}
 
-# 5. Relanca o novo executavel e confirma pelo NOME do programa se esta realmente em execucao
+# 5. Relanca o novo executavel e aguarda tempo suficiente para o utilizador confirmar o UAC
 $launched = $false
 try {{
     Start-Process -FilePath $Target -WorkingDirectory $AppDir -ErrorAction Stop
@@ -632,30 +635,25 @@ try {{
     Write-UpdLog "Aviso Start-Process: $($_.Exception.Message)"
 }}
 
-Start-Sleep -Milliseconds 2500
-if (@(Get-Process -Name $ProcName -ErrorAction SilentlyContinue).Count -gt 0) {{
-    $launched = $true
-}}
-
-if (-not $launched) {{
-    Write-UpdLog "'$ProcName' nao detetado apos Start-Process; a tentar fallback cmd start..."
-    try {{
-        Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c','start','""','/D',$AppDir,$Target) -WindowStyle Hidden -ErrorAction SilentlyContinue
-    }} catch {{}}
-    Start-Sleep -Milliseconds 2500
+for ($w = 1; $w -le 11; $w++) {{
+    Start-Sleep -Milliseconds 500
     if (@(Get-Process -Name $ProcName -ErrorAction SilentlyContinue).Count -gt 0) {{
         $launched = $true
+        break
     }}
 }}
 
 if (-not $launched) {{
-    Write-UpdLog "'$ProcName' nao detetado apos cmd start; a tentar fallback explorer.exe..."
+    Write-UpdLog "'$ProcName' nao detetado apos Start-Process (5.5s); a tentar fallback explorer.exe..."
     try {{
         Start-Process -FilePath 'explorer.exe' -ArgumentList @($Target) -ErrorAction SilentlyContinue
     }} catch {{}}
-    Start-Sleep -Milliseconds 2500
-    if (@(Get-Process -Name $ProcName -ErrorAction SilentlyContinue).Count -gt 0) {{
-        $launched = $true
+    for ($w = 1; $w -le 8; $w++) {{
+        Start-Sleep -Milliseconds 500
+        if (@(Get-Process -Name $ProcName -ErrorAction SilentlyContinue).Count -gt 0) {{
+            $launched = $true
+            break
+        }}
     }}
 }}
 

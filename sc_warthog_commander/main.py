@@ -151,6 +151,32 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except KeyboardInterrupt:
+        sys.exit(0)
+    except SystemExit as se:
+        code = se.code if isinstance(se.code, int) else (0 if se.code is None else 1)
+        if code == 0:
+            raise
+        import traceback
+        tb = traceback.format_exc()
+        if getattr(sys, "frozen", False):
+            try:
+                log_path = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "crash_log.txt")
+                with open(log_path, "a", encoding="utf-8") as cf:
+                    cf.write(f"\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] FATAL EXIT (code={code}):\n{tb}\n")
+            except Exception:
+                pass
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    0,
+                    f"O SC COMMANDER encerrou inesperadamente (código {code}).\n\nVerifica se já existe uma instância presa no Gestor de Tarefas e consulta crash_log.txt.",
+                    "SC COMMANDER - Aviso de Arranque",
+                    0x10,
+                )
+            except Exception:
+                pass
+        raise
     except Exception as exc:
         import traceback
         tb = traceback.format_exc()

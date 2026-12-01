@@ -14,7 +14,7 @@ import asyncio
 import threading
 import subprocess
 import webbrowser
-from typing import Set
+from typing import Optional, Set
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -2013,29 +2013,148 @@ async def websocket_endpoint(websocket: WebSocket):
         hub.disconnect(websocket)
 
 
-def open_desktop_window():
-    """Abre o Edge em modo de janela PWA autónoma (--app) ou navegador predefinido."""
-    url = f"http://{HOST}:{PORT}"
-    edge_paths = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
-    ]
-    edge_bin = None
-    for p in edge_paths:
-        if os.path.exists(p):
-            edge_bin = p
-            break
+def _wait_for_server_ready(host: str, port: int, timeout_s: float = 15.0) -> bool:
+    """Aguarda ativamente que o servidor HTTP local esteja a aceitar ligações antes de abrir a janela."""
+    import socket
+    deadline = time.time() + max(1.0, float(timeout_s))
+    while time.time() < deadline:
+        try:
+            with socket.create_connection((host, int(port)), timeout=0.35):
+                return True
+        except OSError:
+            time.sleep(0.15)
+    return False
 
-    time.sleep(0.8)
-    if edge_bin:
-        subprocess.Popen([
-            edge_bin,
-            f"--app={url}",
-            "--window-size=1360,920",
-            "--window-position=60,30"
-        ])
-    else:
-        webbrowser.open(url)
+
+def _select_available_port(host: str, preferred_port: int = 8765) -> int:
+    """
+    Aguarda até 3s pela libertação da porta preferida (8765) após encerrar instância anterior;
+    se outro programa externo estiver a ocupar 8765, escolhe automaticamente a próxima porta livre (8766..8780)
+    para o executável NUNCA falhar silenciosamente no arranque!
+    """
+    import socket
+    deadline = time.time() + 3.0
+    while time.time() < deadline:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind((host, int(preferred_port)))
+            s.close()
+            return int(preferred_port)
+        except OSError:
+            s.close()
+            time.sleep(0.2)
+    for cand in range(int(preferred_port) + 1, int(preferred_port) + 16):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind((host, cand))
+            s.close()
+            return cand
+        except OSError:
+            s.close()
+    return int(preferred_port)
+
+
+def _log_startup_warn(stage: str, exc: Exception):
+    """Regista avisos não-fatais de arranque em crash_log.txt sem impedir o Dashboard de abrir."""
+    try:
+        log_path = os.path.join(get_app_dir(), "crash_log.txt")
+        with open(log_path, "a", encoding="utf-8") as cf:
+            cf.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] STARTUP WARN ({stage}): {exc}\n")
+    except Exception:
+        pass
+
+
+def open_desktop_window(port: Optional[int] = None):
+    """
+    Abre a janela do SC COMMANDER em modo app autónomo (Edge/Chrome) com perfil isolado
+    (--user-data-dir separado para Admin vs normal) para funcionar 100% em Modo Administrador
+    sem colidir com o SingletonLock do Edge normal, e faz fallback automático (os.startfile ->
+    explorer.exe -> webbrowser) caso Edge/Chrome saia sem abrir nenhuma janela!
+    """
+    import tempfile
+    from tray_service import _find_dashboard_hwnds
+
+    target_port = int(port or PORT)
+    url = f"http://{HOST}:{target_port}"
+
+    # 1. Garante que o servidor HTTP já está a ouvir antes de lançar a janela (evita ERR_CONNECTION_REFUSED)
+    _wait_for_server_ready(HOST, target_port, timeout_s=15.0)
+
+    is_admin = False
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            is_admin = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            is_admin = False
+
+    local_app = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    profile_folder = "SC_Commander_WebUI_Admin" if is_admin else "SC_Commander_WebUI"
+    ui_profile_dir = os.path.join(local_app, profile_folder)
+    try:
+        os.makedirs(ui_profile_dir, exist_ok=True)
+    except OSError:
+        ui_profile_dir = os.path.join(tempfile.gettempdir(), profile_folder)
+
+    browser_candidates = [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]
+    browser_bin = next((p for p in browser_candidates if os.path.exists(p)), None)
+
+    opened = False
+    if browser_bin:
+        try:
+            proc = subprocess.Popen([
+                browser_bin,
+                f"--app={url}",
+                f"--user-data-dir={ui_profile_dir}",
+                "--window-size=1360,920",
+                "--window-position=60,30",
+                "--no-first-run",
+                "--no-default-browser-check",
+            ])
+            # Aguarda até 2.5s verificando se a janela do Dashboard abriu realmente
+            for _ in range(10):
+                time.sleep(0.25)
+                if _find_dashboard_hwnds():
+                    opened = True
+                    break
+                rc = proc.poll()
+                if rc is not None and rc != 0:
+                    opened = False
+                    break
+            if not opened:
+                # Se o processo do browser continua vivo (ainda a renderizar a 1ª vez), considera aberto;
+                # se já saiu e não existe NENHUMA janela do Dashboard, ativa os fallbacks abaixo!
+                if proc.poll() is None or bool(_find_dashboard_hwnds()):
+                    opened = True
+        except Exception as exc:
+            _log_startup_warn("open_desktop_window.browser", exc)
+            opened = False
+
+    if not opened:
+        try:
+            if sys.platform == "win32" and hasattr(os, "startfile"):
+                os.startfile(url)
+                opened = True
+        except Exception as exc:
+            _log_startup_warn("open_desktop_window.startfile", exc)
+            opened = False
+    if not opened and sys.platform == "win32":
+        try:
+            subprocess.Popen(["explorer.exe", url])
+            opened = True
+        except Exception as exc:
+            _log_startup_warn("open_desktop_window.explorer", exc)
+            opened = False
+    if not opened:
+        try:
+            webbrowser.open(url)
+        except Exception as exc:
+            _log_startup_warn("open_desktop_window.webbrowser", exc)
 
 
 def _terminate_previous_instances():
@@ -2088,45 +2207,79 @@ def _terminate_previous_instances():
 
 def run_glassmorphism_app():
     """Inicia os subsistemas, gera o perfil XML atualizado e abre o Dashboard."""
+    global PORT
     _terminate_previous_instances()
-    sc_live = find_sc_live_dir(config.get("star_citizen_live_path"))
-    s_found, t_found = watcher.scan_devices()
+    PORT = _select_available_port(HOST, PORT)
+    sc_live = None
+    try:
+        sc_live = find_sc_live_dir(config.get("star_citizen_live_path"))
+    except Exception as exc:
+        _log_startup_warn("find_sc_live_dir", exc)
+
+    s_found, t_found = None, None
+    try:
+        s_found, t_found = watcher.scan_devices()
+    except Exception as exc:
+        _log_startup_warn("watcher.scan_devices", exc)
+
     startup_kit = watcher.detected_kit if (s_found is not None or t_found is not None) else config.get("selected_hotas_kit", "warthog")
     engine.set_active_kit(startup_kit)
-    x56_rgb.sync_di_devices(watcher.detected_devices)
-    if startup_kit == "saitek_x56":
-        if x56_rgb.profile_sync:
-            x56_rgb.apply_profile_color(profile_mgr.active_profile_id)
-        else:
-            x56_rgb.apply_to_hardware()
-    if sc_live:
-        xml_p = get_actionmaps_path(sc_live)
-        write_profile_to_sc(
-            get_mappings_dir(sc_live),
-            kit_id=startup_kit,
-            mappings=engine.mappings,
-            axis_calibration=config.get("axis_calibration"),
-            actionmaps_xml_path=xml_p,
-            bind_mode="full",
-            allow_uac=False,
-        )
-        # Tenta aplicar reparação automática apenas se já tiver permissões de escrita (sem popup UAC no arranque)
-        diag = diagnose_actionmaps(xml_p)
-        if not diag.get("healthy", False):
-            fix_actionmaps(xml_p, fix_roll_pitch=True, allow_uac=False)
+    try:
+        x56_rgb.sync_di_devices(watcher.detected_devices)
+        if startup_kit == "saitek_x56":
+            if x56_rgb.profile_sync:
+                x56_rgb.apply_profile_color(profile_mgr.active_profile_id)
+            else:
+                x56_rgb.apply_to_hardware()
+    except Exception as exc:
+        _log_startup_warn("x56_rgb.init", exc)
 
-    watcher.start()
-    sc_monitor.start()
     if sc_live:
-        sc_grpc.configure(sc_live_dir=sc_live)
-    sc_grpc.start()
-    start_axis_streamer()
-    start_focus_watcher()
+        try:
+            xml_p = get_actionmaps_path(sc_live)
+            write_profile_to_sc(
+                get_mappings_dir(sc_live),
+                kit_id=startup_kit,
+                mappings=engine.mappings,
+                axis_calibration=config.get("axis_calibration"),
+                actionmaps_xml_path=xml_p,
+                bind_mode="full",
+                allow_uac=False,
+            )
+            # Tenta aplicar reparação automática apenas se já tiver permissões de escrita (sem popup UAC no arranque)
+            diag = diagnose_actionmaps(xml_p)
+            if not diag.get("healthy", False):
+                fix_actionmaps(xml_p, fix_roll_pitch=True, allow_uac=False)
+        except Exception as exc:
+            _log_startup_warn("sc_profile_sync", exc)
+
+    try:
+        watcher.start()
+    except Exception as exc:
+        _log_startup_warn("watcher.start", exc)
+    try:
+        sc_monitor.start()
+    except Exception as exc:
+        _log_startup_warn("sc_monitor.start", exc)
+    try:
+        if sc_live:
+            sc_grpc.configure(sc_live_dir=sc_live)
+        sc_grpc.start()
+    except Exception as exc:
+        _log_startup_warn("sc_grpc.start", exc)
+    try:
+        start_axis_streamer()
+        start_focus_watcher()
+    except Exception as exc:
+        _log_startup_warn("background_watchers", exc)
 
     global tray_icon_ref
-    tray = WarthogTrayIcon(on_open_dashboard=open_desktop_window)
-    tray_icon_ref = tray
-    tray.start()
+    try:
+        tray = WarthogTrayIcon(on_open_dashboard=open_desktop_window)
+        tray_icon_ref = tray
+        tray.start()
+    except Exception as exc:
+        _log_startup_warn("tray.start", exc)
 
     def _bg_update_loop():
         # Verifica ao arrancar (após 3s) e depois a cada 15 minutos — PERGUNTA SEMPRE ao utilizador antes de atualizar!

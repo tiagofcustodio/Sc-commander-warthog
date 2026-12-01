@@ -1142,86 +1142,105 @@ class _RazerDirect90ByteWriter:
             # Alguns dispositivos Legacy / Ratos não respondem a 0x00,0x81 mas aceitam 0x0F / 0x03 diretamente!
             probe_txs = _uniq_tx([detected_tx, *tx_order])
 
+            # A1. Ratos Razer (Naga X 0x0096 [Scroll 0x01 + 12-Botões 0x05], Naga Pro/Trinity, DeathAdder, Basilisk, Viper, Cobra, Mamba)
+            #     Testa cada ptx UMA única vez por interface HID (sem loop duplo!) e salta logo se SetFeature falhar.
+            if self.is_peripheral and self.peripheral_kind == "mouse":
+                for ptx in probe_txs:
+                    confirmed_ext: list[int] = []
+                    set_failed = False
+                    for lid in cand_mouse_leds:
+                        ok_br, st_br = self._xfer(ptx, 0x0F, 0x04, bytes([0x01, lid, 0xFF]), wait_reply=True)
+                        if not ok_br:
+                            set_failed = True
+                            break
+                        ok_st, st_st = self._xfer(ptx, 0x0F, 0x02, bytes([0x01, lid, 0x01, 0x00, 0x00, 0x01, 0, 210, 255]), wait_reply=True)
+                        if st_br == 0x02 or (ok_st and st_st == 0x02):
+                            confirmed_ext.append(lid)
+                    if set_failed:
+                        break
+                    if confirmed_ext:
+                        self.tx_id = ptx
+                        self.custom_tx_id = ptx
+                        self.mouse_led_ids = confirmed_ext
+                        self.proto = "ext_mouse_leds"
+                        if fallback_handle and fallback_handle != h:
+                            _WIN32_HID.kernel32.CloseHandle(fallback_handle)
+                        return True
+
+                    # Fallback: Ratos Razer Legacy (Standard 0x03: Naga Chroma, DeathAdder Chroma, Mamba TE)
+                    confirmed_leg: list[int] = []
+                    for lid in cand_mouse_leds:
+                        ok_on, st_on = self._xfer(ptx, 0x03, 0x00, bytes([0x01, lid, 0x01]), wait_reply=True)
+                        if not ok_on:
+                            set_failed = True
+                            break
+                        _, st_lbr = self._xfer(ptx, 0x03, 0x03, bytes([0x01, lid, 0xFF]), wait_reply=True)
+                        _, st_rgb = self._xfer(ptx, 0x03, 0x01, bytes([0x01, lid, 0, 210, 255]), wait_reply=True)
+                        if st_on == 0x02 or st_lbr == 0x02 or st_rgb == 0x02:
+                            self._xfer(ptx, 0x03, 0x02, bytes([0x01, lid, 0x00]), wait_reply=False)
+                            confirmed_leg.append(lid)
+                    if set_failed:
+                        break
+                    if confirmed_leg:
+                        self.tx_id = ptx
+                        self.custom_tx_id = ptx
+                        self.mouse_led_ids = confirmed_leg
+                        self.proto = "legacy_mouse_leds"
+                        if fallback_handle and fallback_handle != h:
+                            _WIN32_HID.kernel32.CloseHandle(fallback_handle)
+                        return True
+                if h != fallback_handle:
+                    _WIN32_HID.kernel32.CloseHandle(h)
+                continue
+
+            # A2. Tapetes & Bases LED (Firefly V2 0x0C04 = 19 LEDs, Firefly V2 Pro = 15 LEDs, Strider = 19 LEDs, Goliathus = 1 LED):
+            #     Testa cada ptx UMA única vez por interface HID com tamanho exato (5 + 3 * strip_leds bytes — ex.: 62B p/ Firefly V2)!
+            if self.is_peripheral:
+                n_strip = self.strip_leds
+                for ptx in probe_txs:
+                    ok_br, st_br = self._xfer(ptx, 0x0F, 0x04, bytes([0x01, 0x00, 0xFF]), wait_reply=True)
+                    if not ok_br:
+                        break
+                    self._xfer(ptx, 0x0F, 0x04, bytes([0x00, 0x00, 0xFF]), wait_reply=False)
+                    probe_strip = bytes([0x00, 0x00, 0x00, 0x00, n_strip - 1]) + bytes([0, 210, 255] * n_strip)
+                    _, st_c1 = self._xfer(ptx, 0x0F, 0x03, probe_strip, wait_reply=True)
+                    _, st_ca = self._xfer(ptx, 0x0F, 0x02, bytes([0x00, 0x00, 0x08]) + bytes(9), wait_reply=True)
+                    if st_c1 == 0x02 and st_ca == 0x02:
+                        self.tx_id = ptx
+                        self.custom_tx_id = ptx
+                        self.proto = "ext_strip_custom"
+                        if fallback_handle and fallback_handle != h:
+                            _WIN32_HID.kernel32.CloseHandle(fallback_handle)
+                        return True
+                    _, st_ext0 = self._xfer(ptx, 0x0F, 0x02, bytes([0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0, 210, 255]), wait_reply=True)
+                    if st_ext0 == 0x02 or st_br == 0x02:
+                        self.tx_id = ptx
+                        self.custom_tx_id = ptx
+                        self.proto = "ext_static_0"
+                        if fallback_handle and fallback_handle != h:
+                            _WIN32_HID.kernel32.CloseHandle(fallback_handle)
+                        return True
+
+                    # Fallback Legacy Strip (ex.: Razer Firefly V1 0x0C00 = 15 LEDs em 0x03,0x0C + 0x03,0x0A)
+                    if self.peripheral_kind == "mat":
+                        self._xfer(ptx, 0x03, 0x03, bytes([0x01, 0x00, 0xFF]), wait_reply=False)
+                        probe_lmat = bytes([0x00, n_strip - 1]) + bytes([0, 210, 255] * n_strip)
+                        _, st_lm1 = self._xfer(ptx, 0x03, 0x0C, probe_lmat, wait_reply=True)
+                        _, st_lma = self._xfer(ptx, 0x03, 0x0A, bytes([0x05, 0x00]), wait_reply=True)
+                        if st_lm1 == 0x02 and st_lma == 0x02:
+                            self.tx_id = ptx
+                            self.custom_tx_id = ptx
+                            self.proto = "legacy_strip_custom"
+                            if fallback_handle and fallback_handle != h:
+                                _WIN32_HID.kernel32.CloseHandle(fallback_handle)
+                            return True
+                if h != fallback_handle:
+                    _WIN32_HID.kernel32.CloseHandle(h)
+                continue
+
             for tx in probe_txs:
                 self.tx_id = tx
                 self.custom_tx_id = tx
-
-                # A1. Ratos Razer (Naga X 0x0096 [Scroll 0x01 + 12-Botões 0x05], Naga Pro/Trinity, DeathAdder, Basilisk, Viper, Cobra, Mamba)
-                if self.is_peripheral and self.peripheral_kind == "mouse":
-                    for ptx in _uniq_tx([tx, pref_tx, 0x1F, 0x3F, 0xFF]):
-                        confirmed_ext: list[int] = []
-                        for lid in cand_mouse_leds:
-                            _, st_br = self._xfer(ptx, 0x0F, 0x04, bytes([0x01, lid, 0xFF]), wait_reply=True)
-                            _, st_st = self._xfer(ptx, 0x0F, 0x02, bytes([0x01, lid, 0x01, 0x00, 0x00, 0x01, 0, 210, 255]), wait_reply=True)
-                            if st_br == 0x02 or st_st == 0x02:
-                                confirmed_ext.append(lid)
-                        if confirmed_ext:
-                            self.tx_id = ptx
-                            self.custom_tx_id = ptx
-                            self.mouse_led_ids = confirmed_ext
-                            self.proto = "ext_mouse_leds"
-                            if fallback_handle and fallback_handle != h:
-                                _WIN32_HID.kernel32.CloseHandle(fallback_handle)
-                            return True
-
-                        # Fallback: Ratos Razer Legacy (Standard 0x03: Naga Chroma, DeathAdder Chroma, Mamba TE)
-                        confirmed_leg: list[int] = []
-                        for lid in cand_mouse_leds:
-                            _, st_on = self._xfer(ptx, 0x03, 0x00, bytes([0x01, lid, 0x01]), wait_reply=True)
-                            _, st_lbr = self._xfer(ptx, 0x03, 0x03, bytes([0x01, lid, 0xFF]), wait_reply=True)
-                            _, st_rgb = self._xfer(ptx, 0x03, 0x01, bytes([0x01, lid, 0, 210, 255]), wait_reply=True)
-                            if st_on == 0x02 or st_lbr == 0x02 or st_rgb == 0x02:
-                                self._xfer(ptx, 0x03, 0x02, bytes([0x01, lid, 0x00]), wait_reply=False)
-                                confirmed_leg.append(lid)
-                        if confirmed_leg:
-                            self.tx_id = ptx
-                            self.custom_tx_id = ptx
-                            self.mouse_led_ids = confirmed_leg
-                            self.proto = "legacy_mouse_leds"
-                            if fallback_handle and fallback_handle != h:
-                                _WIN32_HID.kernel32.CloseHandle(fallback_handle)
-                            return True
-                    continue
-
-                # A2. Tapetes & Bases LED (Firefly V2 0x0C04 = 19 LEDs, Firefly V2 Pro = 15 LEDs, Strider = 19 LEDs, Goliathus = 1 LED):
-                #     Envia stop_col = strip_leds - 1 com tamanho exato (5 + 3 * strip_leds bytes — ex.: 62B p/ Firefly V2)!
-                if self.is_peripheral:
-                    n_strip = self.strip_leds
-                    for ptx in _uniq_tx([pref_tx, tx, 0x3F, 0x1F, 0xFF]):
-                        _, st_br = self._xfer(ptx, 0x0F, 0x04, bytes([0x01, 0x00, 0xFF]), wait_reply=True)
-                        self._xfer(ptx, 0x0F, 0x04, bytes([0x00, 0x00, 0xFF]), wait_reply=False)
-                        probe_strip = bytes([0x00, 0x00, 0x00, 0x00, n_strip - 1]) + bytes([0, 210, 255] * n_strip)
-                        _, st_c1 = self._xfer(ptx, 0x0F, 0x03, probe_strip, wait_reply=True)
-                        _, st_ca = self._xfer(ptx, 0x0F, 0x02, bytes([0x00, 0x00, 0x08]) + bytes(9), wait_reply=True)
-                        if st_c1 == 0x02 and st_ca == 0x02:
-                            self.tx_id = ptx
-                            self.custom_tx_id = ptx
-                            self.proto = "ext_strip_custom"
-                            if fallback_handle and fallback_handle != h:
-                                _WIN32_HID.kernel32.CloseHandle(fallback_handle)
-                            return True
-                        _, st_ext0 = self._xfer(ptx, 0x0F, 0x02, bytes([0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0, 210, 255]), wait_reply=True)
-                        if st_ext0 == 0x02 or st_br == 0x02:
-                            self.tx_id = ptx
-                            self.custom_tx_id = ptx
-                            self.proto = "ext_static_0"
-                            if fallback_handle and fallback_handle != h:
-                                _WIN32_HID.kernel32.CloseHandle(fallback_handle)
-                            return True
-
-                        # Fallback Legacy Strip (ex.: Razer Firefly V1 0x0C00 = 15 LEDs em 0x03,0x0C + 0x03,0x0A)
-                        if self.peripheral_kind == "mat":
-                            self._xfer(ptx, 0x03, 0x03, bytes([0x01, 0x00, 0xFF]), wait_reply=False)
-                            probe_lmat = bytes([0x00, n_strip - 1]) + bytes([0, 210, 255] * n_strip)
-                            _, st_lm1 = self._xfer(ptx, 0x03, 0x0C, probe_lmat, wait_reply=True)
-                            _, st_lma = self._xfer(ptx, 0x03, 0x0A, bytes([0x05, 0x00]), wait_reply=True)
-                            if st_lm1 == 0x02 and st_lma == 0x02:
-                                self.tx_id = ptx
-                                self.custom_tx_id = ptx
-                                self.proto = "legacy_strip_custom"
-                                if fallback_handle and fallback_handle != h:
-                                    _WIN32_HID.kernel32.CloseHandle(fallback_handle)
-                                return True
 
                 # B. Teclados Modernos Extended Matrix (BlackWidow V3/V4, Huntsman, Ornata V2/V3, Cynosa V2, BW TE rev. Extended)
                 if not self.is_peripheral:
@@ -1524,8 +1543,7 @@ class RazerChromaController:
         self._dirty: bool = True
 
         self.on_status_change: Optional[Callable[[dict], None]] = None
-        self._refresh_detected_hardware()
-
+        # Não bloquear o import/arranque principal em win_service_iter() — o worker thread deteta logo em background!
         self._stop_evt = threading.Event()
         self._thread = threading.Thread(target=self._worker_loop, daemon=True)
         self._thread.start()
