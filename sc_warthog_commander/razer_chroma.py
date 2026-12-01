@@ -195,6 +195,62 @@ RAZER_KEYBOARD_PIDS: dict[int, tuple[str, str]] = {
     0x02A0: ("Razer Blade 18", "75pct"),
 }
 
+# Catálogo dedicado de Tapetes (Mousepads/Strips) & Ratos Razer (VID 0x1532):
+#   PID -> (Nome, tipo: "mat"|"mouse", spec: n_leds ou tuplo de led_ids, preferred_tx_id)
+#   LED IDs Razer Oficiais (OpenRazer):
+#     0x00 = ZERO_LED (tapetes/bases) | 0x01 = SCROLL_WHEEL_LED | 0x04 = LOGO_LED
+#     0x05 = BACKLIGHT_LED (grelha lateral 12 botões Naga X/Pro/Trinity) | 0x0A/0x0B = LATERAIS
+RAZER_PERIPHERAL_PIDS: dict[int, tuple[str, str, object, int]] = {
+    # Tapetes & Bases LED (multi-LED e single-LED)
+    0x0C00: ("Razer Firefly", "mat", 15, 0xFF),
+    0x0C01: ("Razer Goliathus Chroma", "mat", 1, 0x3F),
+    0x0C02: ("Razer Goliathus Extended Chroma", "mat", 1, 0x3F),
+    0x0C04: ("Razer Firefly V2", "mat", 19, 0x3F),
+    0x0C05: ("Razer Strider Chroma", "mat", 19, 0x3F),
+    0x0C08: ("Razer Firefly V2 Pro", "mat", 15, 0x3F),
+    0x0068: ("Razer Firefly HyperFlux", "mat", 15, 0x3F),
+    0x0F08: ("Razer Base Station Chroma", "mat", 16, 0x3F),
+    0x0F20: ("Razer Base Station V2 Chroma", "mat", 8, 0x3F),
+    0x0F1F: ("Razer Chroma Addressable RGB Controller", "mat", 15, 0x3F),
+    # Família Razer Naga (Naga X = 0x0096: Scroll 0x01 + Grelha 12 botões 0x05, tx=0x1F!)
+    0x0096: ("Razer Naga X", "mouse", (0x01, 0x05, 0x04), 0x1F),
+    0x0067: ("Razer Naga Trinity", "mouse", (0x01, 0x04, 0x05), 0x3F),
+    0x008F: ("Razer Naga Pro (Wired)", "mouse", (0x01, 0x04, 0x05), 0x1F),
+    0x0090: ("Razer Naga Pro (Wireless)", "mouse", (0x01, 0x04, 0x05), 0x1F),
+    0x00A7: ("Razer Naga V2 Pro (Wired)", "mouse", (0x01, 0x04, 0x05), 0x1F),
+    0x00A8: ("Razer Naga V2 Pro (Wireless)", "mouse", (0x01, 0x04, 0x05), 0x1F),
+    0x0053: ("Razer Naga Chroma", "mouse", (0x01, 0x04, 0x05), 0xFF),
+    # Família DeathAdder / Basilisk / Viper / Cobra / Mamba
+    0x0084: ("Razer DeathAdder V2", "mouse", (0x01, 0x04), 0x3F),
+    0x008C: ("Razer DeathAdder V2 Mini", "mouse", (0x04,), 0x3F),
+    0x007C: ("Razer DeathAdder V2 Pro (Wired)", "mouse", (0x04,), 0x3F),
+    0x007D: ("Razer DeathAdder V2 Pro (Wireless)", "mouse", (0x04,), 0x3F),
+    0x0098: ("Razer DeathAdder Essential", "mouse", (0x01, 0x04), 0x1F),
+    0x005C: ("Razer DeathAdder Elite", "mouse", (0x01, 0x04), 0x3F),
+    0x0085: ("Razer Basilisk V2", "mouse", (0x01, 0x04), 0x1F),
+    0x0099: ("Razer Basilisk V3", "mouse", (0x01, 0x04, 0x0A, 0x0B), 0x1F),
+    0x00AA: ("Razer Basilisk V3 Pro (Wired)", "mouse", (0x01, 0x04, 0x0A, 0x0B), 0x1F),
+    0x00AB: ("Razer Basilisk V3 Pro (Wireless)", "mouse", (0x01, 0x04, 0x0A, 0x0B), 0x1F),
+    0x0078: ("Razer Viper", "mouse", (0x04,), 0x3F),
+    0x007A: ("Razer Viper Ultimate (Wired)", "mouse", (0x04,), 0x3F),
+    0x007B: ("Razer Viper Ultimate (Wireless)", "mouse", (0x04,), 0x3F),
+    0x008A: ("Razer Viper Mini", "mouse", (0x04, 0x0A), 0x3F),
+    0x0091: ("Razer Viper 8KHz", "mouse", (0x04,), 0x1F),
+    0x00A3: ("Razer Cobra", "mouse", (0x04, 0x0A), 0x1F),
+    0x00AF: ("Razer Cobra Pro (Wired)", "mouse", (0x01, 0x04, 0x0A), 0x1F),
+    0x00B0: ("Razer Cobra Pro (Wireless)", "mouse", (0x01, 0x04, 0x0A), 0x1F),
+    0x006C: ("Razer Mamba Elite", "mouse", (0x01, 0x04, 0x0A, 0x0B), 0x3F),
+    0x0073: ("Razer Mamba Wireless", "mouse", (0x01, 0x04), 0x3F),
+}
+
+_MOUSE_KEYWORDS = (
+    "mouse", "deathadder", "viper", "basilisk", "naga", "cobra", "orochi", "mamba",
+    "lancehead", "abyssus", "taipan", "imperator", "atheris",
+)
+_MAT_KEYWORDS = (
+    "firefly", "goliathus", "strider", "mousepad", "mat", "base station", "chroma addressable",
+)
+
 _NON_KEYBOARD_KEYWORDS = (
     "mouse", "deathadder", "viper", "basilisk", "naga", "cobra", "orochi", "mamba", "lancehead",
     "headset", "blackshark", "kraken", "barracuda", "nari", "kaira", "opus", "hammerhead",
@@ -454,6 +510,88 @@ def compute_representative_rgb(
     return scale_rgb(primary_rgb, br)
 
 
+def render_razer_strip_colors(
+    n_leds: int,
+    style: str,
+    primary_rgb: tuple[int, int, int],
+    secondary_rgb: tuple[int, int, int],
+    brightness: int,
+    t: float,
+    speed: int = 5,
+    telemetry_bars: Optional[dict] = None,
+) -> list[tuple[int, int, int]]:
+    """
+    Renderiza lista de cores RGB por LED para tapetes multi-LED (ex.: Razer Firefly V2 = 19 LEDs,
+    Firefly V2 Pro = 15 LEDs, Strider Chroma = 19 LEDs, Base Station = 16 LEDs).
+    """
+    n = max(1, int(n_leds or 1))
+    br = max(0.0, min(1.0, int(brightness) / 100.0))
+    spd = 0.4 + (max(1, min(10, int(speed))) * 0.25)
+    ef = str(style or "solid").strip().lower()
+    if br <= 0.001:
+        return [(0, 0, 0)] * n
+    if n == 1 or ef == "solid":
+        rep = compute_representative_rgb(ef, primary_rgb, secondary_rgb, brightness, t, speed, telemetry_bars)
+        return [rep] * n
+
+    out: list[tuple[int, int, int]] = []
+    bars = telemetry_bars or {}
+    if ef == "health_bar_fkeys":
+        # Barra perimetral de Vida/Casco nos LEDs do tapete (ex.: 19 LEDs do Firefly V2!)
+        p_pct = max(0.0, min(100.0, float(bars.get("primary_pct", 100.0))))
+        lit = int(round((p_pct / 100.0) * n))
+        p_col = scale_rgb(primary_rgb, br)
+        s_col = scale_rgb(secondary_rgb, br * 0.45)
+        for i in range(n):
+            out.append(p_col if i < lit else s_col)
+        return out
+
+    if ef == "wave":
+        for i in range(n):
+            ph = 0.5 + 0.5 * math.sin((i / max(1, n - 1)) * math.pi * 2.0 - t * 3.0 * spd)
+            out.append(scale_rgb(blend_rgb(secondary_rgb, primary_rgb, ph), br))
+        return out
+
+    if ef == "rainbow_nebula":
+        for i in range(n):
+            rf, gf, bf = colorsys.hsv_to_rgb(((i / float(n)) + t * 0.16 * spd) % 1.0, 0.92, br)
+            out.append((int(rf * 255), int(gf * 255), int(bf * 255)))
+        return out
+
+    if ef == "radar_sweep":
+        head = (t * 0.85 * spd) % 1.0
+        for i in range(n):
+            d = (head - (i / float(n))) % 1.0
+            glow = max(0.0, 1.0 - d * 3.2)
+            out.append(scale_rgb(blend_rgb(secondary_rgb, primary_rgb, glow), br * (0.18 + 0.82 * glow)))
+        return out
+
+    if ef == "police_emergency":
+        flip = int(t * 4.5 * spd) % 2
+        half = n // 2
+        c1 = scale_rgb(primary_rgb, br)
+        c2 = scale_rgb(secondary_rgb, br)
+        for i in range(n):
+            left = (i < half)
+            out.append(c1 if (left == (flip == 0)) else c2)
+        return out
+
+    if ef == "quantum_stars":
+        for i in range(n):
+            tw = 0.5 + 0.5 * math.sin(t * 3.6 * spd + i * 1.15)
+            out.append(scale_rgb(blend_rgb(primary_rgb, (215, 248, 255), 0.12 + 0.72 * (tw ** 3)), br))
+        return out
+
+    if ef == "reactor_flame":
+        for i in range(n):
+            flk = 0.5 + 0.5 * math.sin(t * 5.2 * spd + i * 0.9)
+            out.append(scale_rgb(blend_rgb(secondary_rgb, primary_rgb, 0.25 + 0.75 * flk), br))
+        return out
+
+    rep = compute_representative_rgb(ef, primary_rgb, secondary_rgb, brightness, t, speed, telemetry_bars)
+    return [rep] * n
+
+
 # ==============================================================================
 # DETEÇÃO UNIVERSAL DE TECLADOS RAZER (VID 0x1532) + HID LAMPARRAY + HID 90-BYTE
 # ==============================================================================
@@ -601,8 +739,9 @@ def detect_razer_devices() -> dict:
                 rec = by_pid.get(dev_key)
                 if not rec:
                     cat = RAZER_KEYBOARD_PIDS.get(pid) if vid == RAZER_VID else None
-                    name = prod or (cat[0] if cat else f"USB Keyboard (VID {vid:04X}:PID {pid:04X})")
-                    layout = cat[1] if cat else _infer_layout_from_name(name)
+                    pcat = RAZER_PERIPHERAL_PIDS.get(pid) if vid == RAZER_VID else None
+                    name = prod or (cat[0] if cat else (pcat[0] if pcat else f"USB Keyboard (VID {vid:04X}:PID {pid:04X})"))
+                    layout = cat[1] if cat else ("peripheral" if pcat else _infer_layout_from_name(name))
                     rec = {
                         "vid": vid,
                         "pid": pid,
@@ -610,6 +749,8 @@ def detect_razer_devices() -> dict:
                         "name": name,
                         "layout": layout,
                         "in_kb_catalog": cat is not None,
+                        "in_periph_catalog": pcat is not None,
+                        "periph_catalog": pcat,
                         "has_kb_usage": False,
                         "has_lamparray": False,
                         "lamparray_path": "",
@@ -668,16 +809,57 @@ def detect_razer_devices() -> dict:
                 continue
             is_kb = True
         else:
-            is_non_kb = any(k in nlow for k in _NON_KEYBOARD_KEYWORDS) and not any(k in nlow for k in _KEYBOARD_KEYWORDS)
-            is_kb = (
-                rec["in_kb_catalog"]
-                or rec["lamp_kind"] == 1
-                or any(k in nlow for k in _KEYBOARD_KEYWORDS)
-                or (rec["has_kb_usage"] and not is_non_kb)
-            )
-        # Ordena interfaces 90-byte priorizando MI_02 (controlo RGB oficial Razer) -> MI_01 -> MI_03 -> MI_00
+            # Catálogo explícito de ratos/tapetes (ex.: Naga X 0x0096, Firefly V2 0x0C04) NUNCA é classificado como teclado!
+            if rec.get("in_periph_catalog"):
+                is_kb = False
+            else:
+                is_non_kb = any(k in nlow for k in _NON_KEYBOARD_KEYWORDS) and not any(k in nlow for k in _KEYBOARD_KEYWORDS)
+                is_kb = (
+                    rec["in_kb_catalog"]
+                    or rec["lamp_kind"] == 1
+                    or any(k in nlow for k in _KEYBOARD_KEYWORDS)
+                    or (rec["has_kb_usage"] and not is_non_kb)
+                )
+
+        # Classificação detalhada de periférico (rato vs tapete multi-LED vs outro)
+        pcat = rec.get("periph_catalog")
+        if pcat:
+            periph_kind = pcat[1]
+            strip_leds = int(pcat[2]) if periph_kind == "mat" else 1
+            mouse_led_ids = tuple(pcat[2]) if periph_kind == "mouse" else ()
+            preferred_tx = int(pcat[3])
+        else:
+            if any(k in nlow for k in _MOUSE_KEYWORDS):
+                periph_kind = "mouse"
+                strip_leds = 1
+                mouse_led_ids = (0x01, 0x04, 0x05, 0x0A, 0x0B)
+                preferred_tx = 0x1F
+            elif any(k in nlow for k in _MAT_KEYWORDS):
+                periph_kind = "mat"
+                strip_leds = 19 if ("firefly v2" in nlow and "pro" not in nlow) or "strider" in nlow else (15 if "firefly" in nlow else 1)
+                mouse_led_ids = ()
+                preferred_tx = 0x3F
+            else:
+                periph_kind = "other"
+                strip_leds = 1
+                mouse_led_ids = ()
+                preferred_tx = 0x3F
+
+        # Ordena interfaces 90-byte:
+        #   - Ratos (ex.: Naga X, Viper, Basilisk): MI_00 -> MI_02 -> MI_01 -> MI_03
+        #   - Teclados & Tapetes: MI_02 -> MI_01 -> MI_03 -> MI_00
         def _mi_rank(p: str) -> int:
             pl = (p or "").lower()
+            if (not is_kb) and periph_kind == "mouse":
+                if "mi_00" in pl:
+                    return 0
+                if "mi_02" in pl:
+                    return 1
+                if "mi_01" in pl:
+                    return 2
+                if "mi_03" in pl:
+                    return 3
+                return 4
             if "mi_02" in pl:
                 return 0
             if "mi_01" in pl:
@@ -710,7 +892,14 @@ def detect_razer_devices() -> dict:
                 "pid_hex": rec["pid_hex"],
                 "name": rec["name"],
                 "layout": "peripheral",
+                "peripheral_kind": periph_kind,
+                "strip_leds": strip_leds,
+                "mouse_led_ids": list(mouse_led_ids),
+                "preferred_tx": preferred_tx,
                 "has_lamparray": rec["has_lamparray"],
+                "lamp_count": rec["lamp_count"],
+                "_lamparray_path": rec["lamparray_path"],
+                "_lamparray_flen": rec["lamparray_flen"],
                 "_feature90_path": f90_primary,
                 "_feature90_paths": f90_sorted,
             })
@@ -833,10 +1022,16 @@ class _RazerDirect90ByteWriter:
         self.name = ""
         self.layout = "full"
         self.is_peripheral = False
+        self.peripheral_kind = "other"  # "mouse" | "mat" | "other"
+        self.strip_leds = 1
+        self.mouse_led_ids: list[int] = []
         self.tx_id = 0x1F
         self.custom_tx_id = 0x3F
         self.proto = "ext_static_5"
         self.matrix_cols = 22
+        self._last_solid_rgb: Optional[tuple[int, int, int]] = None
+        self._last_solid_ts: float = 0.0
+        self._last_br_ts: float = 0.0
 
     @staticmethod
     def _build_razer_pkt(tx_id: int, cmd_class: int, cmd_id: int, args: bytes) -> bytes:
@@ -901,10 +1096,25 @@ class _RazerDirect90ByteWriter:
         self.name = dev_info.get("name", "Razer USB HID")
         self.layout = str(dev_info.get("layout", "full") or "full")
         self.is_peripheral = (self.layout == "peripheral")
+        self.peripheral_kind = str(dev_info.get("peripheral_kind", "other") or "other")
+        self.strip_leds = max(1, min(25, int(dev_info.get("strip_leds", 1) or 1)))
+        self.mouse_led_ids = []
+        self._last_solid_rgb = None
+        self._last_solid_ts = 0.0
+        self._last_br_ts = time.time()
         self.matrix_cols = 15 if self.layout in ("60pct", "65pct") else (18 if self.layout in ("tkl", "75pct") else 22)
         pid_hex = str(dev_info.get("pid_hex", "") or "").upper()
+        pref_tx = int(dev_info.get("preferred_tx", 0x3F) or 0x3F)
+        cand_mouse_leds = list(dev_info.get("mouse_led_ids") or [0x01, 0x05, 0x04, 0x0A, 0x0B])
         # BlackWidow Chroma V1 / TE / X / V2 / Orbweaver / DeathStalker Chroma usam protocolo Standard Matrix (0x03)
         is_known_legacy_kb = pid_hex in ("0113", "011C", "0203", "0204", "0207", "0208", "0209", "0211", "0214", "0216", "0217", "021A", "021E", "021F", "0221", "0223", "0224")
+
+        def _uniq_tx(seq):
+            out = []
+            for x in seq:
+                if x is not None and x not in out:
+                    out.append(x)
+            return out
 
         fallback_handle = None
         for path in cand_paths:
@@ -915,8 +1125,13 @@ class _RazerDirect90ByteWriter:
             if fallback_handle is None:
                 fallback_handle = h
 
-            # 1. Auto-probe do tx_id (0x3F primeiro p/ Goliathus/V2/V3/Huntsman, 0x1F p/ V3 TKL, 0xFF p/ BW TE V1!)
-            tx_order = (0xFF, 0x3F, 0x1F) if is_known_legacy_kb else (0x3F, 0x1F, 0xFF)
+            # 1. Auto-probe do tx_id adaptado ao tipo de hardware (Naga X=0x1F, Firefly V2/Goliathus=0x3F, BW TE=0xFF)
+            if is_known_legacy_kb:
+                tx_order = (0xFF, 0x3F, 0x1F)
+            elif self.is_peripheral and self.peripheral_kind == "mouse":
+                tx_order = tuple(_uniq_tx([pref_tx, 0x1F, 0x3F, 0xFF]))
+            else:
+                tx_order = tuple(_uniq_tx([pref_tx, 0x3F, 0x1F, 0xFF]))
             detected_tx = None
             for tx in tx_order:
                 ok, st = self._xfer(tx, 0x00, 0x81, bytes([0x00, 0x00]), wait_reply=True)
@@ -924,25 +1139,64 @@ class _RazerDirect90ByteWriter:
                     detected_tx = tx
                     break
 
-            # Alguns teclados Legacy (ex: BlackWidow TE) não respondem a 0x00,0x81 mas aceitam 0x03 diretamente!
-            probe_txs = [detected_tx] if detected_tx is not None else list(tx_order)
+            # Alguns dispositivos Legacy / Ratos não respondem a 0x00,0x81 mas aceitam 0x0F / 0x03 diretamente!
+            probe_txs = _uniq_tx([detected_tx, *tx_order])
 
             for tx in probe_txs:
                 self.tx_id = tx
                 self.custom_tx_id = tx
 
-                # A. Periféricos / Tapetes (ex.: Razer Goliathus Extended Chroma 0x0C02, Firefly V2, Bases):
-                #    Exige tx_id=0x3F + brilho 0x0F,0x04 [0x01,0x00,0xFF] + Custom Frame 1-LED (0x0F,0x03 + 0x0F,0x02 0x08)!
+                # A1. Ratos Razer (Naga X 0x0096 [Scroll 0x01 + 12-Botões 0x05], Naga Pro/Trinity, DeathAdder, Basilisk, Viper, Cobra, Mamba)
+                if self.is_peripheral and self.peripheral_kind == "mouse":
+                    for ptx in _uniq_tx([tx, pref_tx, 0x1F, 0x3F, 0xFF]):
+                        confirmed_ext: list[int] = []
+                        for lid in cand_mouse_leds:
+                            _, st_br = self._xfer(ptx, 0x0F, 0x04, bytes([0x01, lid, 0xFF]), wait_reply=True)
+                            _, st_st = self._xfer(ptx, 0x0F, 0x02, bytes([0x01, lid, 0x01, 0x00, 0x00, 0x01, 0, 210, 255]), wait_reply=True)
+                            if st_br == 0x02 or st_st == 0x02:
+                                confirmed_ext.append(lid)
+                        if confirmed_ext:
+                            self.tx_id = ptx
+                            self.custom_tx_id = ptx
+                            self.mouse_led_ids = confirmed_ext
+                            self.proto = "ext_mouse_leds"
+                            if fallback_handle and fallback_handle != h:
+                                _WIN32_HID.kernel32.CloseHandle(fallback_handle)
+                            return True
+
+                        # Fallback: Ratos Razer Legacy (Standard 0x03: Naga Chroma, DeathAdder Chroma, Mamba TE)
+                        confirmed_leg: list[int] = []
+                        for lid in cand_mouse_leds:
+                            _, st_on = self._xfer(ptx, 0x03, 0x00, bytes([0x01, lid, 0x01]), wait_reply=True)
+                            _, st_lbr = self._xfer(ptx, 0x03, 0x03, bytes([0x01, lid, 0xFF]), wait_reply=True)
+                            _, st_rgb = self._xfer(ptx, 0x03, 0x01, bytes([0x01, lid, 0, 210, 255]), wait_reply=True)
+                            if st_on == 0x02 or st_lbr == 0x02 or st_rgb == 0x02:
+                                self._xfer(ptx, 0x03, 0x02, bytes([0x01, lid, 0x00]), wait_reply=False)
+                                confirmed_leg.append(lid)
+                        if confirmed_leg:
+                            self.tx_id = ptx
+                            self.custom_tx_id = ptx
+                            self.mouse_led_ids = confirmed_leg
+                            self.proto = "legacy_mouse_leds"
+                            if fallback_handle and fallback_handle != h:
+                                _WIN32_HID.kernel32.CloseHandle(fallback_handle)
+                            return True
+                    continue
+
+                # A2. Tapetes & Bases LED (Firefly V2 0x0C04 = 19 LEDs, Firefly V2 Pro = 15 LEDs, Strider = 19 LEDs, Goliathus = 1 LED):
+                #     Envia stop_col = strip_leds - 1 com tamanho exato (5 + 3 * strip_leds bytes — ex.: 62B p/ Firefly V2)!
                 if self.is_peripheral:
-                    for ptx in (0x3F, tx, 0x1F, 0xFF):
+                    n_strip = self.strip_leds
+                    for ptx in _uniq_tx([pref_tx, tx, 0x3F, 0x1F, 0xFF]):
                         _, st_br = self._xfer(ptx, 0x0F, 0x04, bytes([0x01, 0x00, 0xFF]), wait_reply=True)
-                        probe_1led = bytes([0x00, 0x00, 0x00, 0x00, 0x00, 0, 210, 255]) + bytes(63)
-                        _, st_c1 = self._xfer(ptx, 0x0F, 0x03, probe_1led, wait_reply=True)
+                        self._xfer(ptx, 0x0F, 0x04, bytes([0x00, 0x00, 0xFF]), wait_reply=False)
+                        probe_strip = bytes([0x00, 0x00, 0x00, 0x00, n_strip - 1]) + bytes([0, 210, 255] * n_strip)
+                        _, st_c1 = self._xfer(ptx, 0x0F, 0x03, probe_strip, wait_reply=True)
                         _, st_ca = self._xfer(ptx, 0x0F, 0x02, bytes([0x00, 0x00, 0x08]) + bytes(9), wait_reply=True)
                         if st_c1 == 0x02 and st_ca == 0x02:
                             self.tx_id = ptx
                             self.custom_tx_id = ptx
-                            self.proto = "ext_periph_custom"
+                            self.proto = "ext_strip_custom"
                             if fallback_handle and fallback_handle != h:
                                 _WIN32_HID.kernel32.CloseHandle(fallback_handle)
                             return True
@@ -954,6 +1208,20 @@ class _RazerDirect90ByteWriter:
                             if fallback_handle and fallback_handle != h:
                                 _WIN32_HID.kernel32.CloseHandle(fallback_handle)
                             return True
+
+                        # Fallback Legacy Strip (ex.: Razer Firefly V1 0x0C00 = 15 LEDs em 0x03,0x0C + 0x03,0x0A)
+                        if self.peripheral_kind == "mat":
+                            self._xfer(ptx, 0x03, 0x03, bytes([0x01, 0x00, 0xFF]), wait_reply=False)
+                            probe_lmat = bytes([0x00, n_strip - 1]) + bytes([0, 210, 255] * n_strip)
+                            _, st_lm1 = self._xfer(ptx, 0x03, 0x0C, probe_lmat, wait_reply=True)
+                            _, st_lma = self._xfer(ptx, 0x03, 0x0A, bytes([0x05, 0x00]), wait_reply=True)
+                            if st_lm1 == 0x02 and st_lma == 0x02:
+                                self.tx_id = ptx
+                                self.custom_tx_id = ptx
+                                self.proto = "legacy_strip_custom"
+                                if fallback_handle and fallback_handle != h:
+                                    _WIN32_HID.kernel32.CloseHandle(fallback_handle)
+                                return True
 
                 # B. Teclados Modernos Extended Matrix (BlackWidow V3/V4, Huntsman, Ornata V2/V3, Cynosa V2, BW TE rev. Extended)
                 if not self.is_peripheral:
@@ -1015,27 +1283,92 @@ class _RazerDirect90ByteWriter:
             self.tx_id = 0xFF
             self.custom_tx_id = 0xFF
             self.proto = "legacy"
+        elif self.is_peripheral and self.peripheral_kind == "mouse":
+            self.tx_id = pref_tx
+            self.custom_tx_id = pref_tx
+            self.mouse_led_ids = list(cand_mouse_leds)
+            self.proto = "ext_mouse_leds"
         elif self.is_peripheral:
-            self.tx_id = 0x3F
-            self.custom_tx_id = 0x3F
-            self.proto = "ext_periph_custom"
+            self.tx_id = pref_tx
+            self.custom_tx_id = pref_tx
+            self.proto = "ext_strip_custom"
         else:
             self.tx_id = 0x3F
             self.custom_tx_id = 0x3F
             self.proto = "ext_static_5"
         return True
 
+    def push_strip(self, rgb_list: list[tuple[int, int, int]]) -> bool:
+        """
+        Envia frame completo para tapetes/tiras multi-LED Razer:
+          - Firefly V2 (0x0C04): 19 LEDs (stop_col=18, 62 bytes em 0x0F,0x03)
+          - Firefly V2 Pro (0x0C08): 15 LEDs (stop_col=14, 50 bytes)
+          - Goliathus Extended Chroma (0x0C02): 1 LED (stop_col=0, 8 bytes)
+          - Firefly V1 (0x0C00): 15 LEDs (0x03,0x0C + 0x03,0x0A [0x05,0x00])
+        """
+        if not self.handle or not rgb_list:
+            return False
+        n = max(1, min(25, self.strip_leds))
+        rgb_bytes = bytearray(n * 3)
+        for i in range(n):
+            r, g, b = rgb_list[i] if i < len(rgb_list) else rgb_list[-1]
+            rgb_bytes[i * 3] = max(0, min(255, int(r)))
+            rgb_bytes[i * 3 + 1] = max(0, min(255, int(g)))
+            rgb_bytes[i * 3 + 2] = max(0, min(255, int(b)))
+
+        if self.proto == "legacy_strip_custom":
+            ok1, _ = self._xfer(self.tx_id, 0x03, 0x0C, bytes([0x00, n - 1]) + bytes(rgb_bytes), wait_reply=False)
+            time.sleep(0.0025)
+            ok2, _ = self._xfer(self.custom_tx_id, 0x03, 0x0A, bytes([0x05, 0x00]), wait_reply=False)
+            return ok1 and ok2
+
+        row_args = bytes([0x00, 0x00, 0x00, 0x00, n - 1]) + bytes(rgb_bytes)
+        ok1, _ = self._xfer(self.tx_id, 0x0F, 0x03, row_args, wait_reply=False)
+        time.sleep(0.0025)
+        ok2, _ = self._xfer(self.custom_tx_id, 0x0F, 0x02, bytes([0x00, 0x00, 0x08]) + bytes(9), wait_reply=False)
+        return ok1 and ok2
+
     def push_solid(self, r: int, g: int, b: int) -> bool:
         if not self.handle:
             return False
         rc, gc, bc = max(0, min(255, int(r))), max(0, min(255, int(g))), max(0, min(255, int(b)))
-        if self.proto == "ext_periph_custom":
-            # Goliathus Extended Chroma (0x0C02) e tapetes Extended: Custom Frame 1-LED em RAM volátil (tx_id=0x3F)!
-            row_args = bytes([0x00, 0x00, 0x00, 0x00, 0x00, rc, gc, bc]) + bytes(63)
-            ok1, _ = self._xfer(self.tx_id, 0x0F, 0x03, row_args, wait_reply=False)
-            time.sleep(0.0025)
-            ok2, _ = self._xfer(self.custom_tx_id, 0x0F, 0x02, bytes([0x00, 0x00, 0x08]) + bytes(9), wait_reply=False)
-            return ok1 and ok2
+        if self.proto in ("ext_strip_custom", "ext_periph_custom", "legacy_strip_custom"):
+            return self.push_strip([(rc, gc, bc)] * self.strip_leds)
+
+        if self.proto in ("ext_mouse_leds", "legacy_mouse_leds"):
+            now = time.time()
+            prev = self._last_solid_rgb
+            # Evita desgaste desnecessário de EEPROM VARSTORE no rato quando a cor não mudou (keepalive suave a cada 3.0s)
+            if prev is not None:
+                diff = max(abs(rc - prev[0]), abs(gc - prev[1]), abs(bc - prev[2]))
+                is_zero_edge = ((rc, gc, bc) == (0, 0, 0)) != (prev == (0, 0, 0))
+                if (not is_zero_edge) and diff < 4 and (now - self._last_solid_ts) < 3.0:
+                    return True
+            leds = self.mouse_led_ids or [0x01, 0x05, 0x04]
+            refresh_br = (now - self._last_br_ts) >= 15.0
+            any_ok = False
+            for lid in leds:
+                if self.proto == "ext_mouse_leds":
+                    if refresh_br:
+                        self._xfer(self.tx_id, 0x0F, 0x04, bytes([0x01, lid, 0xFF]), wait_reply=False)
+                    ok, _ = self._xfer(self.tx_id, 0x0F, 0x02, bytes([0x01, lid, 0x01, 0x00, 0x00, 0x01, rc, gc, bc]), wait_reply=False)
+                else:
+                    if refresh_br:
+                        self._xfer(self.tx_id, 0x03, 0x03, bytes([0x01, lid, 0xFF]), wait_reply=False)
+                    ok1, _ = self._xfer(self.tx_id, 0x03, 0x01, bytes([0x01, lid, rc, gc, bc]), wait_reply=False)
+                    ok2, _ = self._xfer(self.tx_id, 0x03, 0x02, bytes([0x01, lid, 0x00]), wait_reply=False)
+                    ok = ok1 and ok2
+                if ok:
+                    any_ok = True
+                if len(leds) > 1:
+                    time.sleep(0.004)
+            if any_ok:
+                self._last_solid_rgb = (rc, gc, bc)
+                self._last_solid_ts = now
+                if refresh_br:
+                    self._last_br_ts = now
+            return any_ok
+
         if self.proto in ("ext_perkey", "ext_static_5"):
             ok, _ = self._xfer(self.custom_tx_id, 0x0F, 0x02, bytes([0x00, 0x05, 0x01, 0x00, 0x00, 0x01, rc, gc, bc]), wait_reply=False)
             return ok
@@ -1261,10 +1594,17 @@ class RazerChromaController:
                 w90 = _RazerDirect90ByteWriter()
                 if w90.connect(dev):
                     writers90.append(w90)
-                    tag = (
-                        "Per-Key" if w90.proto in ("ext_perkey", "legacy_perkey")
-                        else ("Legacy" if w90.proto == "legacy" else ("Custom USB" if w90.proto == "ext_periph_custom" else "USB"))
-                    )
+                    if w90.proto in ("ext_perkey", "legacy_perkey"):
+                        tag = "Per-Key"
+                    elif w90.proto in ("ext_strip_custom", "legacy_strip_custom"):
+                        tag = f"{w90.strip_leds} LEDs USB" if w90.strip_leds > 1 else "Custom USB"
+                    elif w90.proto in ("ext_mouse_leds", "legacy_mouse_leds"):
+                        nz = len(w90.mouse_led_ids)
+                        tag = f"Mouse {nz} zona{'s' if nz != 1 else ''} USB"
+                    elif w90.proto == "legacy":
+                        tag = "Legacy"
+                    else:
+                        tag = "USB"
                     names90.append(f"{dev['name']} [{tag}]")
         return writers90, names90
 
@@ -1296,12 +1636,12 @@ class RazerChromaController:
             connected_90_names = {w.name for w in writers90}
             non_razer_la: list[_RazerHIDLampArrayWriter] = []
             la_names: list[str] = []
-            for kb in kbs:
-                if kb.get("has_lamparray") and kb.get("name") not in connected_90_names:
+            for dev in list(kbs) + list(periphs):
+                if dev.get("has_lamparray") and dev.get("name") not in connected_90_names:
                     w = _RazerHIDLampArrayWriter()
-                    if w.connect(kb):
+                    if w.connect(dev):
                         non_razer_la.append(w)
-                        la_names.append(f"{kb['name']} ({kb.get('lamp_count', 88)} LEDs)")
+                        la_names.append(f"{dev['name']} ({dev.get('lamp_count', 1)} LEDs)")
             if writers90 or non_razer_la:
                 self._razer90_writers = writers90
                 self._lamparray_writers = non_razer_la
@@ -1587,6 +1927,12 @@ class RazerChromaController:
                             continue
                         if mat is not None and w90.proto in ("ext_perkey", "legacy_perkey"):
                             if w90.push_matrix(mat):
+                                any_ok = True
+                        elif w90.proto in ("ext_strip_custom", "legacy_strip_custom") and w90.strip_leds > 1:
+                            strip_cols = render_razer_strip_colors(
+                                w90.strip_leds, style, p_rgb, s_rgb, br, t, spd, bars
+                            )
+                            if w90.push_strip(strip_cols):
                                 any_ok = True
                         else:
                             if w90.push_solid(*rep_rgb):
