@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.4.6</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.4.6">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.4.6">
+  <title>SC COMMANDER v6.5.0</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.0">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.0">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.4.6">
+  <link rel="stylesheet" href="style.css?v=6.5.0">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.4.6</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.5.0</span>
         </div>
       </div>
 
@@ -37,29 +37,25 @@
             <span class="nav-idx">01</span>
             <span>Dashboard</span>
           </button>
-          <button class="tab-btn" onclick="switchTab('matrix')">
-            <span class="nav-idx">02</span>
+          <button class="tab-btn" onclick="switchTab('matrix')" style="display: none;" aria-hidden="true">
+            <span class="nav-idx">--</span>
             <span>Matriz de Teclas</span>
           </button>
           <button class="tab-btn" onclick="switchTab('axes')">
-            <span class="nav-idx">03</span>
-            <span>Curvas & Eixos</span>
-          </button>
-          <button class="tab-btn" onclick="switchTab('doctor')">
-            <span class="nav-idx">04</span>
-            <span>Auto-Doctor XML</span>
+            <span class="nav-idx">02</span>
+            <span>Curvas &amp; Eixos</span>
           </button>
           <button class="tab-btn" onclick="switchTab('macros')">
-            <span class="nav-idx">05</span>
-            <span>Macros & Voz AI</span>
+            <span class="nav-idx">03</span>
+            <span>Macros &amp; Voz AI</span>
           </button>
           <button class="tab-btn" onclick="switchTab('telemetry')">
-            <span class="nav-idx">06</span>
+            <span class="nav-idx">04</span>
             <span>Telemetria &amp; Inventário</span>
             <span id="nav-sc-telem-dot" class="nav-live-dot" title="Estado gRPC Star Citizen"></span>
           </button>
           <button class="tab-btn" onclick="switchTab('lighting')">
-            <span class="nav-idx">07</span>
+            <span class="nav-idx">05</span>
             <span>Luzes RGB &amp; Ambilight</span>
           </button>
         </nav>
@@ -557,169 +553,213 @@
         </div>
 
         <!-- ================================================================ -->
-        <!-- TAB 03: AXES, CURVES & SLEW                                      -->
+        <!-- TAB 02: AXES, CURVES & ANALOG ANTI-DRIFT STUDIO (v6.5)           -->
         <!-- ================================================================ -->
         <div id="tab-axes" class="tab-content">
-          <div style="max-width: 1020px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 16px;">
+          <div class="axes-studio-shell">
 
-            <div class="glass-panel hud-brackets" style="padding: 18px 20px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
-                <div>
-                  <div class="deck-section-title" style="margin: 0;">🎯 Curvas Individuais (X, Y, Z) & Remoção de Drift</div>
-                  <p style="font-size: 12px; color: var(--text-secondary); margin-top: 3px;">
-                    Ajusta a curva, saturação e zona morta anti-drift de cada eixo em separado e aplica diretamente ao <code>actionmaps.xml</code> do Star Citizen.
-                  </p>
+            <!-- HERO HEADER + FLIGHT PRESETS + AUTO-ZERO ALL ANALOGS -->
+            <div class="glass-panel hud-brackets axes-hero-bar">
+              <div class="axes-hero-left">
+                <div class="deck-section-title" style="margin: 0; font-size: 14px;">🎯 Estúdio de Curvas, Eixos &amp; Compensação de Drift Analógico</div>
+                <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 3px;">
+                  Elimina drift em manches e mini-sticks analógicos (Center Trim + Zona Morta + Filtro Anti-Tremor) e ajusta curvas de precisão X/Y/Z e Slew.
+                </p>
+              </div>
+              <div class="axes-hero-actions">
+                <div class="axes-preset-group" title="Predefinições rápidas para o eixo selecionado">
+                  <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('dogfight')">⚔️ Dogfight</button>
+                  <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('balanced')">🚀 Equilibrado</button>
+                  <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('smooth')">🛸 Suave</button>
+                  <button type="button" class="axes-preset-pill" onclick="applyCurvePreset('linear')">📐 Linear 1:1</button>
                 </div>
-                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                  <button class="btn-secondary" style="border-color: rgba(240,164,38,0.5); color: var(--mil-amber);" onclick="autoCalibrateAxisDrift()">🎯 Auto-Calibrar Anti-Drift</button>
-                  <button class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="applyAxisCalibrationToSC()">⚡ Aplicar X/Y/Z ao Star Citizen</button>
+                <button type="button" class="btn-secondary" style="border-color: rgba(240,164,38,0.6); color: var(--mil-amber); padding: 6px 11px; font-size: 11px;" onclick="autoZeroAllAnalogSticks()" title="Lê a posição de repouso de TODOS os analógicos (Manche + Mini-Sticks) e compensa o drift automaticamente">🎯 Zero Drift Global</button>
+                <button type="button" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="applyAxisCalibrationToSC()">⚡ Aplicar ao Star Citizen</button>
+              </div>
+            </div>
+
+            <!-- MAIN 2-COLUMN STUDIO GRID -->
+            <div class="axes-studio-grid">
+
+              <!-- LEFT COLUMN: DUAL LIVE ANALOG SCOPES + ALL-AXES DRIFT MONITOR -->
+              <div class="axes-left-col">
+
+                <!-- DUAL ANALOG XY VISUALIZERS -->
+                <div class="glass-panel hud-brackets axes-scopes-card">
+                  <div class="axes-scopes-row">
+                    <!-- Main Flight Stick XY Scope -->
+                    <div class="axes-scope-box">
+                      <div class="axes-scope-hdr">
+                        <span>🕹️ MANCHE PRINCIPAL (X / Y)</span>
+                        <span id="scope-stick-drift-pill" class="axes-drift-chip ok">✅ 0.0%</span>
+                      </div>
+                      <canvas id="axes-scope-stick" width="210" height="210" class="axes-xy-canvas"></canvas>
+                      <div class="axes-scope-readout">
+                        <span>X: <strong id="axes-ro-sx">0.0%</strong></span>
+                        <span>Y: <strong id="axes-ro-sy">0.0%</strong></span>
+                        <span>Z: <strong id="axes-ro-sz">0.0%</strong></span>
+                      </div>
+                    </div>
+
+                    <!-- Mini-Stick / Thumbstick Analog Scope -->
+                    <div class="axes-scope-box">
+                      <div class="axes-scope-hdr">
+                        <select id="sel-mini-scope-src" class="axes-mini-src-sel" onchange="drawAnalogScopes()">
+                          <option value="slew">🎯 MINI-STICK MANETE (SLEW)</option>
+                          <option value="stick_mini">🕹️ MINI-STICK MANCHE (Rx/Ry)</option>
+                        </select>
+                        <span id="scope-mini-drift-pill" class="axes-drift-chip ok">✅ 0.0%</span>
+                      </div>
+                      <canvas id="axes-scope-mini" width="210" height="210" class="axes-xy-canvas"></canvas>
+                      <div class="axes-scope-readout">
+                        <span>H: <strong id="axes-ro-mx">0.0%</strong></span>
+                        <span>V: <strong id="axes-ro-my">0.0%</strong></span>
+                        <button type="button" class="axes-inline-zero-btn" onclick="zeroSelectedMiniStick()" title="Capturar centro e remover drift deste mini-stick">Zero</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="axes-scope-legend">
+                    <span><i class="legend-dot amber"></i> Raw (Hardware)</span>
+                    <span><i class="legend-dot green"></i> Saída Sem Drift</span>
+                    <span><i class="legend-dot cyan"></i> Zona Morta &amp; Centro Compensado</span>
+                  </div>
                 </div>
+
+                <!-- ALL ANALOG AXES LIVE DRIFT TELEMETRY TABLE -->
+                <div class="glass-panel hud-brackets axes-monitor-card">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                    <span class="deck-section-title" style="margin: 0; font-size: 11.5px;">📊 Monitor de Drift — Todos os Analógicos</span>
+                    <button type="button" class="btn-secondary" style="padding: 2px 8px; font-size: 10px;" onclick="resetAllAxisDrift()" title="Repor Trim/Offset de todos os eixos para 0%">↺ Reset Drift</button>
+                  </div>
+                  <div id="axes-all-bars" class="axes-bars-list"></div>
+                </div>
+
               </div>
 
-              <div style="display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap;">
-                <button id="axis-tab-x" class="deck-filter-btn active" onclick="selectCalibrationAxis('x')">EIXO X — ROLL (js1_x)</button>
-                <button id="axis-tab-y" class="deck-filter-btn" onclick="selectCalibrationAxis('y')">EIXO Y — PITCH (js1_y)</button>
-                <button id="axis-tab-z" class="deck-filter-btn" onclick="selectCalibrationAxis('z')">EIXO Z — YAW / THRUST (js1_z / js2_z)</button>
-              </div>
+              <!-- RIGHT COLUMN: PRECISION CURVE & DRIFT COMPENSATION EDITOR -->
+              <div class="glass-panel hud-brackets axes-editor-card">
+                <!-- 7 Analog Axis Selector Pills -->
+                <div class="axes-pill-tabs">
+                  <button type="button" id="axis-tab-x" class="axes-pill-btn active" onclick="selectCalibrationAxis('x')">X • Roll</button>
+                  <button type="button" id="axis-tab-y" class="axes-pill-btn" onclick="selectCalibrationAxis('y')">Y • Pitch</button>
+                  <button type="button" id="axis-tab-z" class="axes-pill-btn" onclick="selectCalibrationAxis('z')">Z • Yaw/Twist</button>
+                  <button type="button" id="axis-tab-slew_x" class="axes-pill-btn mini" onclick="selectCalibrationAxis('slew_x')">Slew X</button>
+                  <button type="button" id="axis-tab-slew_y" class="axes-pill-btn mini" onclick="selectCalibrationAxis('slew_y')">Slew Y</button>
+                  <button type="button" id="axis-tab-stick_rx" class="axes-pill-btn mini" onclick="selectCalibrationAxis('stick_rx')">Mini-Stick Rx</button>
+                  <button type="button" id="axis-tab-stick_ry" class="axes-pill-btn mini" onclick="selectCalibrationAxis('stick_ry')">Mini-Stick Ry</button>
+                </div>
 
-              <div style="display: grid; grid-template-columns: 290px 1fr; gap: 22px; align-items: center;">
-                <div style="display: flex; flex-direction: column; gap: 12px;">
-                  <div>
-                    <label style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); text-transform: uppercase;">Tipo de Curva (<span id="cal-axis-label">EIXO X</span>):</label>
-                    <select id="select-curve-type" class="form-input" onchange="onAxisCalControlChanged()" style="width: 100%; margin-top: 4px;">
+                <!-- High-DPI Bipolar Curve + Drift Visualizer -->
+                <div class="axes-canvas-wrap">
+                  <canvas id="curve-canvas" width="560" height="235" class="axes-curve-canvas"></canvas>
+                  <div class="axes-telemetry-strip">
+                    <span>RAW: <strong id="cal-live-raw" style="color: var(--mil-amber);">0.0%</strong></span>
+                    <span>APÓS TRIM: <strong id="cal-live-trimmed" style="color: var(--sc-cyan);">0.0%</strong></span>
+                    <span>SAÍDA FINAL: <strong id="cal-live-out" style="color: var(--mil-green);">0.0%</strong></span>
+                    <span id="cal-drift-badge" class="axes-drift-chip ok">✅ ZERO DRIFT</span>
+                  </div>
+                </div>
+
+                <!-- Controls Grid -->
+                <div class="axes-controls-grid">
+                  <!-- Curve Type -->
+                  <div class="axes-ctrl-box">
+                    <label>Tipo de Curva (<span id="cal-axis-label">EIXO X</span>)</label>
+                    <select id="select-curve-type" class="form-input" onchange="onAxisCalControlChanged()">
                       <option value="expo">Curva Exponencial (Expo Dogfight)</option>
                       <option value="s_curve">Curva-S Sigmoide (Suave no Centro)</option>
                       <option value="linear">Linear (Padrão 1:1)</option>
                     </select>
                   </div>
 
-                  <div>
-                    <label style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); text-transform: uppercase;">Expoente / Sensibilidade:</label>
-                    <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px;">
-                      <input type="range" id="slider-exponent" min="10" max="35" value="18" style="flex: 1;" oninput="onAxisCalControlChanged()">
-                      <span id="label-exponent" style="font-family: var(--font-mono); font-size: 13px; font-weight: bold; color: var(--sc-cyan); min-width: 36px;">1.8</span>
+                  <!-- Exponent -->
+                  <div class="axes-ctrl-box">
+                    <div class="axes-ctrl-hdr">
+                      <label>Expoente / Sensibilidade</label>
+                      <strong id="label-exponent" style="color: var(--sc-cyan);">1.8</strong>
+                    </div>
+                    <input type="range" id="slider-exponent" min="10" max="35" value="18" oninput="onAxisCalControlChanged()">
+                  </div>
+
+                  <!-- Anti-Drift Deadzone -->
+                  <div class="axes-ctrl-box highlight-amber">
+                    <div class="axes-ctrl-hdr">
+                      <label>Zona Morta Anti-Drift (Centro)</label>
+                      <strong id="label-axis-deadzone" style="color: var(--mil-amber);">3%</strong>
+                    </div>
+                    <input type="range" id="slider-axis-deadzone" min="0" max="50" value="3" oninput="onAxisCalControlChanged()">
+                  </div>
+
+                  <!-- Analog Drift Center Trim / Offset -->
+                  <div class="axes-ctrl-box highlight-cyan">
+                    <div class="axes-ctrl-hdr">
+                      <label>Compensação de Drift (Centro / Trim)</label>
+                      <strong id="label-axis-offset" style="color: var(--sc-cyan);">0.0%</strong>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 6px;">
+                      <input type="range" id="slider-axis-offset" min="-250" max="250" step="5" value="0" style="flex: 1;" oninput="onAxisCalControlChanged()">
+                      <button type="button" class="btn-secondary" style="padding: 2px 7px; font-size: 10px; white-space: nowrap;" onclick="captureAxisCenterZero()" title="Define a posição atual de repouso como centro exato 0.0%">🎯 Zero</button>
                     </div>
                   </div>
 
-                  <div>
-                    <label style="font-family: var(--font-mono); font-size: 10.5px; color: var(--mil-amber); text-transform: uppercase;">Zona Morta Anti-Drift (Centro):</label>
-                    <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px;">
-                      <input type="range" id="slider-axis-deadzone" min="0" max="50" value="3" style="flex: 1;" oninput="onAxisCalControlChanged()">
-                      <span id="label-axis-deadzone" style="font-family: var(--font-mono); font-size: 13px; font-weight: bold; color: var(--mil-amber); min-width: 36px;">3%</span>
+                  <!-- Anti-Jitter Smoothing -->
+                  <div class="axes-ctrl-box">
+                    <div class="axes-ctrl-hdr">
+                      <label>Filtro Anti-Tremor (Jitter Smooth)</label>
+                      <strong id="label-axis-smooth" style="color: var(--mil-green);">15%</strong>
                     </div>
+                    <input type="range" id="slider-axis-smooth" min="0" max="80" step="5" value="15" oninput="onAxisCalControlChanged()">
                   </div>
 
-                  <div>
-                    <label style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); text-transform: uppercase;">Saturação Máxima (Limite):</label>
-                    <div style="display: flex; align-items: center; gap: 10px; margin-top: 4px;">
-                      <input type="range" id="slider-axis-saturation" min="50" max="100" value="100" style="flex: 1;" oninput="onAxisCalControlChanged()">
-                      <span id="label-axis-saturation" style="font-family: var(--font-mono); font-size: 13px; font-weight: bold; color: var(--sc-cyan); min-width: 42px;">100%</span>
+                  <!-- Max Saturation -->
+                  <div class="axes-ctrl-box">
+                    <div class="axes-ctrl-hdr">
+                      <label>Saturação Máxima (Limite)</label>
+                      <strong id="label-axis-saturation" style="color: var(--sc-cyan);">100%</strong>
                     </div>
+                    <input type="range" id="slider-axis-saturation" min="50" max="100" value="100" oninput="onAxisCalControlChanged()">
                   </div>
+                </div>
 
-                  <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12.5px; font-weight: 600; color: #fff;">
-                    <input type="checkbox" id="chk-axis-invert" onchange="onAxisCalControlChanged()" style="width: 16px; height: 16px; accent-color: var(--mil-amber);">
-                    Inverter Direção deste Eixo
+                <!-- Drift Wizard + Invert Footer -->
+                <div class="axes-editor-footer">
+                  <label class="sc-inline-toggle">
+                    <input type="checkbox" id="chk-axis-invert" onchange="onAxisCalControlChanged()">
+                    <span>Inverter Direção deste Eixo</span>
                   </label>
-                </div>
-
-                <div style="display: flex; flex-direction: column; align-items: center; gap: 8px;">
-                  <canvas id="curve-canvas" width="440" height="220" style="background: rgba(4,9,15,0.82); border: 1px solid rgba(72,220,255,0.28); box-shadow: inset 0 0 20px rgba(72,220,255,0.08); max-width: 100%;"></canvas>
-                  <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; max-width: 440px; font-family: var(--font-mono); font-size: 11px; background: rgba(5,10,16,0.75); border: 1px solid rgba(72,220,255,0.16); padding: 6px 10px;">
-                    <span>RAW: <strong id="cal-live-raw" style="color: var(--sc-cyan);">0.0%</strong></span>
-                    <span>SAÍDA FILTRADA: <strong id="cal-live-out" style="color: var(--mil-green);">0.0%</strong></span>
-                    <span id="cal-drift-badge" class="key-badge" style="font-size: 10px; color: var(--mil-green); border-color: rgba(56,226,157,0.5);">✅ ZERO DRIFT</span>
+                  <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                    <button type="button" id="btn-drift-wizard" class="btn-secondary" style="border-color: rgba(72,220,255,0.55); color: var(--sc-cyan); padding: 5px 11px; font-size: 11px;" onclick="startDriftMeasurementWizard()">🧪 Medir Drift (1.5s)</button>
+                    <button type="button" class="btn-secondary" style="border-color: rgba(240,164,38,0.5); color: var(--mil-amber); padding: 5px 11px; font-size: 11px;" onclick="autoCalibrateAxisDrift()">🎯 Auto Anti-Drift</button>
                   </div>
-                  <div style="font-size: 10.5px; color: var(--text-dim);">Faixa Âmbar = Zona Morta Anti-Drift • Ponto Branco = Posição Real do Joystick em Tempo Real</div>
+                </div>
+                <div id="axes-wizard-status" class="axes-wizard-banner hidden"></div>
+              </div>
+
+            </div>
+
+            <!-- BOTTOM COMPACT BAR: SLEW QUICK DEADZONE + YAW ASSIST + SC LIVE PATH -->
+            <div class="axes-bottom-grid">
+              <div class="glass-panel hud-brackets axes-sub-card">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                  <span class="deck-section-title" style="margin: 0; font-size: 11px;">🎯 Zona Morta Rápida Mini-Stick Slew</span>
+                  <strong id="label-deadzone" style="font-family: var(--font-mono); font-size: 13px; color: var(--neon-cyan);">12%</strong>
+                </div>
+                <input type="range" id="slider-deadzone" min="0" max="50" value="12" style="width: 100%; margin-top: 6px;" oninput="updateDeadzone(this.value)">
+                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 11.5px; color: var(--text-secondary); margin-top: 6px;">
+                  <input type="checkbox" id="chk-yaw-assist" checked onchange="updateYawAssist(this.checked)" style="accent-color: var(--neon-cyan);">
+                  Slew Horizontal (js2_x) ➔ Leme (v_yaw) e Vertical (js2_y) ➔ Strafe Vertical
+                </label>
+              </div>
+
+              <div class="glass-panel hud-brackets axes-sub-card">
+                <div class="deck-section-title" style="margin: 0 0 6px 0; font-size: 11px;">📁 Pasta Star Citizen (LIVE) p/ Aplicar Curvas</div>
+                <div style="display: flex; gap: 6px; align-items: center;">
+                  <input type="text" id="sc-live-path-input" class="form-input" style="flex: 1; font-family: var(--font-mono); font-size: 10.5px; padding: 5px 8px;" placeholder="C:\Program Files\Roberts Space Industries\StarCitizen\LIVE">
+                  <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="browseScLivePath()" title="Escolher pasta LIVE">📂</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="saveScLivePath()" title="Guardar caminho">💾</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="autoDetectScLivePath()" title="Auto-detetar pasta Star Citizen">🔍</button>
                 </div>
               </div>
-            </div>
-
-            <div class="glass-panel hud-brackets" style="padding: 20px;">
-              <div class="deck-section-title">Zona Morta (Deadzone) do Mini-Stick Slew da Manete</div>
-              <div style="display: flex; align-items: center; gap: 16px; margin-top: 8px;">
-                <input type="range" id="slider-deadzone" min="0" max="50" value="12" oninput="updateDeadzone(this.value)">
-                <span id="label-deadzone" style="font-size: 18px; font-weight: bold; color: var(--neon-cyan); min-width: 50px;">12%</span>
-              </div>
-            </div>
-
-            <div class="glass-panel hud-brackets" style="padding: 20px;">
-              <div class="deck-section-title">Controlo de Leme (Yaw) no Mini-Stick Slew (Pilotos sem Pedais)</div>
-              <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 14px; font-weight: bold; margin-top: 8px;">
-                <input type="checkbox" id="chk-yaw-assist" checked onchange="updateYawAssist(this.checked)" style="width: 18px; height: 18px; accent-color: var(--neon-cyan);">
-                Eixo Slew Horizontal (js2_x) mapeado para Leme (v_yaw) e Vertical (js2_y) para Strafe Vertical
-              </label>
-            </div>
-
-          </div>
-        </div>
-
-        <!-- ================================================================ -->
-        <!-- TAB 04: AUTO-DOCTOR XML                                          -->
-        <!-- ================================================================ -->
-        <div id="tab-doctor" class="tab-content">
-          <div class="doctor-container">
-
-            <div id="doctor-banner" class="glass-panel health-banner hud-brackets healthy">
-              <div>
-                <h2 id="doctor-title" style="font-size: 18px; letter-spacing: 1.5px; text-transform: uppercase;">A analisar ActionMaps do Star Citizen...</h2>
-                <p id="doctor-desc" style="font-size: 13px; color: var(--text-secondary); margin-top: 4px;">A verificar conflitos de Thrusters, curvas e alinhamento js1/js2.</p>
-              </div>
-              <button class="btn-glow" onclick="fixActionMaps()">⚡ Reparar Thrusters & Aplicar Mapeamento Total</button>
-            </div>
-
-            <div class="diag-devices-row">
-              <div class="glass-panel device-card hud-brackets">
-                <div class="inst-id">Instância 01 (js1) no Star Citizen:</div>
-                <div class="prod-name" id="diag-js1-name">A carregar...</div>
-                <div style="font-size: 12px; color: var(--neon-cyan);">Alvo: Flight Stick (Roll & Pitch)</div>
-              </div>
-              <div class="glass-panel device-card hud-brackets">
-                <div class="inst-id">Instância 02 (js2) no Star Citizen:</div>
-                <div class="prod-name" id="diag-js2-name">A carregar...</div>
-                <div style="font-size: 12px; color: var(--neon-cyan);">Alvo: Throttle HOTAS (Thrusters & Rotativos)</div>
-              </div>
-            </div>
-
-            <div class="glass-panel hud-brackets" style="padding: 14px;">
-              <div class="deck-section-title">Diagnóstico de Problemas Conhecidos no Star Citizen</div>
-              <div id="anomalies-box" style="font-family: var(--font-mono); font-size: 12px; color: var(--neon-amber); margin: 8px 0; line-height: 1.6;">
-                A analisar...
-              </div>
-            </div>
-
-            <!-- PASTA DO STAR CITIZEN & INSTALADOR XML DAS CONFIGURAÇÕES DO PROGRAMA -->
-            <div class="glass-panel hud-brackets" style="padding: 14px; display: flex; flex-direction: column; gap: 10px; border-left: 3px solid var(--sc-cyan);">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
-                <div class="deck-section-title" style="margin: 0;">📁 Pasta do Star Citizen (LIVE / PTU) & Instalação do XML das Minhas Configurações</div>
-                <select id="sc-xml-bind-mode" class="form-input" style="padding: 4px 9px; font-size: 11px; width: auto;" title="Escolhe como exportar as teclas configuradas para o XML do Star Citizen">
-                  <option value="full">🎮 Perfil Completo c/ Minhas Teclas (Nativo SC)</option>
-                  <option value="companion">⚡ Modo Companion Anti-Conflito (p/ usar c/ Commander ativo)</option>
-                </select>
-              </div>
-
-              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                <input type="text" id="sc-live-path-input" class="form-input" style="flex: 1; min-width: 280px; font-family: var(--font-mono); font-size: 11.5px;" placeholder="Ex: C:\Program Files\Roberts Space Industries\StarCitizen\LIVE">
-                <button type="button" class="btn-secondary" onclick="browseScLivePath()" title="Abrir seletor de pastas do Windows">📂 Escolher Pasta</button>
-                <button type="button" class="btn-secondary" onclick="saveScLivePath()" title="Validar e guardar este caminho">💾 Guardar</button>
-                <button type="button" class="btn-secondary" onclick="autoDetectScLivePath()" title="Procurar automaticamente em todos os discos (C:..Z:) e RSI Launcher">🔍 Auto-Detetar</button>
-              </div>
-
-              <div style="display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap;">
-                <div style="display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--neon-cyan); background: rgba(0,210,255,0.08); padding: 7px 11px; border-radius: 4px; border: 1px solid rgba(0,210,255,0.25);">
-                  <span>Consola SC (tecla ~): <strong id="sc-console-cmd">pp_rebindkeys layout_x56_sc_commander</strong></span>
-                  <button type="button" class="btn-secondary" style="padding: 2px 7px; font-size: 10px;" onclick="copyScConsoleCmd()" title="Copiar comando para a área de transferência">📋 Copiar</button>
-                </div>
-                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                  <button type="button" class="btn-glow" style="padding: 7px 14px; font-size: 11.5px;" onclick="installProfile()" title="Gera o XML com TODAS as tuas teclas e curvas configuradas e grava diretamente em controls/mappings (com UAC se necessário)">📥 Instalar XML das Minhas Configs no SC</button>
-                  <button type="button" class="btn-secondary" onclick="downloadScProfileXml()" title="Descarrega o ficheiro .xml pronto para copiar manualmente para controls/mappings">⬇️ Descarregar XML SC</button>
-                  <button type="button" class="btn-secondary" style="border-color: rgba(72, 220, 255, 0.55); color: var(--sc-cyan);" onclick="triggerImportBackup()" title="Importa um ficheiro XML do Star Citizen (layout_*.xml / actionmaps.xml) diretamente para o Commander">📂 Importar XML do SC</button>
-                  <button type="button" class="btn-secondary" onclick="createBackup()">💾 Backup ActionMaps</button>
-                  <button type="button" class="btn-secondary" onclick="requestDiagnosis()">🔄 Re-analisar</button>
-                </div>
-              </div>
-
-              <div id="sc-install-status-box" class="hidden" style="font-family: var(--font-mono); font-size: 11.5px; line-height: 1.5; padding: 9px 12px; border-radius: 4px; background: rgba(5, 11, 18, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); white-space: pre-wrap;"></div>
             </div>
 
           </div>
@@ -1299,7 +1339,7 @@
               </div>
             </div>
 
-            <!-- MÓDULO INTEGRADO: STAR INVENTORY (DENTRO DA TELEMETRIA) -->
+            <!-- MÓDULO INTEGRADO: STAR INVENTORY (OCR 60FPS + FREIGHT MANAGER AUTO-SWEEP) -->
             <div id="si-inventory-section" class="si-shell" style="padding-bottom: 0; margin-top: 4px;">
               <!-- CABEÇALHO MOBIGLAS STAR INVENTORY -->
               <div class="mg-glass-panel">
@@ -1309,44 +1349,67 @@
                       <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" stroke-linejoin="round"/>
                       <path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>
                     </svg>
-                    <span class="mg-header-title">STAR INVENTORY</span>
-                    <span id="si-bridge-status" class="mg-header-sub">🔌 PRONTO PARA INTEGRAÇÃO</span>
+                    <span class="mg-header-title">STAR INVENTORY // OCR</span>
+                    <span id="si-bridge-status" class="mg-header-sub">🟢 INTEGRADO (EAC SAFE)</span>
                   </div>
+                  <span id="si-ocr-backend-badge" class="mil-stamp" style="font-size: 10px;">OCR: WinRT Nativo</span>
                   <span id="si-total-count" class="mil-stamp" style="font-size: 10.5px;">0 ITENS</span>
-                  <span id="si-total-value" class="mil-stamp" style="font-size: 10.5px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">0 aUEC</span>
+                  <span id="si-total-value" class="mil-stamp" style="font-size: 10.5px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">0 UNID.</span>
                 </div>
 
-                <div class="si-toolbar">
-                  <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 240px; flex-wrap: wrap;">
-                    <input type="text" id="si-search-input" class="form-input" placeholder="🔍 Pesquisar item, armadura, arma, localização..." style="flex: 1; min-width: 200px; font-size: 11.5px; padding: 6px 10px;" oninput="renderStarInventory()">
-                    <select id="si-location-filter" class="form-input" style="width: auto; font-size: 11px; padding: 6px 8px;" onchange="renderStarInventory()">
-                      <option value="all">📍 Todos os Locais</option>
-                      <option value="equipped">🧍 Equipado / Mochila</option>
-                      <option value="local">🏙️ Armazém Local (Estação)</option>
-                      <option value="ship">🛸 Carga da Nave</option>
-                    </select>
+                <!-- BARRA DO MOTOR OCR & AUTO-SWEEP STAR INVENTORY -->
+                <div class="si-scanner-control-bar">
+                  <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
+                    <button type="button" id="btn-si-autosweep" class="btn-glow" style="padding: 6px 13px; font-size: 11px;" onclick="siStartAutoSweep()" title="Deteta automaticamente ELEVATOR e WAREHOUSE, verifica alinhamento W/A/S/D, lê cada cartão e faz scroll até ao fim (Atalho: Ctrl+F12)">🚀 Auto-Sweep (<span id="si-scan-hk-lbl">CTRL+F12</span>)</button>
+                    <button type="button" id="btn-si-hover" class="btn-secondary" style="padding: 6px 11px; font-size: 11px; border-color: rgba(72,220,255,0.5); color: var(--sc-cyan);" onclick="siStartHoverScan()" title="Passa o rato sobre qualquer item no inventário do Star Citizen para ler o tooltip em tempo real">🖱️ Modo Rato</button>
+                    <button type="button" id="btn-si-stop" class="btn-secondary hidden" style="padding: 6px 11px; font-size: 11px; border-color: rgba(255,59,92,0.75); color: #ff8fa3;" onclick="siStopScan()">⏹️ Parar Scan</button>
+                    <button type="button" id="btn-si-overlay" class="btn-secondary" style="padding: 6px 10px; font-size: 11px;" onclick="siToggleOverlay()" title="Mostra/oculta a barra HUD transparente por cima do Star Citizen em Borderless (Atalho: Ctrl+F10)">🪟 HUD (<span id="si-ov-hk-lbl">CTRL+F10</span>)</button>
                   </div>
                   <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                    <button type="button" class="btn-glow" style="padding: 5px 11px; font-size: 11px;" onclick="toggleStarInventoryAddForm()">➕ Registar Item</button>
-                    <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px;" onclick="document.getElementById('si-import-file').click()" title="Importar inventário JSON do projeto Star Inventory">📥 Importar JSON</button>
-                    <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px;" onclick="exportStarInventoryJson()" title="Exportar inventário atual em JSON">📤 Exportar</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 10.5px; border-color: rgba(56,226,157,0.5); color: #6ee7b7;" onclick="siImportExternalFolder()" title="Importar o último scan diretamente da pasta Downloads\star inventory\exports">📂 Sincronizar Pasta</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="toggleStarInventoryAddForm()">➕ Manual</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="document.getElementById('si-import-file').click()" title="Importar ficheiro JSON de inventário">📥 JSON</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 9px; font-size: 10.5px;" onclick="exportStarInventoryJson()" title="Exportar inventário atual em JSON">📤 Exportar</button>
+                    <button type="button" class="btn-secondary" style="padding: 5px 8px; font-size: 10.5px; color: var(--neon-red);" onclick="siClearAllItems()" title="Limpar lista de itens">🗑️</button>
                     <input type="file" id="si-import-file" accept=".json" style="display:none;" onchange="importStarInventoryJson(this)">
                   </div>
                 </div>
 
+                <!-- BANNER DE ESTADO & ALINHAMENTO W/A/S/D -->
+                <div id="si-scanner-status-banner" class="si-scanner-status-banner">
+                  📦 Star Inventory OCR integrado (captura passiva 100% segura com EAC). Abre o Freight Manager em Borderless e prime <strong>CTRL+F12</strong> ou clica em <strong>Auto-Sweep</strong>.
+                </div>
+
+                <div class="si-toolbar" style="margin-top: 10px;">
+                  <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 240px; flex-wrap: wrap;">
+                    <input type="text" id="si-search-input" class="form-input" placeholder="🔍 Pesquisar item, armadura, arma, envelope, zona..." style="flex: 1; min-width: 200px; font-size: 11.5px; padding: 6px 10px;" oninput="renderStarInventory()">
+                    <select id="si-location-filter" class="form-input" style="width: auto; font-size: 11px; padding: 6px 8px;" onchange="renderStarInventory()">
+                      <option value="all">📍 Todas as Zonas</option>
+                      <option value="WAREHOUSE">🏙️ Warehouse (Armazém)</option>
+                      <option value="ELEVATOR">🟨 Freight Elevator</option>
+                      <option value="EQUIPPED">🧍 Equipado / Mochila</option>
+                      <option value="SHIP">🛸 Carga da Nave</option>
+                    </select>
+                    <label class="sc-inline-toggle" style="font-size: 10.5px; padding: 4px 8px; background: rgba(6,15,24,0.7); border: 1px solid rgba(56,226,157,0.3); border-radius: 5px;">
+                      <input type="checkbox" id="si-only-registered" onchange="renderStarInventory()">
+                      <span>Só [R] Registados</span>
+                    </label>
+                  </div>
+                </div>
+
                 <!-- FILTROS DE CATEGORIA -->
-                <div class="si-cat-pills" id="si-cat-pills" style="margin-top: 10px;">
+                <div class="si-cat-pills" id="si-cat-pills" style="margin-top: 9px;">
                   <button type="button" class="si-cat-pill active" onclick="setStarInventoryCategory('all', this)">Todos</button>
                   <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('armor', this)">🛡️ Armaduras</button>
                   <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('weapon', this)">🔫 Armas FPS</button>
                   <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ammo', this)">🎯 Munições</button>
-                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('medical', this)">💉 Médico / MedPens</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('medical', this)">💉 Médico / Consumíveis</button>
                   <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('ship_part', this)">⚙️ Componentes Nave</button>
-                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('cargo', this)">📦 Carga / Loot</button>
+                  <button type="button" class="si-cat-pill" onclick="setStarInventoryCategory('cargo', this)">📦 Carga / Flair / Loot</button>
                 </div>
 
                 <!-- FORMULÁRIO RÁPIDO PARA REGISTAR ITEM MANUALMENTE -->
-                <div id="si-add-form" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(6, 15, 24, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); display: grid; grid-template-columns: 1.5fr 1fr 1fr 75px 95px auto; gap: 8px; align-items: center;">
+                <div id="si-add-form" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(6, 15, 24, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); display: none; grid-template-columns: 1.5fr 1fr 1fr 75px 95px auto; gap: 8px; align-items: center;">
                   <input type="text" id="si-new-name" class="form-input" placeholder="Nome do item (ex: P4-AR, MedPen, ADP Core...)" style="font-size: 11px; padding: 5px 8px;">
                   <select id="si-new-cat" class="form-input" style="font-size: 11px; padding: 5px 8px;">
                     <option value="armor">🛡️ Armadura</option>
@@ -1357,9 +1420,10 @@
                     <option value="cargo">📦 Carga / Loot</option>
                   </select>
                   <select id="si-new-loc" class="form-input" style="font-size: 11px; padding: 5px 8px;">
-                    <option value="equipped">🧍 Equipado / Mochila</option>
-                    <option value="local">🏙️ Armazém Local</option>
-                    <option value="ship">🛸 Carga da Nave</option>
+                    <option value="WAREHOUSE">🏙️ Warehouse</option>
+                    <option value="ELEVATOR">🟨 Elevator</option>
+                    <option value="EQUIPPED">🧍 Equipado</option>
+                    <option value="SHIP">🛸 Nave</option>
                   </select>
                   <input type="number" id="si-new-qty" class="form-input" value="1" min="1" placeholder="Qtd" style="font-size: 11px; padding: 5px 8px;" title="Quantidade">
                   <input type="number" id="si-new-val" class="form-input" value="0" min="0" placeholder="aUEC" style="font-size: 11px; padding: 5px 8px;" title="Valor unitário (aUEC)">
@@ -1367,36 +1431,40 @@
                 </div>
               </div>
 
-              <!-- CORPO PRINCIPAL: SLOTS DO PILOTO (ESQ) + GRELA DE ITENS STAR INVENTORY (DIR) -->
+              <!-- CORPO PRINCIPAL: SLOTS DO PILOTO + INFO SCANNER (ESQ) + GALERIA DE ITENS STAR INVENTORY (DIR) -->
               <div class="si-main-grid">
-                <!-- EQUIPAMENTO DO PILOTO / SLOTS -->
+                <!-- EQUIPAMENTO DO PILOTO / SLOTS & ATALHOS -->
                 <div class="mg-glass-panel">
                   <div class="mg-header-bar">
                     <div class="mg-header-pill">
-                      <span class="mg-header-title" style="font-size: 12px;">LOADOUT // PILOTO</span>
+                      <span class="mg-header-title" style="font-size: 12px;">LOADOUT &amp; CONTROLO</span>
                     </div>
                   </div>
                   <div class="si-slots-list" id="si-loadout-slots">
-                    <div class="si-slot-card"><span class="si-slot-label">Capacete</span><span class="si-slot-item empty" data-slot="helmet">Aguardando Star Inventory</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Core / Peito</span><span class="si-slot-item empty" data-slot="core">Aguardando Star Inventory</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Braços</span><span class="si-slot-item empty" data-slot="arms">Aguardando Star Inventory</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Pernas</span><span class="si-slot-item empty" data-slot="legs">Aguardando Star Inventory</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Mochila</span><span class="si-slot-item empty" data-slot="backpack">Aguardando Star Inventory</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Arma Primária 1</span><span class="si-slot-item empty" data-slot="primary1">Aguardando Star Inventory</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Arma Primária 2</span><span class="si-slot-item empty" data-slot="primary2">Aguardando Star Inventory</span></div>
-                    <div class="si-slot-card"><span class="si-slot-label">Pistola / Multi-Tool</span><span class="si-slot-item empty" data-slot="sidearm">Aguardando Star Inventory</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Capacete</span><span class="si-slot-item empty" data-slot="helmet">—</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Core / Peito</span><span class="si-slot-item empty" data-slot="core">—</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Braços</span><span class="si-slot-item empty" data-slot="arms">—</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Pernas</span><span class="si-slot-item empty" data-slot="legs">—</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Mochila</span><span class="si-slot-item empty" data-slot="backpack">—</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Arma Primária 1</span><span class="si-slot-item empty" data-slot="primary1">—</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Arma Primária 2</span><span class="si-slot-item empty" data-slot="primary2">—</span></div>
+                    <div class="si-slot-card"><span class="si-slot-label">Pistola / Multi-Tool</span><span class="si-slot-item empty" data-slot="sidearm">—</span></div>
                   </div>
-                  <div style="margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(72, 220, 255, 0.06); border: 1px solid rgba(72, 220, 255, 0.2); font-size: 10.5px; color: var(--text-secondary); line-height: 1.45;">
-                    <strong style="color: var(--sc-cyan);">🔗 Ponte Star Inventory pronta:</strong> quando adicionares o projeto <em>Star Inventory</em>, os teus itens, slots equipados e armazéns sincronizam diretamente neste painel (via <code>window.StarInventoryBridge</code> / JSON).
+                  <div style="margin-top: 10px; padding: 9px 11px; border-radius: 8px; background: rgba(72, 220, 255, 0.06); border: 1px solid rgba(72, 220, 255, 0.22); font-size: 10.5px; color: var(--text-secondary); line-height: 1.5;">
+                    <div style="color: var(--sc-cyan); font-weight: 700; margin-bottom: 4px;">⚡ Star Inventory Integrado:</div>
+                    • <strong>Borderless Windowed</strong> no Star Citizen<br>
+                    • <strong>CTRL+F10</strong>: Mostrar / Ocultar HUD sobre o jogo<br>
+                    • <strong>CTRL+F12</strong>: Iniciar / Parar Auto-Sweep (Elevator + Warehouse)<br>
+                    • Captura 100% passiva (zero leitura de memória / EAC Safe)
                   </div>
                 </div>
 
-                <!-- INVENTÁRIO & ARMAZÉNS -->
+                <!-- GALERIA DE ITENS & ARMAZÉNS (COM MINIATURAS OCR) -->
                 <div class="mg-glass-panel">
                   <div class="mg-header-bar">
                     <div class="mg-header-pill">
                       <span class="mg-header-title" style="font-size: 12px;">ITENS &amp; ARMAZÉM</span>
-                      <span id="si-filter-summary" class="mg-header-sub">TODOS OS LOCAIS</span>
+                      <span id="si-filter-summary" class="mg-header-sub">TODAS AS ZONAS</span>
                     </div>
                   </div>
                   <div id="si-items-grid" class="si-items-grid"></div>
@@ -1408,121 +1476,130 @@
         </div>
 
         <!-- ================================================================ -->
-        <!-- TAB 07: LUZES RGB & AMBILIGHT (RAZER CHROMA + PHILIPS EVNIA + REGRAS) -->
+        <!-- TAB 05: ESTÚDIO DE LUZES RGB & AMBILIGHT (v6.5)                  -->
         <!-- ================================================================ -->
         <div id="tab-lighting" class="tab-content">
-          <div class="sc-lighting-shell">
+          <div class="sc-lighting-shell lt-studio-shell">
 
-            <!-- BARRA RÁPIDA DE TESTE DE EFEITOS REATIVOS -->
-            <div class="glass-panel hud-brackets" style="padding: 10px 14px;">
-              <div class="sc-sim-bar">
-                <span style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">💡 TESTAR LUZES COM SIMULAÇÃO:</span>
-                <button type="button" class="x56-preset-chip" style="border-color: rgba(255,0,34,0.6); color: #ff6b81;" onclick="simulateScTelemetry('player_damage')">🩸 Dano Pessoal</button>
-                <button type="button" class="x56-preset-chip" style="border-color: rgba(255,59,0,0.6); color: #ff9466;" onclick="simulateScTelemetry('vehicle_damage')">💥 Dano Nave</button>
-                <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('missile_warning')">🚀 Alerta Míssil</button>
-                <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('quantum')">🌌 Quantum</button>
-                <button type="button" class="x56-preset-chip" style="border-color: rgba(57,255,20,0.5); color: #86efac;" onclick="simulateScTelemetry('radiation')">☢️ Radiação</button>
-                <button type="button" class="x56-preset-chip" style="border-color: rgba(56,226,157,0.55); color: var(--mil-green);" onclick="simulateScTelemetry('normal')">✅ Normal</button>
-                <button type="button" class="btn-secondary" style="margin-left: auto; padding: 3px 9px; font-size: 10.5px;" onclick="switchTab('telemetry')">📡 Ver Telemetria SC</button>
-              </div>
-            </div>
-
-            <!-- BARRA DE MONITORES DETETADOS (OCULTA AMBILIGHT SE MONITOR NÃO TIVER AMBIENT LIGHT) -->
-            <div id="sc-detected-monitors-bar" class="sc-detected-monitors-bar">
-              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                <span style="color: var(--sc-cyan); font-weight: 700;">🖥️ MONITORES DETETADOS:</span>
-                <div id="sc-detected-monitors-chips" style="display: flex; gap: 6px; flex-wrap: wrap;">
-                  <span class="sc-hw-chip">A detetar monitores...</span>
-                </div>
-              </div>
-              <div style="display: flex; align-items: center; gap: 6px;">
-                <button type="button" id="btn-show-manual-ambilight" class="btn-secondary hidden" style="padding: 3px 8px; font-size: 10px;" onclick="toggleManualAmbilightReveal()">➕ Configurar Ambilight LAN/Hue</button>
-                <button type="button" class="btn-secondary" style="padding: 3px 8px; font-size: 10px;" onclick="rescanAmbilight(); reconnectRazer();" title="Re-detetar monitores e teclados Razer">🔄 Re-detetar Hardware</button>
-              </div>
-            </div>
-
-            <!-- VERIFICADOR DE PROGRAMAS A CONTROLAR LUZES NO PC (TECLADOS, JOYSTICKS/HOTAS & MONITORES) -->
-            <div id="sc-rgb-scanner-panel" class="glass-panel hud-brackets sc-rgb-scanner-panel">
-              <div class="sc-panel-top-row">
+            <!-- HERO COMMAND BAR: TEMA GLOBAL + SIMULADOR + MONITORES DETETADOS -->
+            <div class="glass-panel hud-brackets lt-hero-panel">
+              <div class="lt-hero-top">
                 <div>
-                  <div class="deck-section-title" style="margin: 0; font-size: 13px;">🔍 Verificador de Conflitos RGB no PC (Teclados, Joysticks/HOTAS &amp; Monitores)</div>
-                  <div id="sc-rgb-scanner-sub" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">
-                    Deteta processos, serviços do Windows e a Iluminação Dinâmica do Windows 11 que estejam a controlar as luzes para os poderes desativar.
+                  <div class="deck-section-title" style="margin: 0; font-size: 14.5px;">✨ Estúdio de Luzes RGB, Periféricos Razer &amp; Philips Ambilight</div>
+                  <div style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
+                    Controlo unificado em tempo real sobre Teclados, Ratos, Tapetes Razer (USB HID 90-byte), Monitor Philips Evnia Ambilight e Logitech X56.
                   </div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                  <span id="sc-rgb-admin-pill" class="sc-status-pill">🛡️ ADMIN</span>
-                  <button type="button" class="btn-glow" style="padding: 4px 10px; font-size: 10.5px;" onclick="scanRgbConflicts(false)" title="Varrer processos, serviços Windows e registo para descobrir o que controla as luzes">🔍 Verificar PC Agora</button>
-                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="forceRazerDirectUsbMode()" title="Força protocolo USB HID Direto Razer 90-byte (sobrepõe apps externas)">🔌 USB Direto Razer</button>
-                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="openWinLightingSettings()" title="Abrir Definições ➔ Personalização ➔ Iluminação Dinâmica do Windows 11">⚙️ Win11 Luzes</button>
-                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="copyRgbConflictsReport()" title="Copiar relatório completo dos programas RGB detetados">📋 Copiar</button>
+                <div class="lt-hero-actions">
+                  <label class="sc-inline-toggle master" title="Liga ou desliga as reações automáticas de dano, escudos, mísseis e quantum">
+                    <input type="checkbox" id="chk-reactive-master" checked onchange="onReactiveMasterToggle(this.checked)">
+                    <span>⚡ Reativo Ativo</span>
+                  </label>
+                  <span id="reactive-active-rule-badge" class="mil-stamp" style="color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">Ativa: Modo Manual</span>
+                  <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 10.5px;" onclick="rescanAmbilight(); reconnectRazer(); rescanX56Rgb();" title="Re-detetar todo o hardware RGB &amp; Ambilight">🔄 Re-detetar Tudo</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 10.5px;" onclick="switchTab('telemetry')">📡 Telemetria</button>
                 </div>
               </div>
 
-              <!-- Resumo rápido por categoria de hardware -->
-              <div class="sc-rgb-scope-bar">
-                <div id="sc-scope-kb" class="sc-scope-pill ok">⌨️ Teclados &amp; Tapetes: A verificar...</div>
-                <div id="sc-scope-joy" class="sc-scope-pill ok">🕹️ Joysticks / HOTAS (X56 / Warthog): A verificar...</div>
-                <div id="sc-scope-mon" class="sc-scope-pill ok">🖥️ Monitores Ambilight: A verificar...</div>
-                <span id="sc-rgb-scan-time" style="margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--text-dim);">—</span>
+              <!-- BARRA DE TEMA GLOBAL (SINCRONIZA RAZER + AMBILIGHT + X56 EM 1 CLIQUE) + SIMULAÇÃO -->
+              <div class="lt-quick-deck">
+                <div class="lt-theme-group">
+                  <span class="lt-deck-lbl">🎨 SYNC GLOBAL:</span>
+                  <button type="button" class="lt-swatch-btn" onclick="applyGlobalLightTheme('#00D2FF','#0044AA','UEE Cyan')" title="Aplicar UEE Cyan a Razer, Ambilight e X56"><span class="lt-swatch-dot" style="background:#00D2FF;box-shadow:0 0 8px #00D2FF;"></span>UEE Cyan</button>
+                  <button type="button" class="lt-swatch-btn" onclick="applyGlobalLightTheme('#FF1E2D','#660011','Aegis Combat')" title="Aplicar Aegis Combat Red a todos"><span class="lt-swatch-dot" style="background:#FF1E2D;box-shadow:0 0 8px #FF1E2D;"></span>Aegis Red</button>
+                  <button type="button" class="lt-swatch-btn" onclick="applyGlobalLightTheme('#FF9900','#552200','Drake Amber')" title="Aplicar Drake Amber a todos"><span class="lt-swatch-dot" style="background:#FF9900;box-shadow:0 0 8px #FF9900;"></span>Drake</button>
+                  <button type="button" class="lt-swatch-btn" onclick="applyGlobalLightTheme('#00E676','#004D26','Anvil Green')" title="Aplicar Anvil Green a todos"><span class="lt-swatch-dot" style="background:#00E676;box-shadow:0 0 8px #00E676;"></span>Anvil</button>
+                  <button type="button" class="lt-swatch-btn" onclick="applyGlobalLightTheme('#A855F7','#2E1065','Quantum')" title="Aplicar Quantum Violet a todos"><span class="lt-swatch-dot" style="background:#A855F7;box-shadow:0 0 8px #A855F7;"></span>Quantum</button>
+                  <button type="button" class="lt-swatch-btn" onclick="applyGlobalLightTheme('#FFFFFF','#446688','Origin Ice')" title="Aplicar Origin White a todos"><span class="lt-swatch-dot" style="background:#FFFFFF;box-shadow:0 0 8px #FFFFFF;"></span>Origin</button>
+                  <button type="button" class="lt-swatch-btn stealth" onclick="applyGlobalLightTheme('#000000','#000000','Stealth Off',0)" title="Apagar todas as luzes (Modo Stealth)">🌑 Off</button>
+                </div>
+
+                <div class="lt-sim-group">
+                  <span class="lt-deck-lbl">🧪 TESTAR:</span>
+                  <button type="button" class="x56-preset-chip" style="border-color: rgba(255,0,34,0.6); color: #ff6b81;" onclick="simulateScTelemetry('player_damage')">🩸 Pessoal</button>
+                  <button type="button" class="x56-preset-chip" style="border-color: rgba(255,59,0,0.6); color: #ff9466;" onclick="simulateScTelemetry('vehicle_damage')">💥 Nave</button>
+                  <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('missile_warning')">🚀 Míssil</button>
+                  <button type="button" class="x56-preset-chip fx" onclick="simulateScTelemetry('quantum')">🌌 Quantum</button>
+                  <button type="button" class="x56-preset-chip" style="border-color: rgba(57,255,20,0.5); color: #86efac;" onclick="simulateScTelemetry('radiation')">☢️ Radiação</button>
+                  <button type="button" class="x56-preset-chip" style="border-color: rgba(56,226,157,0.55); color: var(--mil-green);" onclick="simulateScTelemetry('normal')">✅ Normal</button>
+                </div>
               </div>
 
-              <!-- Mensagem de feedback de ação (Parar / Desativar) -->
-              <div id="sc-rgb-scanner-feedback" class="sc-rgb-feedback hidden"></div>
-
-              <!-- Lista detalhada de programas / serviços encontrados -->
-              <div id="sc-rgb-conflicts-list" class="sc-rgb-conflicts-cards">
-                <div class="sc-rgb-clear-card">🔍 A verificar processos e serviços de controlo de luzes no computador...</div>
+              <!-- HARDWARE & MONITORES DETETADOS -->
+              <div id="sc-detected-monitors-bar" class="lt-monitors-strip">
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <span style="color: var(--sc-cyan); font-weight: 700;">🖥️ MONITORES:</span>
+                  <div id="sc-detected-monitors-chips" style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <span class="sc-hw-chip">A detetar monitores...</span>
+                  </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px;">
+                  <button type="button" id="btn-show-manual-ambilight" class="btn-secondary hidden" style="padding: 3px 8px; font-size: 10px;" onclick="toggleManualAmbilightReveal()">➕ Configurar Ambilight LAN/Hue</button>
+                  <button type="button" class="btn-secondary" style="padding: 3px 8px; font-size: 10px;" onclick="scanRgbConflicts(false); scrollToRgbScanner();">🔍 Conflitos PC</button>
+                </div>
               </div>
             </div>
 
-            <!-- SECÇÃO 2: HARDWARE RGB — RAZER CHROMA + MONITOR PHILIPS AMBILIGHT -->
-            <div id="sc-hw-lighting-grid" class="sc-hw-lighting-grid">
+            <!-- SECÇÃO 1: HARDWARE STUDIO CARDS — RAZER CHROMA + MONITOR PHILIPS AMBILIGHT -->
+            <div id="sc-hw-lighting-grid" class="sc-hw-lighting-grid lt-cards-grid">
 
-              <!-- CARD A: TECLADO RAZER CHROMA (UNIVERSAL: SYNAPSE 3/4 + HID LAMPARRAY + USB + OPENRGB) -->
-              <div id="card-razer-chroma" class="glass-panel hud-brackets sc-hw-card">
-                <div class="sc-panel-top-row">
-                  <div>
-                    <div class="deck-section-title" style="margin: 0; font-size: 13px;">⌨️ Teclados Razer Chroma (Suporte Universal)</div>
-                    <div id="razer-status-msg" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">A procurar teclados Razer (Synapse 3/4 / USB HID LampArray / USB Direto)...</div>
+              <!-- CARD A: RAZER CHROMA STUDIO (TECLADOS, RATOS NAGA X & TAPETES FIREFLY/GOLIATHUS) -->
+              <div id="card-razer-chroma" class="glass-panel hud-brackets sc-hw-card lt-device-card razer-theme">
+                <div class="lt-card-head">
+                  <div class="lt-card-title-wrap">
+                    <div class="lt-device-icon razer">⌨️</div>
+                    <div>
+                      <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">Razer Chroma Studio</div>
+                      <div id="razer-status-msg" class="lt-card-sub">A procurar teclados, ratos e tapetes Razer (USB HID Direto)...</div>
+                    </div>
                   </div>
                   <span id="razer-status-pill" class="sc-status-pill offline">● OFFLINE</span>
                 </div>
 
                 <!-- Dispositivos Razer detetados via USB -->
-                <div id="razer-detected-hw-bar" style="display: flex; gap: 5px; flex-wrap: wrap; align-items: center;"></div>
+                <div id="razer-detected-hw-bar" class="lt-hw-chips-row"></div>
 
-                <!-- Visual mini-preview do teclado Razer -->
-                <div class="razer-preview-strip" id="razer-preview-strip">
-                  <span id="razer-active-rule-lbl" style="font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: #fff; text-shadow: 0 1px 4px #000;">Modo: Manual</span>
-                  <span id="razer-layout-hint-lbl" style="font-family: var(--font-mono); font-size: 9.5px; color: rgba(255,255,255,0.85);">F1–F12: Primária (Vida/Casco) • 1–0: Secundária (Escudos/O₂)</span>
+                <!-- Visual mini-preview do teclado / tira Razer -->
+                <div class="razer-preview-strip lt-razer-stage" id="razer-preview-strip">
+                  <div class="lt-razer-stage-top">
+                    <span id="razer-active-rule-lbl" style="font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,0.85);">Modo: Manual</span>
+                    <span id="razer-layout-hint-lbl" style="font-family: var(--font-mono); font-size: 9.5px; color: rgba(255,255,255,0.88); text-shadow: 0 1px 4px rgba(0,0,0,0.8);">F1–F12: Vida/Casco • 1–0: Escudos/O₂</span>
+                  </div>
+                  <div class="lt-fkeys-bar" aria-hidden="true">
+                    <span>F1</span><span>F2</span><span>F3</span><span>F4</span><span>F5</span><span>F6</span><span>F7</span><span>F8</span><span>F9</span><span>F10</span><span>F11</span><span>F12</span>
+                  </div>
                 </div>
 
-                <div class="sc-hw-controls-grid">
+                <!-- Toggles & Quick Colors -->
+                <div class="lt-toggle-strip">
                   <label class="sc-inline-toggle">
                     <input type="checkbox" id="chk-razer-enabled" checked onchange="sendRazerSettings(true)">
-                    <span>Ativar Razer Chroma</span>
+                    <span>Ativar Razer</span>
                   </label>
                   <label class="sc-inline-toggle">
                     <input type="checkbox" id="chk-razer-sync-all" checked onchange="sendRazerSettings(true)">
-                    <span>Sincronizar Keypad/Rato/Headset/Tapete</span>
+                    <span>Sync Rato / Tapete / Keypad</span>
                   </label>
                 </div>
 
-                <div class="form-group" style="margin: 0;">
-                  <label>Motor / Protocolo Razer (USB HID Direto prioritário — sobrepõe outras apps):</label>
-                  <select id="sel-razer-mode" class="form-input" style="font-size: 11px; padding: 4px 8px;" onchange="sendRazerSettings(true)">
-                    <option value="razer_usb" selected>🛠️ USB HID Direto Razer 90-byte (Recomendado — Per-Key + Tapete + Sem Synapse!)</option>
-                    <option value="auto">🔄 Automático (USB Direto Razer ➔ LampArray ➔ Synapse ➔ OpenRGB)</option>
-                    <option value="hid_lamparray">🔌 USB HID Direto Universal (Razer 90-byte + LampArray)</option>
-                    <option value="synapse">⚡ Razer Synapse 3/4 Chroma SDK (Per-Key + Periféricos)</option>
-                    <option value="openrgb">🌈 OpenRGB SDK Local (127.0.0.1:6742)</option>
-                  </select>
+                <div class="lt-quick-swatches">
+                  <button type="button" class="rgb-mini-dot" style="background:#00D2FF;" onclick="applyQuickRazerColor('#00D2FF','#0044AA')" title="UEE Cyan"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#FF1E2D;" onclick="applyQuickRazerColor('#FF1E2D','#550011')" title="Aegis Red"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#FF9900;" onclick="applyQuickRazerColor('#FF9900','#552200')" title="Drake Amber"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#00E676;" onclick="applyQuickRazerColor('#00E676','#004422')" title="Razer Green"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#A855F7;" onclick="applyQuickRazerColor('#A855F7','#2E1065')" title="Quantum Violet"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#FFFFFF;" onclick="applyQuickRazerColor('#FFFFFF','#336699')" title="Branco Puro"></button>
+                  <div class="lt-color-pair">
+                    <input type="color" id="inp-razer-color" class="x56-color-input" value="#00D2FF" oninput="sendRazerSettings(false)" title="Cor Primária">
+                    <input type="color" id="inp-razer-sec" class="x56-color-input" value="#0044AA" oninput="sendRazerSettings(false)" title="Cor Secundária">
+                    <span id="lbl-razer-hex" style="font-family: var(--font-mono); font-size: 11px; color: var(--sc-cyan); font-weight: 700;">#00D2FF</span>
+                  </div>
                 </div>
 
+                <!-- Estilo & Protocolo -->
                 <div class="sc-hw-controls-grid">
-                  <div class="form-group">
-                    <label>Estilo / Modo de Luz Manual:</label>
+                  <div class="lt-field-box">
+                    <label>Estilo de Iluminação</label>
                     <select id="sel-razer-style" class="form-input" onchange="sendRazerSettings(true)">
                       <option value="health_bar_fkeys">❤️ Barra Vida/Escudos (F1–F12 + 1–0)</option>
                       <option value="solid">🎨 Cor Fixa (Sólida)</option>
@@ -1537,142 +1614,180 @@
                       <option value="rainbow_nebula">🌈 Nebulosa RGB</option>
                     </select>
                   </div>
-                  <div class="form-group">
-                    <label>Cores (Primária / Secundária):</label>
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                      <input type="color" id="inp-razer-color" class="x56-color-input" value="#00D2FF" oninput="sendRazerSettings(false)">
-                      <input type="color" id="inp-razer-sec" class="x56-color-input" value="#0044AA" oninput="sendRazerSettings(false)">
-                      <span id="lbl-razer-hex" style="font-family: var(--font-mono); font-size: 11px; color: var(--sc-cyan);">#00D2FF</span>
-                    </div>
+                  <div class="lt-field-box">
+                    <label>Motor / Protocolo USB</label>
+                    <select id="sel-razer-mode" class="form-input" onchange="sendRazerSettings(true)">
+                      <option value="razer_usb" selected>🛠️ USB HID Direto 90-byte (Recomendado)</option>
+                      <option value="auto">🔄 Auto (USB ➔ LampArray ➔ Synapse)</option>
+                      <option value="hid_lamparray">🔌 USB HID Universal (90B + LampArray)</option>
+                      <option value="synapse">⚡ Razer Synapse 3/4 Chroma SDK</option>
+                      <option value="openrgb">🌈 OpenRGB SDK (127.0.0.1:6742)</option>
+                    </select>
                   </div>
                 </div>
 
+                <!-- Brilho & Velocidade -->
                 <div class="sc-hw-controls-grid">
-                  <div class="form-group">
-                    <label>Brilho: <strong id="lbl-razer-br" style="color: #fff;">85%</strong></label>
+                  <div class="lt-slider-box">
+                    <div class="lt-slider-hdr"><span>BRILHO</span><strong id="lbl-razer-br">85%</strong></div>
                     <input type="range" id="sl-razer-br" min="0" max="100" value="85" oninput="sendRazerSettings(false)">
                   </div>
-                  <div class="form-group">
-                    <label>Velocidade: <strong id="lbl-razer-spd" style="color: #fff;">5</strong></label>
+                  <div class="lt-slider-box">
+                    <div class="lt-slider-hdr"><span>VELOCIDADE</span><strong id="lbl-razer-spd">5</strong></div>
                     <input type="range" id="sl-razer-spd" min="1" max="10" value="5" oninput="sendRazerSettings(false)">
                   </div>
                 </div>
 
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <span style="font-size: 10.5px; color: var(--text-dim);">USB HID Direto (Modo Admin): funciona sem Synapse e sobrepõe Wallpaper Engine / Synapse em tempo real.</span>
+                <div class="lt-card-footer">
+                  <span style="font-size: 10px; color: var(--text-dim);">USB HID Direto: suporta Per-Key, Firefly V2 (19 LEDs), Goliathus &amp; Naga X sem Synapse.</span>
                   <div style="display: flex; gap: 6px;">
                     <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="reconnectRazer()">🔄 Reconectar</button>
-                    <button type="button" class="btn-glow" style="padding: 4px 12px; font-size: 11px;" onclick="sendRazerSettings(true, true)">▶ Aplicar</button>
+                    <button type="button" class="btn-glow" style="padding: 4px 13px; font-size: 11px;" onclick="sendRazerSettings(true, true)">▶ Aplicar</button>
                   </div>
                 </div>
               </div>
 
-              <!-- CARD B: MONITOR PHILIPS AMBILIGHT / AMBIGLOW -->
-              <div id="card-philips-ambilight" class="glass-panel hud-brackets sc-hw-card">
-                <div class="sc-panel-top-row">
-                  <div>
-                    <div class="deck-section-title" style="margin: 0; font-size: 13px;">🖥️ Monitor Philips Ambilight / Ambiglow</div>
-                    <div id="ambilight-status-msg" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">A procurar Monitor Philips USB HID LampArray / JointSpace / Hue / OpenRGB...</div>
+              <!-- CARD B: MONITOR PHILIPS AMBILIGHT / AMBIGLOW STUDIO -->
+              <div id="card-philips-ambilight" class="glass-panel hud-brackets sc-hw-card lt-device-card ambi-theme">
+                <div class="lt-card-head">
+                  <div class="lt-card-title-wrap">
+                    <div class="lt-device-icon ambi">🖥️</div>
+                    <div>
+                      <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">Philips Ambilight / Ambiglow</div>
+                      <div id="ambilight-status-msg" class="lt-card-sub">A procurar Monitor Philips USB HID LampArray / JointSpace / Hue...</div>
+                    </div>
                   </div>
                   <span id="ambilight-status-pill" class="sc-status-pill offline">● OFFLINE</span>
                 </div>
 
-                <!-- Pré-visualização de halo Ambilight 4 zonas -->
-                <div id="ambilight-preview-bezel" class="ambilight-preview-bezel">
-                  <div class="ambilight-preview-screen">
-                    <span id="ambilight-active-rule-lbl" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan); font-weight: 700;">Philips Ambiglow • Manual</span>
-                    <span id="ambilight-backend-lbl" style="font-family: var(--font-mono); font-size: 9.5px; color: var(--text-dim);">Modo: Automático</span>
+                <!-- Pré-visualização realista de monitor com halo perimetral 4 zonas -->
+                <div class="lt-monitor-stage">
+                  <div id="ambilight-preview-bezel" class="ambilight-preview-bezel lt-ambi-bezel">
+                    <div class="ambilight-preview-screen lt-ambi-screen">
+                      <span id="ambilight-active-rule-lbl" style="font-family: var(--font-mono); font-size: 11px; color: var(--sc-cyan); font-weight: 700;">Philips Ambiglow • Manual</span>
+                      <span id="ambilight-backend-lbl" style="font-family: var(--font-mono); font-size: 9.5px; color: var(--text-dim);">Modo: Automático</span>
+                    </div>
                   </div>
+                  <div class="lt-monitor-stand" aria-hidden="true"></div>
                 </div>
 
-                <div class="sc-hw-controls-grid">
+                <div class="lt-toggle-strip">
                   <label class="sc-inline-toggle">
                     <input type="checkbox" id="chk-ambi-enabled" checked onchange="sendAmbilightSettings(true)">
                     <span>Ativar Philips Ambilight</span>
                   </label>
-                  <div class="form-group" style="margin: 0;">
-                    <select id="sel-ambi-mode" class="form-input" style="font-size: 11px; padding: 4px 8px;" onchange="onAmbilightModeUiChange(); sendAmbilightSettings(true)">
-                      <option value="auto">🔄 Automático (USB HID ➔ LAN ➔ OpenRGB)</option>
-                      <option value="hid_lamparray">🔌 Philips Evnia / Ambiglow USB (HID LampArray)</option>
-                      <option value="jointspace">🌐 Philips Ambilight LAN (JointSpace IP:1925)</option>
-                      <option value="hue_bridge">💡 Philips Hue Bridge (IP + API Key)</option>
-                      <option value="openrgb">🌈 OpenRGB SDK Local (127.0.0.1:6742)</option>
-                    </select>
-                  </div>
+                  <select id="sel-ambi-mode" class="form-input" style="font-size: 11px; padding: 3px 8px; width: auto; max-width: 245px;" onchange="onAmbilightModeUiChange(); sendAmbilightSettings(true)">
+                    <option value="auto">🔄 Auto (USB HID ➔ LAN ➔ OpenRGB)</option>
+                    <option value="hid_lamparray">🔌 Philips Evnia USB (LampArray)</option>
+                    <option value="jointspace">🌐 Ambilight LAN (JointSpace)</option>
+                    <option value="hue_bridge">💡 Philips Hue Bridge</option>
+                    <option value="openrgb">🌈 OpenRGB SDK (127.0.0.1:6742)</option>
+                  </select>
                 </div>
 
-                <!-- Campos opcionais LAN / Hue (visíveis quando JointSpace, Hue ou Auto) -->
+                <!-- Campos opcionais LAN / Hue (ocultados quando Evnia USB puro) -->
                 <div id="ambi-lan-row" class="sc-ambi-lan-row">
-                  <input type="text" id="inp-ambi-host" class="form-input" placeholder="IP Monitor/TV/Bridge (opcional, ex: 192.168.1.50)" style="flex: 1.4; min-width: 165px; font-size: 11px; padding: 4px 8px;" onchange="sendAmbilightSettings(true)">
-                  <input type="number" id="inp-ambi-port" class="form-input" value="1925" placeholder="Porta" style="width: 68px; font-size: 11px; padding: 4px 6px;" onchange="sendAmbilightSettings(true)" title="Porta JointSpace (1925)">
-                  <input type="text" id="inp-ambi-apikey" class="form-input" placeholder="Hue API Key (só p/ Hue)" style="flex: 1; min-width: 120px; font-size: 11px; padding: 4px 8px;" onchange="sendAmbilightSettings(true)">
-                  <input type="text" id="inp-ambi-group" class="form-input" value="1" placeholder="Grp" style="width: 46px; font-size: 11px; padding: 4px 6px;" onchange="sendAmbilightSettings(true)" title="ID do Grupo Hue (ex: 1)">
+                  <input type="text" id="inp-ambi-host" class="form-input" placeholder="IP Monitor/TV/Bridge (opcional)" style="flex: 1.4; min-width: 150px; font-size: 10.5px; padding: 4px 8px;" onchange="sendAmbilightSettings(true)">
+                  <input type="number" id="inp-ambi-port" class="form-input" value="1925" placeholder="Porta" style="width: 64px; font-size: 10.5px; padding: 4px 6px;" onchange="sendAmbilightSettings(true)" title="Porta JointSpace (1925)">
+                  <input type="text" id="inp-ambi-apikey" class="form-input" placeholder="Hue API Key" style="flex: 1; min-width: 110px; font-size: 10.5px; padding: 4px 8px;" onchange="sendAmbilightSettings(true)">
+                  <input type="text" id="inp-ambi-group" class="form-input" value="1" placeholder="Grp" style="width: 44px; font-size: 10.5px; padding: 4px 6px;" onchange="sendAmbilightSettings(true)" title="ID do Grupo Hue">
                 </div>
 
-                <div class="sc-hw-controls-grid">
-                  <div class="form-group">
-                    <label>Estilo / Modo de Luz Manual:</label>
-                    <select id="sel-ambi-style" class="form-input" onchange="sendAmbilightSettings(true)">
-                      <option value="solid">🎨 Halo Fixo (Cor Sólida)</option>
-                      <option value="breathing">🫁 Respirar Suave</option>
-                      <option value="damage_vignette">💥 Vinheta de Dano / Impacto</option>
-                      <option value="quantum_stars">🌌 Brilho Quantum Estrelado</option>
-                      <option value="wave">🌊 Onda Perimetral (4 Zonas)</option>
-                      <option value="radar_sweep">📡 Rotação Radar (4 Zonas)</option>
-                      <option value="reactor_flame">🔥 Chama Reator</option>
-                      <option value="health_bar_fkeys">❤️ Cor Dinâmica de Saúde/Casco</option>
-                      <option value="strobe">⚡ Alerta Strobe</option>
-                      <option value="police_emergency">🚨 Emergência Esquerda/Direita</option>
-                      <option value="rainbow_nebula">🌈 Nebulosa Perimetral RGB</option>
-                    </select>
-                  </div>
-                  <div class="form-group">
-                    <label>Cores Ambilight (Primária / Secundária):</label>
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                      <input type="color" id="inp-ambi-color" class="x56-color-input" value="#00D2FF" oninput="sendAmbilightSettings(false)">
-                      <input type="color" id="inp-ambi-sec" class="x56-color-input" value="#003388" oninput="sendAmbilightSettings(false)">
-                      <span id="lbl-ambi-hex" style="font-family: var(--font-mono); font-size: 11px; color: var(--sc-cyan);">#00D2FF</span>
-                    </div>
+                <div class="lt-quick-swatches">
+                  <button type="button" class="rgb-mini-dot" style="background:#00D2FF;" onclick="applyQuickAmbiColor('#00D2FF','#003388')" title="UEE Cyan"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#FF1E2D;" onclick="applyQuickAmbiColor('#FF1E2D','#550011')" title="Alerta Vermelho"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#FF9900;" onclick="applyQuickAmbiColor('#FF9900','#552200')" title="Âmbar Quente"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#00E676;" onclick="applyQuickAmbiColor('#00E676','#004422')" title="Verde Tático"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#A855F7;" onclick="applyQuickAmbiColor('#A855F7','#2E1065')" title="Quantum"></button>
+                  <button type="button" class="rgb-mini-dot" style="background:#FFFFFF;" onclick="applyQuickAmbiColor('#FFFFFF','#336699')" title="Branco Halo"></button>
+                  <div class="lt-color-pair">
+                    <input type="color" id="inp-ambi-color" class="x56-color-input" value="#00D2FF" oninput="sendAmbilightSettings(false)" title="Cor Primária Ambilight">
+                    <input type="color" id="inp-ambi-sec" class="x56-color-input" value="#003388" oninput="sendAmbilightSettings(false)" title="Cor Secundária Ambilight">
+                    <span id="lbl-ambi-hex" style="font-family: var(--font-mono); font-size: 11px; color: var(--sc-cyan); font-weight: 700;">#00D2FF</span>
                   </div>
                 </div>
 
+                <div class="lt-field-box">
+                  <label>Estilo / Modo de Halo Perimetral</label>
+                  <select id="sel-ambi-style" class="form-input" onchange="sendAmbilightSettings(true)">
+                    <option value="solid">🎨 Halo Fixo (Cor Sólida)</option>
+                    <option value="breathing">🫁 Respirar Suave</option>
+                    <option value="damage_vignette">💥 Vinheta de Dano / Impacto</option>
+                    <option value="quantum_stars">🌌 Brilho Quantum Estrelado</option>
+                    <option value="wave">🌊 Onda Perimetral (4 Zonas)</option>
+                    <option value="radar_sweep">📡 Rotação Radar (4 Zonas)</option>
+                    <option value="reactor_flame">🔥 Chama Reator</option>
+                    <option value="health_bar_fkeys">❤️ Cor Dinâmica de Saúde/Casco</option>
+                    <option value="strobe">⚡ Alerta Strobe</option>
+                    <option value="police_emergency">🚨 Emergência Esquerda/Direita</option>
+                    <option value="rainbow_nebula">🌈 Nebulosa Perimetral RGB</option>
+                  </select>
+                </div>
+
                 <div class="sc-hw-controls-grid">
-                  <div class="form-group">
-                    <label>Brilho: <strong id="lbl-ambi-br" style="color: #fff;">90%</strong></label>
+                  <div class="lt-slider-box">
+                    <div class="lt-slider-hdr"><span>BRILHO</span><strong id="lbl-ambi-br">90%</strong></div>
                     <input type="range" id="sl-ambi-br" min="0" max="100" value="90" oninput="sendAmbilightSettings(false)">
                   </div>
-                  <div class="form-group">
-                    <label>Velocidade: <strong id="lbl-ambi-spd" style="color: #fff;">5</strong></label>
+                  <div class="lt-slider-box">
+                    <div class="lt-slider-hdr"><span>VELOCIDADE</span><strong id="lbl-ambi-spd">5</strong></div>
                     <input type="range" id="sl-ambi-spd" min="1" max="10" value="5" oninput="sendAmbilightSettings(false)">
                   </div>
                 </div>
 
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <span style="font-size: 10.5px; color: var(--text-dim);">Evnia USB: liga cabo USB Upstream (desativa Windows Dynamic Lighting se conflituar).</span>
+                <div class="lt-card-footer">
+                  <span style="font-size: 10px; color: var(--text-dim);">Evnia USB: liga o cabo USB Upstream ao PC para controlo direto 4 zonas.</span>
                   <div style="display: flex; gap: 6px;">
                     <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 11px;" onclick="rescanAmbilight()">🔄 Escanear</button>
-                    <button type="button" class="btn-glow" style="padding: 4px 12px; font-size: 11px;" onclick="sendAmbilightSettings(true, true)">▶ Aplicar</button>
+                    <button type="button" class="btn-glow" style="padding: 4px 13px; font-size: 11px;" onclick="sendAmbilightSettings(true, true)">▶ Aplicar</button>
                   </div>
                 </div>
               </div>
 
             </div>
 
-            <!-- SECÇÃO 3: REGRAS DE ILUMINAÇÃO REATIVA PERSONALIZÁVEIS (DANOS PESSOAIS, VEÍCULOS, AVISOS, ETC.) -->
-            <div class="glass-panel hud-brackets sc-rules-panel">
-              <div class="sc-panel-top-row" style="margin-bottom: 10px;">
+            <!-- SECÇÃO 2: VERIFICADOR DE CONFLITOS RGB NO PC (COMPACTO & EXPANSÍVEL) -->
+            <div id="sc-rgb-scanner-panel" class="glass-panel hud-brackets sc-rgb-scanner-panel">
+              <div class="sc-panel-top-row">
                 <div>
-                  <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">🎨 Personalização de Luzes por Estado &amp; Danos (Pessoais / Veículos / Avisos)</div>
-                  <div style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
-                    Personaliza a cor, o estilo de luz, a velocidade, o brilho, o limiar (%) e em quais dispositivos cada evento dispara (ordenado por prioridade de cima para baixo).
+                  <div class="deck-section-title" style="margin: 0; font-size: 13px;">🔍 Verificador de Conflitos RGB no PC (Teclados, Joysticks/HOTAS &amp; Monitores)</div>
+                  <div id="sc-rgb-scanner-sub" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--text-secondary); margin-top: 2px;">
+                    Deteta programas, serviços do Windows e a Iluminação Dinâmica do Windows 11 que estejam a controlar as luzes para os poderes desativar.
                   </div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                  <label class="sc-inline-toggle master">
-                    <input type="checkbox" id="chk-reactive-master" checked onchange="onReactiveMasterToggle(this.checked)">
-                    <span>⚡ Luzes Reativas Ativas</span>
-                  </label>
-                  <span id="reactive-active-rule-badge" class="mil-stamp" style="color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">Ativa: Modo Manual</span>
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <span id="sc-rgb-admin-pill" class="sc-status-pill">🛡️ ADMIN</span>
+                  <button type="button" class="btn-glow" style="padding: 4px 10px; font-size: 10.5px;" onclick="scanRgbConflicts(false)">🔍 Verificar PC</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="forceRazerDirectUsbMode()">🔌 USB Direto</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="openWinLightingSettings()">⚙️ Win11 Luzes</button>
+                  <button type="button" class="btn-secondary" style="padding: 4px 9px; font-size: 10.5px;" onclick="copyRgbConflictsReport()">📋 Copiar</button>
+                </div>
+              </div>
+
+              <div class="sc-rgb-scope-bar">
+                <div id="sc-scope-kb" class="sc-scope-pill ok">⌨️ Teclados &amp; Tapetes: A verificar...</div>
+                <div id="sc-scope-joy" class="sc-scope-pill ok">🕹️ Joysticks / HOTAS: A verificar...</div>
+                <div id="sc-scope-mon" class="sc-scope-pill ok">🖥️ Monitores Ambilight: A verificar...</div>
+                <span id="sc-rgb-scan-time" style="margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--text-dim);">—</span>
+              </div>
+
+              <div id="sc-rgb-scanner-feedback" class="sc-rgb-feedback hidden"></div>
+
+              <div id="sc-rgb-conflicts-list" class="sc-rgb-conflicts-cards">
+                <div class="sc-rgb-clear-card">🔍 A verificar processos e serviços de controlo de luzes no computador...</div>
+              </div>
+            </div>
+
+            <!-- SECÇÃO 3: REGRAS DE ILUMINAÇÃO REATIVA PERSONALIZÁVEIS (DANOS PESSOAIS, VEÍCULOS, AVISOS, ETC.) -->
+            <div class="glass-panel hud-brackets sc-rules-panel">
+              <div class="sc-panel-top-row" style="margin-bottom: 8px;">
+                <div>
+                  <div class="deck-section-title" style="margin: 0; font-size: 13.5px;">🎨 Regras de Iluminação Reativa Star Citizen (Danos Pessoais / Nave / Alertas)</div>
+                  <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
+                    Personaliza cor, efeito, velocidade, brilho, limiar (%) e dispositivos alvo para cada evento (prioridade de cima para baixo).
+                  </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                   <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 11px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);" onclick="resetReactiveRules()">🔄 Restaurar Padrões</button>
                 </div>
               </div>
@@ -1949,7 +2064,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.4.6</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -1975,6 +2090,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.4.6"></script>
+  <script src="app.js?v=6.5.0"></script>
 </body>
 </html>

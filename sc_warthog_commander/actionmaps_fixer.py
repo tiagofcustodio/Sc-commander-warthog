@@ -724,11 +724,17 @@ def restore_backup(backup_path: str, target_xml_path: str) -> Tuple[bool, str]:
 
 def apply_axis_calibration_to_xml(xml_path: str, axis_cal: dict) -> tuple[bool, str]:
     """
-    Aplica as curvas individuais (exponent) e zonas mortas anti-drift (deadzone)
-    dos eixos X (Roll), Y (Pitch) e Z (Yaw) diretamente no actionmaps.xml do Star Citizen.
+    Aplica as curvas individuais (exponent), saturação e zonas mortas anti-drift
+    (deadzone + compensação de center_offset) dos eixos X/Y/Z e mini-sticks analógicos
+    (slew_x/slew_y e stick_rx/stick_ry) diretamente no actionmaps.xml do Star Citizen.
     """
     if not xml_path or not os.path.exists(xml_path):
         return False, "Ficheiro actionmaps.xml do Star Citizen não encontrado."
+
+    def _effective_dz(cfg: dict) -> float:
+        dz = max(0.0, min(50.0, float(cfg.get("deadzone", 3) or 0)))
+        off = abs(float(cfg.get("center_offset", 0.0) or 0.0))
+        return max(0.0, min(0.55, (dz + off) / 100.0))
 
     try:
         create_backup(xml_path)
@@ -736,12 +742,15 @@ def apply_axis_calibration_to_xml(xml_path: str, axis_cal: dict) -> tuple[bool, 
         root = tree.getroot()
         profile = root.find(".//ActionProfiles") or root
 
-        # Encontra <options type="joystick" instance="1"> (Stick)
+        # Encontra <options type="joystick" instance="1"> (Stick) e instance="2" (Throttle / Slew)
         opt_stick = None
+        opt_thr = None
         for opt in profile.findall("options[@type='joystick']"):
-            if opt.get("instance") == "1":
+            inst = opt.get("instance")
+            if inst == "1":
                 opt_stick = opt
-                break
+            elif inst == "2":
+                opt_thr = opt
         if opt_stick is None:
             opt_stick = ET.SubElement(profile, "options", {"type": "joystick", "instance": "1"})
 
@@ -761,29 +770,31 @@ def apply_axis_calibration_to_xml(xml_path: str, axis_cal: dict) -> tuple[bool, 
 
             ctype = str(cfg.get("curve_type", "expo"))
             exp_val = 1.0 if ctype == "linear" else max(1.0, min(3.5, float(cfg.get("exponent", 1.8))))
-            dz_val = max(0.0, min(0.50, float(cfg.get("deadzone", 3)) / 100.0))
+            dz_val = _effective_dz(cfg)
+            sat_val = max(0.50, min(1.0, float(cfg.get("saturation", 100) or 100) / 100.0))
             inv_val = "1" if cfg.get("invert", False) else "0"
 
             el.set("exponent", f"{exp_val:.2f}")
             el.set("deadzone", f"{dz_val:.3f}")
+            el.set("saturation", f"{sat_val:.2f}")
             el.set("invert", inv_val)
 
-        # Também aplica deadzone de hardware em <deviceoptions> para o Stick (x, y, rotz)
-        stick_prod = (opt_stick.get("Product") or "").strip()
-        if stick_prod:
+        def _write_deviceoptions(prod_name: str, hw_map: dict):
+            if not prod_name:
+                return
             dev_opt = None
             for dopt in profile.findall("deviceoptions"):
-                if (dopt.get("name") or "").strip() == stick_prod:
+                if (dopt.get("name") or "").strip() == prod_name:
                     dev_opt = dopt
                     break
             if dev_opt is None:
-                dev_opt = ET.SubElement(profile, "deviceoptions", {"name": stick_prod})
-            hw_map = {"x": "x", "y": "y", "z": "rotz"}
+                dev_opt = ET.SubElement(profile, "deviceoptions", {"name": prod_name})
             for ax_key, hw_input in hw_map.items():
                 cfg = axis_cal.get(ax_key)
                 if not isinstance(cfg, dict):
                     continue
-                dz_val = max(0.0, min(0.50, float(cfg.get("deadzone", 3)) / 100.0))
+                dz_val = _effective_dz(cfg)
+                sat_val = max(0.50, min(1.0, float(cfg.get("saturation", 100) or 100) / 100.0))
                 opt_el = None
                 for o in dev_opt.findall("option"):
                     if o.get("input") == hw_input:
@@ -792,6 +803,19 @@ def apply_axis_calibration_to_xml(xml_path: str, axis_cal: dict) -> tuple[bool, 
                 if opt_el is None:
                     opt_el = ET.SubElement(dev_opt, "option", {"input": hw_input})
                 opt_el.set("deadzone", f"{dz_val:.3f}")
+                opt_el.set("saturation", f"{sat_val:.2f}")
+
+        # Aplica deadzone anti-drift de hardware para o Stick (X, Y, Twist Z, Mini-Stick Rx/Ry)
+        stick_prod = (opt_stick.get("Product") or "").strip()
+        _write_deviceoptions(stick_prod, {
+            "x": "x", "y": "y", "z": "rotz",
+            "stick_rx": "rotx", "stick_ry": "roty",
+        })
+
+        # Aplica deadzone anti-drift de hardware para o Mini-Stick Slew da Manete (js2 x/y)
+        if opt_thr is not None:
+            thr_prod = (opt_thr.get("Product") or "").strip()
+            _write_deviceoptions(thr_prod, {"slew_x": "x", "slew_y": "y"})
 
         from config import get_app_dir
         local_profiles_dir = os.path.join(get_app_dir(), "profiles")
@@ -805,8 +829,9 @@ def apply_axis_calibration_to_xml(xml_path: str, axis_cal: dict) -> tuple[bool, 
             if not uac_ok:
                 return False, f"Sem permissão de escrita em actionmaps.xml ({uac_msg}). Cópia guardada em: {local_cal}"
         return True, (
-            f"Curvas e Anti-Drift aplicados ao Star Citizen XML "
-            f"(X:{axis_cal.get('x',{}).get('deadzone',3)}% | Y:{axis_cal.get('y',{}).get('deadzone',3)}% | Z:{axis_cal.get('z',{}).get('deadzone',4)}%)."
+            f"Curvas e Anti-Drift Analógico aplicados ao Star Citizen XML "
+            f"(X:{axis_cal.get('x',{}).get('deadzone',3)}% | Y:{axis_cal.get('y',{}).get('deadzone',3)}% | "
+            f"Z:{axis_cal.get('z',{}).get('deadzone',4)}% | Slew:{axis_cal.get('slew_x',{}).get('deadzone',10)}%)."
         )
     except Exception as e:
         return False, f"Erro ao aplicar curvas ao XML: {e}"

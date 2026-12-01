@@ -97,12 +97,10 @@ function toggleAudio() {
 // Tab Switching & Tactical Topbar Sync (v6.4.3 — 7 Tactical Modules, Inventory inside Telemetry)
 const MODULE_META = {
   dashboard: { code: 'MOD // 01', title: 'Dashboard — Mapa Visual, RGB & Telemetria' },
-  matrix:    { code: 'MOD // 02', title: 'Matriz de Teclas & Mapeamentos DirectInput' },
-  axes:      { code: 'MOD // 03', title: 'Curvas de Resposta, Slew & Calibração' },
-  doctor:    { code: 'MOD // 04', title: 'Auto-Doctor XML & Diagnóstico Star Citizen' },
-  macros:    { code: 'MOD // 05', title: 'Macros c/ Loops & Computador de Bordo AI' },
-  telemetry: { code: 'MOD // 06', title: 'Telemetria SC (gRPC) — mobiGlas Health, Environment & Inventário' },
-  lighting:  { code: 'MOD // 07', title: 'Luzes RGB Razer Chroma & Monitor Philips Ambilight' }
+  axes:      { code: 'MOD // 02', title: 'Curvas de Resposta, Eixos & Anti-Drift Analógico' },
+  macros:    { code: 'MOD // 03', title: 'Macros c/ Loops & Computador de Bordo AI' },
+  telemetry: { code: 'MOD // 04', title: 'Telemetria SC (gRPC) — mobiGlas Health, Environment & Star Inventory' },
+  lighting:  { code: 'MOD // 05', title: 'Estúdio de Luzes RGB, Razer Chroma & Philips Ambilight' }
 };
 
 function scrollToStarInventory() {
@@ -112,7 +110,7 @@ function scrollToStarInventory() {
 
 function switchTab(tabId) {
   let jumpToInv = false;
-  if (tabId === 'cheatsheet') tabId = 'dashboard';
+  if (tabId === 'cheatsheet' || tabId === 'doctor' || tabId === 'matrix') tabId = 'dashboard';
   if (tabId === 'inventory') {
     tabId = 'telemetry';
     jumpToInv = true;
@@ -137,7 +135,10 @@ function switchTab(tabId) {
   }
 
   if (tabId === 'axes') {
+    syncAxisCalControlsUI();
     drawCurveCanvas();
+    drawAnalogScopes();
+    renderAllAnalogBars();
   } else if (tabId === 'telemetry') {
     renderStarInventory();
     if (jumpToInv) {
@@ -639,6 +640,10 @@ function handleServerMessage(data) {
 
     case 'rgb_conflicts_report':
       applyRgbConflictsReport(data);
+      break;
+
+    case 'star_inventory_state':
+      applyStarInventoryServerState(data);
       break;
 
     case 'rgb_conflict_action_result':
@@ -4547,36 +4552,63 @@ window.addEventListener('DOMContentLoaded', () => {
 
 
 // ==============================================================================
-// INDIVIDUAL X / Y / Z AXIS CURVES & ANTI-DRIFT CALIBRATION STUDIO
 // ==============================================================================
+// INDIVIDUAL 7-AXIS ANALOG CURVES & ANTI-DRIFT CALIBRATION STUDIO (v6.5)
+// ==============================================================================
+const ANALOG_AXIS_META = {
+  x:        { label: 'Eixo X — Roll (js1)',        short: 'STICK X (Roll)',   color: '#48dcff', defaultDz: 3  },
+  y:        { label: 'Eixo Y — Pitch (js1)',       short: 'STICK Y (Pitch)',  color: '#48dcff', defaultDz: 3  },
+  z:        { label: 'Eixo Z — Yaw / Twist',       short: 'STICK Z (Yaw)',    color: '#f0a426', defaultDz: 4  },
+  slew_x:   { label: 'Mini-Stick Manete X (Slew)', short: 'SLEW X (Manete)',  color: '#38e29d', defaultDz: 10 },
+  slew_y:   { label: 'Mini-Stick Manete Y (Slew)', short: 'SLEW Y (Manete)',  color: '#38e29d', defaultDz: 10 },
+  stick_rx: { label: 'Mini-Stick Manche Rx',       short: 'MINI Rx (Manche)', color: '#c084fc', defaultDz: 10 },
+  stick_ry: { label: 'Mini-Stick Manche Ry',       short: 'MINI Ry (Manche)', color: '#c084fc', defaultDz: 10 },
+};
+const ANALOG_AXIS_KEYS = Object.keys(ANALOG_AXIS_META);
+
 let selectedCalAxis = 'x';
 let axisCalibration = {
-  x: { curve_type: 'expo', exponent: 1.8, deadzone: 3, saturation: 100, invert: false },
-  y: { curve_type: 'expo', exponent: 1.8, deadzone: 3, saturation: 100, invert: false },
-  z: { curve_type: 'expo', exponent: 1.5, deadzone: 4, saturation: 100, invert: false }
+  x:        { curve_type: 'expo', exponent: 1.8, deadzone: 3,  center_offset: 0.0, smoothing: 10, saturation: 100, invert: false },
+  y:        { curve_type: 'expo', exponent: 1.8, deadzone: 3,  center_offset: 0.0, smoothing: 10, saturation: 100, invert: false },
+  z:        { curve_type: 'expo', exponent: 1.5, deadzone: 4,  center_offset: 0.0, smoothing: 15, saturation: 100, invert: false },
+  slew_x:   { curve_type: 'expo', exponent: 1.6, deadzone: 10, center_offset: 0.0, smoothing: 25, saturation: 100, invert: false },
+  slew_y:   { curve_type: 'expo', exponent: 1.6, deadzone: 10, center_offset: 0.0, smoothing: 25, saturation: 100, invert: false },
+  stick_rx: { curve_type: 'expo', exponent: 1.6, deadzone: 10, center_offset: 0.0, smoothing: 25, saturation: 100, invert: false },
+  stick_ry: { curve_type: 'expo', exponent: 1.6, deadzone: 10, center_offset: 0.0, smoothing: 25, saturation: 100, invert: false },
 };
-let liveAxisNorm = { x: 0.0, y: 0.0, z: 0.0 };
+let liveAxisNorm = { x: 0, y: 0, z: 0, slew_x: 0, slew_y: 0, stick_rx: 0, stick_ry: 0 };
+let smoothedAxisNorm = { x: 0, y: 0, z: 0, slew_x: 0, slew_y: 0, stick_rx: 0, stick_ry: 0 };
+let _driftWizardTimer = null;
+
+function _saveAxisCalibrationWS() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'save_axis_calibration', axis_calibration: axisCalibration }));
+  }
+}
 
 function applyAxisCalibrationData(cal) {
   if (!cal) return;
-  ['x', 'y', 'z'].forEach(ax => {
+  ANALOG_AXIS_KEYS.forEach(ax => {
     if (cal[ax]) axisCalibration[ax] = { ...axisCalibration[ax], ...cal[ax] };
   });
   syncAxisCalControlsUI();
   drawCurveCanvas();
+  drawAnalogScopes();
+  renderAllAnalogBars();
 }
 
 function selectCalibrationAxis(ax) {
   if (!axisCalibration[ax]) return;
   selectedCalAxis = ax;
-  ['x', 'y', 'z'].forEach(k => {
+  ANALOG_AXIS_KEYS.forEach(k => {
     const btn = document.getElementById('axis-tab-' + k);
     if (btn) btn.classList.toggle('active', k === ax);
   });
   const lbl = document.getElementById('cal-axis-label');
-  if (lbl) lbl.textContent = 'EIXO ' + ax.toUpperCase();
+  if (lbl) lbl.textContent = (ANALOG_AXIS_META[ax]?.short || ax).toUpperCase();
   syncAxisCalControlsUI();
   drawCurveCanvas();
+  renderAllAnalogBars();
 }
 
 function syncAxisCalControlsUI() {
@@ -4586,15 +4618,24 @@ function syncAxisCalControlsUI() {
   const lbExp = document.getElementById('label-exponent');
   const slDz = document.getElementById('slider-axis-deadzone');
   const lbDz = document.getElementById('label-axis-deadzone');
+  const slOff = document.getElementById('slider-axis-offset');
+  const lbOff = document.getElementById('label-axis-offset');
+  const slSm = document.getElementById('slider-axis-smooth');
+  const lbSm = document.getElementById('label-axis-smooth');
   const slSat = document.getElementById('slider-axis-saturation');
   const lbSat = document.getElementById('label-axis-saturation');
   const chkInv = document.getElementById('chk-axis-invert');
 
+  const offVal = Number(cfg.center_offset || 0);
   if (selType) selType.value = cfg.curve_type || 'expo';
   if (slExp) slExp.value = Math.round((cfg.exponent || 1.8) * 10);
   if (lbExp) lbExp.textContent = Number(cfg.exponent || 1.8).toFixed(1);
   if (slDz) slDz.value = Math.round(cfg.deadzone ?? 3);
   if (lbDz) lbDz.textContent = Math.round(cfg.deadzone ?? 3) + '%';
+  if (slOff) slOff.value = Math.round(offVal * 10);
+  if (lbOff) lbOff.textContent = (offVal >= 0 ? '+' : '') + offVal.toFixed(1) + '%';
+  if (slSm) slSm.value = Math.round(cfg.smoothing ?? 15);
+  if (lbSm) lbSm.textContent = Math.round(cfg.smoothing ?? 15) + '%';
   if (slSat) slSat.value = Math.round(cfg.saturation ?? 100);
   if (lbSat) lbSat.textContent = Math.round(cfg.saturation ?? 100) + '%';
   if (chkInv) chkInv.checked = !!cfg.invert;
@@ -4605,19 +4646,45 @@ function onAxisCalControlChanged() {
   cfg.curve_type = document.getElementById('select-curve-type')?.value || 'expo';
   cfg.exponent = parseFloat(document.getElementById('slider-exponent')?.value || '18') / 10.0;
   cfg.deadzone = parseInt(document.getElementById('slider-axis-deadzone')?.value || '3', 10);
+  cfg.center_offset = parseFloat(document.getElementById('slider-axis-offset')?.value || '0') / 10.0;
+  cfg.smoothing = parseInt(document.getElementById('slider-axis-smooth')?.value || '15', 10);
   cfg.saturation = parseInt(document.getElementById('slider-axis-saturation')?.value || '100', 10);
   cfg.invert = !!document.getElementById('chk-axis-invert')?.checked;
 
   syncAxisCalControlsUI();
   drawCurveCanvas();
+  drawAnalogScopes();
+  renderAllAnalogBars();
+  _saveAxisCalibrationWS();
+}
 
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'save_axis_calibration', axis_calibration: axisCalibration }));
+function applyCurvePreset(preset) {
+  initAudio();
+  playCockpitSound('click');
+  const cfg = axisCalibration[selectedCalAxis];
+  if (!cfg) return;
+  if (preset === 'dogfight') {
+    cfg.curve_type = 'expo'; cfg.exponent = 2.2; cfg.saturation = 100;
+  } else if (preset === 'balanced') {
+    cfg.curve_type = 'expo'; cfg.exponent = 1.7; cfg.saturation = 100;
+  } else if (preset === 'smooth') {
+    cfg.curve_type = 's_curve'; cfg.exponent = 2.0; cfg.saturation = 95;
+  } else if (preset === 'linear') {
+    cfg.curve_type = 'linear'; cfg.exponent = 1.0; cfg.saturation = 100;
   }
+  syncAxisCalControlsUI();
+  drawCurveCanvas();
+  _saveAxisCalibrationWS();
+  appendLog(new Date().toTimeString().slice(0, 8), `Preset Curva [${selectedCalAxis.toUpperCase()}]`, `Aplicado preset "${preset}"`);
+}
+
+function evalAxisTrimmed(normIn, cfg) {
+  const off = Math.max(-0.25, Math.min(0.25, (Number(cfg?.center_offset) || 0) / 100.0));
+  return Math.max(-1, Math.min(1, normIn - off));
 }
 
 function evalAxisCurve(normIn, cfg) {
-  let x = Math.max(-1, Math.min(1, normIn));
+  let x = evalAxisTrimmed(normIn, cfg);
   if (cfg.invert) x = -x;
   const dz = Math.max(0, Math.min(0.50, (cfg.deadzone || 0) / 100.0));
   const sat = Math.max(0.5, Math.min(1.0, (cfg.saturation || 100) / 100.0));
@@ -4639,33 +4706,165 @@ function evalAxisCurve(normIn, cfg) {
 
 function updateLiveAxisForCalibration(data) {
   if (!data) return;
-  if (data.stick_x !== undefined) liveAxisNorm.x = (data.stick_x - 32767.5) / 32767.5;
-  if (data.stick_y !== undefined) liveAxisNorm.y = (data.stick_y - 32767.5) / 32767.5;
-  if (data.stick_rz !== undefined) {
-    liveAxisNorm.z = (data.stick_rz - 32767.5) / 32767.5;
-  } else if (data.z !== undefined) {
-    liveAxisNorm.z = (data.z - 32767.5) / 32767.5;
-  }
+  const mapNorm = (raw) => Math.max(-1, Math.min(1, (raw - 32767.5) / 32767.5));
+  if (data.stick_x !== undefined) liveAxisNorm.x = mapNorm(data.stick_x);
+  if (data.stick_y !== undefined) liveAxisNorm.y = mapNorm(data.stick_y);
+  if (data.stick_rz !== undefined) liveAxisNorm.z = mapNorm(data.stick_rz);
+  else if (data.z !== undefined) liveAxisNorm.z = mapNorm(data.z);
+  if (data.slew_x !== undefined) liveAxisNorm.slew_x = mapNorm(data.slew_x);
+  if (data.slew_y !== undefined) liveAxisNorm.slew_y = mapNorm(data.slew_y);
+  if (data.stick_rx !== undefined) liveAxisNorm.stick_rx = mapNorm(data.stick_rx);
+  if (data.stick_ry !== undefined) liveAxisNorm.stick_ry = mapNorm(data.stick_ry);
+
+  ANALOG_AXIS_KEYS.forEach(k => {
+    const sm = Math.max(0, Math.min(0.85, (axisCalibration[k]?.smoothing || 0) / 100.0));
+    const alpha = 1.0 - sm * 0.85;
+    smoothedAxisNorm[k] = smoothedAxisNorm[k] + (liveAxisNorm[k] - smoothedAxisNorm[k]) * alpha;
+  });
 
   const axesTab = document.getElementById('tab-axes');
   if (axesTab && axesTab.classList.contains('active')) {
     drawCurveCanvas();
+    drawAnalogScopes();
+    renderAllAnalogBars();
   }
+}
+
+function captureAxisCenterZero(axisKey) {
+  const ax = axisKey || selectedCalAxis;
+  const cfg = axisCalibration[ax];
+  if (!cfg) return;
+  initAudio();
+  playCockpitSound('chirp');
+  const rawPct = Math.max(-25, Math.min(25, (liveAxisNorm[ax] || 0) * 100.0));
+  cfg.center_offset = Math.round(rawPct * 2) / 2;
+  if (cfg.deadzone < 2) cfg.deadzone = 2;
+  syncAxisCalControlsUI();
+  drawCurveCanvas();
+  drawAnalogScopes();
+  renderAllAnalogBars();
+  _saveAxisCalibrationWS();
+  appendLog(new Date().toTimeString().slice(0, 8), `Centro Zero [${ax.toUpperCase()}]`, `Trim de drift definido em ${cfg.center_offset >= 0 ? '+' : ''}${cfg.center_offset.toFixed(1)}%`);
+}
+
+function zeroSelectedMiniStick() {
+  const src = document.getElementById('sel-mini-scope-src')?.value || 'slew';
+  const keys = src === 'stick_mini' ? ['stick_rx', 'stick_ry'] : ['slew_x', 'slew_y'];
+  initAudio();
+  playCockpitSound('chirp');
+  keys.forEach(ax => {
+    const rawPct = Math.max(-25, Math.min(25, (liveAxisNorm[ax] || 0) * 100.0));
+    axisCalibration[ax].center_offset = Math.round(rawPct * 2) / 2;
+    axisCalibration[ax].deadzone = Math.max(axisCalibration[ax].deadzone || 6, 6);
+  });
+  syncAxisCalControlsUI();
+  drawCurveCanvas();
+  drawAnalogScopes();
+  renderAllAnalogBars();
+  _saveAxisCalibrationWS();
+  appendLog(new Date().toTimeString().slice(0, 8), 'Zero Drift Mini-Stick', `Eixos ${keys.join(' / ').toUpperCase()} centrados a 0.0%`);
+}
+
+function autoZeroAllAnalogSticks() {
+  initAudio();
+  playCockpitSound('chirp');
+  let adjusted = 0;
+  ANALOG_AXIS_KEYS.forEach(ax => {
+    const rawPct = (liveAxisNorm[ax] || 0) * 100.0;
+    if (Math.abs(rawPct) <= 25.0) {
+      axisCalibration[ax].center_offset = Math.round(rawPct * 2) / 2;
+      if (Math.abs(rawPct) > 0.8) {
+        axisCalibration[ax].deadzone = Math.max(axisCalibration[ax].deadzone || 3, Math.min(25, Math.ceil(Math.abs(rawPct)) + 2));
+      }
+      adjusted++;
+    }
+  });
+  syncAxisCalControlsUI();
+  drawCurveCanvas();
+  drawAnalogScopes();
+  renderAllAnalogBars();
+  _saveAxisCalibrationWS();
+  const wiz = document.getElementById('axes-wizard-status');
+  if (wiz) {
+    wiz.classList.remove('hidden');
+    wiz.textContent = `✅ Zero Drift Global concluído em ${adjusted} eixos analógicos! Clica em "Aplicar ao Star Citizen" para gravar no XML.`;
+  }
+  appendLog(new Date().toTimeString().slice(0, 8), 'Zero Drift Global', `${adjusted} analógicos centrados e compensados.`);
+}
+
+function resetAllAxisDrift() {
+  initAudio();
+  playCockpitSound('click');
+  ANALOG_AXIS_KEYS.forEach(ax => {
+    axisCalibration[ax].center_offset = 0.0;
+    axisCalibration[ax].deadzone = ANALOG_AXIS_META[ax].defaultDz;
+  });
+  syncAxisCalControlsUI();
+  drawCurveCanvas();
+  drawAnalogScopes();
+  renderAllAnalogBars();
+  _saveAxisCalibrationWS();
+}
+
+function startDriftMeasurementWizard() {
+  if (_driftWizardTimer) return;
+  initAudio();
+  playCockpitSound('chirp');
+  const ax = selectedCalAxis;
+  const btn = document.getElementById('btn-drift-wizard');
+  const wiz = document.getElementById('axes-wizard-status');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ A medir (solta o stick)...'; }
+  if (wiz) {
+    wiz.classList.remove('hidden');
+    wiz.textContent = `🧪 Solta o analógico [${ANALOG_AXIS_META[ax]?.short || ax}] durante 1.5s — a medir desvio e tremor de hardware...`;
+  }
+  const samples = [];
+  const tStart = performance.now();
+  _driftWizardTimer = setInterval(() => {
+    samples.push((liveAxisNorm[ax] || 0) * 100.0);
+    if (performance.now() - tStart >= 1500) {
+      clearInterval(_driftWizardTimer);
+      _driftWizardTimer = null;
+      if (btn) { btn.disabled = false; btn.textContent = '🧪 Medir Drift (1.5s)'; }
+      if (!samples.length) return;
+      const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
+      const minV = Math.min(...samples);
+      const maxV = Math.max(...samples);
+      const jitter = (maxV - minV) / 2.0;
+      const clampedOff = Math.max(-25, Math.min(25, Math.round(mean * 2) / 2));
+      const recDz = Math.min(40, Math.max(2, Math.ceil(jitter + 2.0)));
+      const recSmooth = jitter > 1.5 ? Math.min(60, Math.round(jitter * 12 / 5) * 5) : axisCalibration[ax].smoothing;
+      axisCalibration[ax].center_offset = clampedOff;
+      axisCalibration[ax].deadzone = recDz;
+      axisCalibration[ax].smoothing = recSmooth;
+      syncAxisCalControlsUI();
+      drawCurveCanvas();
+      drawAnalogScopes();
+      renderAllAnalogBars();
+      _saveAxisCalibrationWS();
+      if (wiz) {
+        wiz.textContent = `✅ Drift calibrado em ${ANALOG_AXIS_META[ax]?.short}: Centro ${clampedOff >= 0 ? '+' : ''}${clampedOff.toFixed(1)}% • Tremor ±${jitter.toFixed(2)}% • Deadzone ${recDz}% • Smooth ${recSmooth}%`;
+      }
+      appendLog(new Date().toTimeString().slice(0, 8), `Wizard Anti-Drift [${ax.toUpperCase()}]`, `Trim ${clampedOff.toFixed(1)}% | DZ ${recDz}% | Smooth ${recSmooth}%`);
+    }
+  }, 40);
 }
 
 function autoCalibrateAxisDrift() {
   initAudio();
   playCockpitSound('chirp');
-  const rawPct = Math.abs(liveAxisNorm[selectedCalAxis] || 0) * 100.0;
-  // Sets deadzone to current idle drift + 2% safety margin (clamped 2%..50%)
-  const recommended = Math.min(50, Math.max(2, Math.ceil(rawPct) + 2));
+  const rawPct = (liveAxisNorm[selectedCalAxis] || 0) * 100.0;
+  const clampedOff = Math.max(-25, Math.min(25, Math.round(rawPct * 2) / 2));
+  const residual = Math.abs(rawPct - clampedOff);
+  const recommended = Math.min(50, Math.max(3, Math.ceil(residual) + 2));
+  axisCalibration[selectedCalAxis].center_offset = clampedOff;
   axisCalibration[selectedCalAxis].deadzone = recommended;
   syncAxisCalControlsUI();
   drawCurveCanvas();
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'save_axis_calibration', axis_calibration: axisCalibration }));
-  }
-  appendLog(new Date().toTimeString().slice(0, 8), `Auto-Calibração Anti-Drift [EIXO ${selectedCalAxis.toUpperCase()}]`, `Deadzone ajustada para ${recommended}% (Desvio medido: ${rawPct.toFixed(1)}%)`);
+  drawAnalogScopes();
+  renderAllAnalogBars();
+  _saveAxisCalibrationWS();
+  appendLog(new Date().toTimeString().slice(0, 8), `Auto Anti-Drift [${selectedCalAxis.toUpperCase()}]`, `Trim ${clampedOff >= 0 ? '+' : ''}${clampedOff.toFixed(1)}% + Deadzone ${recommended}% (Raw: ${rawPct.toFixed(1)}%)`);
 }
 
 function applyAxisCalibrationToSC() {
@@ -4676,7 +4875,137 @@ function applyAxisCalibrationToSC() {
   }
 }
 
-// Override drawCurveCanvas with full bipolar (-100%..+100%) X/Y/Z Anti-Drift Visualizer
+function _drawSingleXYScope(canvasId, rawX, rawY, cfgX, cfgY, pillId) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  const cx = w / 2, cy = h / 2, r = Math.min(w, h) / 2 - 12;
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Radar rings
+  ctx.strokeStyle = 'rgba(72, 220, 255, 0.14)';
+  ctx.lineWidth = 1;
+  [0.25, 0.5, 0.75, 1.0].forEach(f => {
+    ctx.beginPath(); ctx.arc(cx, cy, r * f, 0, Math.PI * 2); ctx.stroke();
+  });
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r); ctx.stroke();
+
+  // Compensated center + deadzone ellipse
+  const offX = ((cfgX?.center_offset || 0) / 100.0) * r;
+  const offY = ((cfgY?.center_offset || 0) / 100.0) * r;
+  const dzRx = Math.max(2, ((cfgX?.deadzone || 0) / 100.0) * r);
+  const dzRy = Math.max(2, ((cfgY?.deadzone || 0) / 100.0) * r);
+
+  ctx.fillStyle = 'rgba(240, 164, 38, 0.15)';
+  ctx.strokeStyle = 'rgba(240, 164, 38, 0.65)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(cx + offX, cy + offY, dzRx, dzRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Center trim vector (when drift offset is active)
+  if (Math.hypot(offX, offY) > 1.5) {
+    ctx.strokeStyle = 'rgba(72, 220, 255, 0.75)';
+    ctx.setLineDash([3, 2]);
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + offX, cy + offY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#48dcff';
+    ctx.beginPath(); ctx.arc(cx + offX, cy + offY, 2.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Raw hardware dot (amber)
+  const rxPx = cx + Math.max(-1, Math.min(1, rawX)) * r;
+  const ryPx = cy + Math.max(-1, Math.min(1, rawY)) * r;
+  ctx.fillStyle = 'rgba(240, 164, 38, 0.9)';
+  ctx.beginPath(); ctx.arc(rxPx, ryPx, 4, 0, Math.PI * 2); ctx.fill();
+
+  // Compensated output dot (green)
+  const outX = evalAxisCurve(rawX, cfgX);
+  const outY = evalAxisCurve(rawY, cfgY);
+  const oxPx = cx + outX * r;
+  const oyPx = cy + outY * r;
+  ctx.strokeStyle = 'rgba(56, 226, 157, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(oxPx, oyPx); ctx.stroke();
+  ctx.fillStyle = '#38e29d';
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(oxPx, oyPx, 5.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  const pill = document.getElementById(pillId);
+  if (pill) {
+    const outMag = Math.hypot(outX, outY) * 100.0;
+    const rawMag = Math.hypot(rawX, rawY) * 100.0;
+    pill.classList.remove('ok', 'warn', 'active');
+    if (outMag < 0.2) {
+      pill.classList.add('ok');
+      pill.textContent = rawMag > 1.2 ? `🛡️ BLINDADO (${rawMag.toFixed(1)}%)` : '✅ 0.0% DRIFT';
+    } else if (rawMag < 18.0) {
+      pill.classList.add('warn');
+      pill.textContent = `⚠️ DRIFT ${outMag.toFixed(1)}%`;
+    } else {
+      pill.classList.add('active');
+      pill.textContent = `🕹️ ${outMag.toFixed(0)}%`;
+    }
+  }
+}
+
+function drawAnalogScopes() {
+  _drawSingleXYScope('axes-scope-stick', smoothedAxisNorm.x, smoothedAxisNorm.y, axisCalibration.x, axisCalibration.y, 'scope-stick-drift-pill');
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = (v * 100).toFixed(1) + '%'; };
+  setTxt('axes-ro-sx', evalAxisCurve(smoothedAxisNorm.x, axisCalibration.x));
+  setTxt('axes-ro-sy', evalAxisCurve(smoothedAxisNorm.y, axisCalibration.y));
+  setTxt('axes-ro-sz', evalAxisCurve(smoothedAxisNorm.z, axisCalibration.z));
+
+  const src = document.getElementById('sel-mini-scope-src')?.value || 'slew';
+  if (src === 'stick_mini') {
+    _drawSingleXYScope('axes-scope-mini', smoothedAxisNorm.stick_rx, smoothedAxisNorm.stick_ry, axisCalibration.stick_rx, axisCalibration.stick_ry, 'scope-mini-drift-pill');
+    setTxt('axes-ro-mx', evalAxisCurve(smoothedAxisNorm.stick_rx, axisCalibration.stick_rx));
+    setTxt('axes-ro-my', evalAxisCurve(smoothedAxisNorm.stick_ry, axisCalibration.stick_ry));
+  } else {
+    _drawSingleXYScope('axes-scope-mini', smoothedAxisNorm.slew_x, smoothedAxisNorm.slew_y, axisCalibration.slew_x, axisCalibration.slew_y, 'scope-mini-drift-pill');
+    setTxt('axes-ro-mx', evalAxisCurve(smoothedAxisNorm.slew_x, axisCalibration.slew_x));
+    setTxt('axes-ro-my', evalAxisCurve(smoothedAxisNorm.slew_y, axisCalibration.slew_y));
+  }
+}
+
+function renderAllAnalogBars() {
+  const wrap = document.getElementById('axes-all-bars');
+  if (!wrap) return;
+  wrap.innerHTML = ANALOG_AXIS_KEYS.map(ax => {
+    const meta = ANALOG_AXIS_META[ax];
+    const cfg = axisCalibration[ax];
+    const raw = smoothedAxisNorm[ax] || 0;
+    const out = evalAxisCurve(raw, cfg);
+    const rawPct = raw * 100.0;
+    const outPct = out * 100.0;
+    const isSel = ax === selectedCalAxis;
+    const hasDrift = Math.abs(outPct) > 0.2 && Math.abs(rawPct) < 18.0;
+    const fillLeft = out >= 0 ? 50 : 50 + out * 50;
+    const fillW = Math.abs(out) * 50;
+    const trimStr = cfg.center_offset ? `Trim ${cfg.center_offset > 0 ? '+' : ''}${Number(cfg.center_offset).toFixed(1)}%` : 'Trim 0%';
+    return `
+      <div class="axes-bar-item ${isSel ? 'selected' : ''} ${hasDrift ? 'drifting' : ''}" onclick="selectCalibrationAxis('${ax}')">
+        <div class="axes-bar-top">
+          <span class="axes-bar-name" style="color:${meta.color};">${meta.short}</span>
+          <span class="axes-bar-meta">DZ ${cfg.deadzone}% • ${trimStr}</span>
+          <strong class="axes-bar-val ${hasDrift ? 'warn' : ''}">${hasDrift ? '⚠️ ' : ''}${outPct.toFixed(1)}%</strong>
+        </div>
+        <div class="axes-bipolar-track">
+          <div class="axes-bipolar-center"></div>
+          <div class="axes-bipolar-dz" style="left:${50 - (cfg.deadzone / 2)}%; width:${cfg.deadzone}%;"></div>
+          <div class="axes-bipolar-fill" style="left:${fillLeft}%; width:${Math.max(0.8, fillW)}%; background:${hasDrift ? '#f0a426' : meta.color};"></div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+// Bipolar (-100%..+100%) X/Y/Z & Mini-Stick Curve + Anti-Drift Trim Visualizer
 function drawCurveCanvas() {
   const canvas = document.getElementById('curve-canvas');
   if (!canvas) return;
@@ -4684,11 +5013,12 @@ function drawCurveCanvas() {
   const w = canvas.width;
   const h = canvas.height;
   const cfg = axisCalibration[selectedCalAxis] || axisCalibration.x;
+  const accent = ANALOG_AXIS_META[selectedCalAxis]?.color || '#48dcff';
 
   ctx.clearRect(0, 0, w, h);
 
   // Subtle Grid
-  ctx.strokeStyle = 'rgba(72, 220, 255, 0.12)';
+  ctx.strokeStyle = 'rgba(72, 220, 255, 0.11)';
   ctx.lineWidth = 1;
   for (let i = 1; i < 8; i++) {
     ctx.beginPath(); ctx.moveTo((w / 8) * i, 0); ctx.lineTo((w / 8) * i, h); ctx.stroke();
@@ -4696,21 +5026,33 @@ function drawCurveCanvas() {
   }
 
   // Center Axes
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
   ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
 
-  // Anti-Drift Deadzone Band (Amber shaded center zone)
+  // Center Trim / Drift Offset position in canvas X
+  const offFrac = Math.max(-0.25, Math.min(0.25, (Number(cfg.center_offset) || 0) / 100.0));
+  const centerX = ((offFrac + 1) / 2) * w;
+
+  // Anti-Drift Deadzone Band (centered around compensated trim!)
   const dzFrac = (cfg.deadzone || 0) / 100.0;
   const dzPx = dzFrac * (w / 2);
   if (dzPx > 0.5) {
     ctx.fillStyle = 'rgba(240, 164, 38, 0.16)';
-    ctx.fillRect(w / 2 - dzPx, 0, dzPx * 2, h);
-    ctx.strokeStyle = 'rgba(240, 164, 38, 0.55)';
+    ctx.fillRect(centerX - dzPx, 0, dzPx * 2, h);
+    ctx.strokeStyle = 'rgba(240, 164, 38, 0.6)';
     ctx.setLineDash([4, 3]);
-    ctx.beginPath(); ctx.moveTo(w / 2 - dzPx, 0); ctx.lineTo(w / 2 - dzPx, h); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(w / 2 + dzPx, 0); ctx.lineTo(w / 2 + dzPx, h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(centerX - dzPx, 0); ctx.lineTo(centerX - dzPx, h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(centerX + dzPx, 0); ctx.lineTo(centerX + dzPx, h); ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  // Cyan Trim Marker if non-zero
+  if (Math.abs(offFrac) > 0.002) {
+    ctx.strokeStyle = 'rgba(72, 220, 255, 0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(centerX, 0); ctx.lineTo(centerX, h); ctx.stroke();
+    ctx.lineWidth = 1;
   }
 
   // Linear reference diagonal
@@ -4720,10 +5062,10 @@ function drawCurveCanvas() {
   ctx.setLineDash([]);
 
   // Actual Axis Curve (-1..+1)
-  ctx.strokeStyle = selectedCalAxis === 'z' ? '#f0a426' : '#48dcff';
-  ctx.lineWidth = 2.5;
-  ctx.shadowColor = selectedCalAxis === 'z' ? 'rgba(240,164,38,0.6)' : 'rgba(72,220,255,0.6)';
-  ctx.shadowBlur = 8;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2.6;
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 9;
   ctx.beginPath();
   for (let px = 0; px <= w; px += 2) {
     const nx = (px / w) * 2 - 1;
@@ -4735,46 +5077,57 @@ function drawCurveCanvas() {
   ctx.stroke();
   ctx.shadowBlur = 0;
 
-  // Live Hardware Position Pip
-  const rawVal = liveAxisNorm[selectedCalAxis] || 0;
+  // Live Hardware Position Pips (Amber Raw + Green Compensated Output)
+  const rawVal = smoothedAxisNorm[selectedCalAxis] || 0;
+  const trimmedVal = evalAxisTrimmed(rawVal, cfg);
   const outVal = evalAxisCurve(rawVal, cfg);
   const dotX = ((rawVal + 1) / 2) * w;
   const dotY = h / 2 - outVal * (h / 2 - 8);
 
+  // Guide crosshair to pip
+  ctx.strokeStyle = 'rgba(56, 226, 157, 0.35)';
+  ctx.setLineDash([2, 3]);
+  ctx.beginPath(); ctx.moveTo(dotX, h / 2); ctx.lineTo(dotX, dotY); ctx.stroke();
+  ctx.setLineDash([]);
+
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#38e29d';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.arc(dotX, dotY, 5, 0, Math.PI * 2);
+  ctx.arc(dotX, dotY, 5.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   // Update live readouts & drift badge
   const rawEl = document.getElementById('cal-live-raw');
+  const trimEl = document.getElementById('cal-live-trimmed');
   const outEl = document.getElementById('cal-live-out');
   const badgeEl = document.getElementById('cal-drift-badge');
   if (rawEl) rawEl.textContent = (rawVal * 100).toFixed(1) + '%';
+  if (trimEl) trimEl.textContent = (trimmedVal * 100).toFixed(1) + '%';
   if (outEl) outEl.textContent = (outVal * 100).toFixed(1) + '%';
   if (badgeEl) {
+    badgeEl.classList.remove('ok', 'warn', 'active');
     if (Math.abs(outVal) < 0.001) {
-      badgeEl.textContent = '✅ ZERO DRIFT';
-      badgeEl.style.color = 'var(--mil-green)';
-      badgeEl.style.borderColor = 'rgba(56,226,157,0.5)';
-    } else if (Math.abs(rawVal) < 0.15) {
+      badgeEl.classList.add('ok');
+      badgeEl.textContent = Math.abs(rawVal) > 0.015 ? '🛡️ DRIFT ANULADO' : '✅ ZERO DRIFT';
+    } else if (Math.abs(rawVal) < 0.18) {
+      badgeEl.classList.add('warn');
       badgeEl.textContent = '⚠️ DRIFT DETETADO';
-      badgeEl.style.color = 'var(--mil-amber)';
-      badgeEl.style.borderColor = 'rgba(240,164,38,0.6)';
     } else {
+      badgeEl.classList.add('active');
       badgeEl.textContent = '🕹️ EM MOVIMENTO';
-      badgeEl.style.color = 'var(--sc-cyan)';
-      badgeEl.style.borderColor = 'rgba(72,220,255,0.5)';
     }
   }
 }
 
 window.addEventListener('DOMContentLoaded', () => {
   syncAxisCalControlsUI();
-  setTimeout(drawCurveCanvas, 250);
+  setTimeout(() => {
+    drawCurveCanvas();
+    drawAnalogScopes();
+    renderAllAnalogBars();
+  }, 250);
 });
 
 function minimizeToTray() {
@@ -7143,6 +7496,56 @@ function rescanAmbilight() {
   }
 }
 
+function applyQuickRazerColor(primary, secondary) {
+  initAudio();
+  playCockpitSound('click');
+  const c1 = document.getElementById('inp-razer-color');
+  const c2 = document.getElementById('inp-razer-sec');
+  if (c1) c1.value = primary;
+  if (c2 && secondary) c2.value = secondary;
+  sendRazerSettings(true, true);
+}
+
+function applyQuickAmbiColor(primary, secondary) {
+  initAudio();
+  playCockpitSound('click');
+  const c1 = document.getElementById('inp-ambi-color');
+  const c2 = document.getElementById('inp-ambi-sec');
+  if (c1) c1.value = primary;
+  if (c2 && secondary) c2.value = secondary;
+  sendAmbilightSettings(true, true);
+}
+
+function applyGlobalLightTheme(primary, secondary, label, forceBr) {
+  initAudio();
+  playCockpitSound('chirp');
+  const r1 = document.getElementById('inp-razer-color');
+  const r2 = document.getElementById('inp-razer-sec');
+  const rBr = document.getElementById('sl-razer-br');
+  if (r1) r1.value = primary;
+  if (r2) r2.value = secondary || primary;
+  if (typeof forceBr === 'number' && rBr) rBr.value = String(forceBr);
+  sendRazerSettings(true, false);
+
+  const a1 = document.getElementById('inp-ambi-color');
+  const a2 = document.getElementById('inp-ambi-sec');
+  const aBr = document.getElementById('sl-ambi-br');
+  if (a1) a1.value = primary;
+  if (a2) a2.value = secondary || primary;
+  if (typeof forceBr === 'number' && aBr) aBr.value = String(forceBr);
+  sendAmbilightSettings(true, false);
+
+  if (typeof applyX56RgbPreset === 'function') {
+    applyX56RgbPreset(primary, typeof forceBr === 'number' ? forceBr : null, label || 'Global Sync');
+  }
+  appendLog(new Date().toTimeString().slice(0, 8), 'Sync Global RGB & Ambilight', `Tema "${label || primary}" aplicado a Razer + Philips + X56.`);
+}
+
+function scrollToRgbScanner() {
+  const el = document.getElementById('sc-rgb-scanner-panel');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 // ---------------- REACTIVE RULES EDITOR (PERSONAL DAMAGE / VEHICLE DAMAGE / ETC.) ----------------
 function applyReactiveLightingStatus(data) {
   if (!data) return;
@@ -7309,9 +7712,9 @@ function resetReactiveRules() {
 }
 
 // ==============================================================================
-// TAB 08: STAR INVENTORY MODULE (PRONTO PARA INTEGRAÇÃO DO PROJETO STAR INVENTORY)
+// INTEGRATED STAR INVENTORY (OCR AUTO-SWEEP + HOVER + THUMBNAILS + BACKEND SYNC)
 // ==============================================================================
-const SI_STORAGE_KEY = 'sc_commander_star_inventory_v1';
+const SI_STORAGE_KEY = 'sc_commander_star_inventory_v2';
 const SI_CAT_META = {
   armor:     { icon: '🛡️', label: 'Armadura' },
   weapon:    { icon: '🔫', label: 'Arma FPS' },
@@ -7320,39 +7723,88 @@ const SI_CAT_META = {
   ship_part: { icon: '⚙️', label: 'Comp. Nave' },
   cargo:     { icon: '📦', label: 'Carga / Loot' }
 };
-const SI_LOC_LABELS = {
-  equipped: '🧍 Equipado / Mochila',
-  local:    '🏙️ Armazém Local',
-  ship:     '🛸 Carga da Nave'
+const SI_ZONE_LABELS = {
+  WAREHOUSE: '🏙️ Warehouse',
+  ELEVATOR:  '🟨 Elevator',
+  EQUIPPED:  '🧍 Equipado',
+  SHIP:      '🛸 Nave',
+  UNKNOWN:   '📍 Local'
 };
 
 let starInventoryState = {
   items: [],
   loadout: {},
   category: 'all',
-  source: 'local'
+  source_label: 'Star Inventory OCR',
+  scanning: false,
+  hover_active: false,
+  overlay_visible: false,
+  status_msg: 'Star Inventory OCR pronto.',
+  ocr_backend: 'WinRT Nativo',
+  overlay_hotkey: 'ctrl+f10',
+  scan_hotkey: 'ctrl+f12',
+  maxRenderLimit: 120
 };
 
-function _loadStarInventory() {
-  try {
-    const raw = localStorage.getItem(SI_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.items)) {
-        starInventoryState.items = parsed.items;
-        starInventoryState.loadout = parsed.loadout || {};
-      }
-    }
-  } catch (e) {}
+function _sendSI(payload) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+    return true;
+  }
+  return false;
 }
 
-function _saveStarInventory() {
-  try {
-    localStorage.setItem(SI_STORAGE_KEY, JSON.stringify({
-      items: starInventoryState.items,
-      loadout: starInventoryState.loadout
-    }));
-  } catch (e) {}
+function applyStarInventoryServerState(data) {
+  if (!data) return;
+  if (Array.isArray(data.items)) starInventoryState.items = data.items;
+  if (data.loadout && typeof data.loadout === 'object') starInventoryState.loadout = data.loadout;
+  starInventoryState.scanning = !!data.scanning;
+  starInventoryState.hover_active = !!data.hover_active;
+  starInventoryState.overlay_visible = !!data.overlay_visible;
+  if (data.status_msg) starInventoryState.status_msg = data.status_msg;
+  if (data.source_label) starInventoryState.source_label = data.source_label;
+  if (data.ocr_backend) starInventoryState.ocr_backend = data.ocr_backend;
+  if (data.overlay_hotkey) starInventoryState.overlay_hotkey = data.overlay_hotkey;
+  if (data.scan_hotkey) starInventoryState.scan_hotkey = data.scan_hotkey;
+  renderStarInventory();
+}
+
+function siStartAutoSweep() {
+  initAudio();
+  playCockpitSound('chirp');
+  _sendSI({ type: 'si_start_sweep', clear_existing: false });
+}
+
+function siStartHoverScan() {
+  initAudio();
+  playCockpitSound('chirp');
+  _sendSI({ type: 'si_start_hover' });
+}
+
+function siStopScan() {
+  initAudio();
+  playCockpitSound('click');
+  _sendSI({ type: 'si_stop_scan' });
+}
+
+function siToggleOverlay() {
+  initAudio();
+  playCockpitSound('click');
+  _sendSI({ type: 'si_toggle_overlay' });
+}
+
+function siImportExternalFolder() {
+  initAudio();
+  playCockpitSound('chirp');
+  _sendSI({ type: 'si_import_folder' });
+}
+
+function siClearAllItems() {
+  if (!starInventoryState.items.length) return;
+  if (!confirm(`Limpar todos os ${starInventoryState.items.length} itens da lista Star Inventory?`)) return;
+  initAudio();
+  playCockpitSound('click');
+  _sendSI({ type: 'si_clear_items' });
 }
 
 function toggleStarInventoryAddForm() {
@@ -7368,6 +7820,7 @@ function toggleStarInventoryAddForm() {
 
 function setStarInventoryCategory(cat, btnEl) {
   starInventoryState.category = cat || 'all';
+  starInventoryState.maxRenderLimit = 120;
   document.querySelectorAll('#si-cat-pills .si-cat-pill').forEach(b => b.classList.remove('active'));
   if (btnEl) btnEl.classList.add('active');
   renderStarInventory();
@@ -7377,36 +7830,29 @@ function addStarInventoryItem() {
   const nameEl = document.getElementById('si-new-name');
   const name = (nameEl?.value || '').trim();
   if (!name) return;
-  const cat = document.getElementById('si-new-cat')?.value || 'cargo';
-  const loc = document.getElementById('si-new-loc')?.value || 'local';
-  const qty = Math.max(1, parseInt(document.getElementById('si-new-qty')?.value || '1', 10) || 1);
-  const val = Math.max(0, parseInt(document.getElementById('si-new-val')?.value || '0', 10) || 0);
-  starInventoryState.items.unshift({
-    id: 'si_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+  const item = {
     name,
-    category: cat,
-    location: loc,
-    quantity: qty,
-    value_auec: val,
-    updated_at: new Date().toISOString()
-  });
-  _saveStarInventory();
+    category: document.getElementById('si-new-cat')?.value || 'cargo',
+    zone: document.getElementById('si-new-loc')?.value || 'WAREHOUSE',
+    quantity: Math.max(1, parseInt(document.getElementById('si-new-qty')?.value || '1', 10) || 1),
+    value_auec: Math.max(0, parseInt(document.getElementById('si-new-val')?.value || '0', 10) || 0)
+  };
+  _sendSI({ type: 'si_add_item', item });
   if (nameEl) nameEl.value = '';
   playCockpitSound('chirp');
-  renderStarInventory();
 }
 
 function removeStarInventoryItem(itemId) {
-  starInventoryState.items = starInventoryState.items.filter(it => it.id !== itemId);
-  _saveStarInventory();
   playCockpitSound('click');
-  renderStarInventory();
+  _sendSI({ type: 'si_remove_item', id: itemId });
 }
 
 function exportStarInventoryJson() {
+  _sendSI({ type: 'si_export_json' });
   const payload = JSON.stringify({
-    version: '1.0',
+    version: '2.0',
     exported_at: new Date().toISOString(),
+    count: starInventoryState.items.length,
     loadout: starInventoryState.loadout,
     items: starInventoryState.items
   }, null, 2);
@@ -7425,23 +7871,7 @@ function importStarInventoryJson(inputEl) {
   reader.onload = () => {
     try {
       const data = JSON.parse(String(reader.result || '{}'));
-      const list = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
-      if (list.length) {
-        starInventoryState.items = list.map((it, idx) => ({
-          id: it.id || `imp_${Date.now()}_${idx}`,
-          name: String(it.name || it.item_name || 'Item'),
-          category: SI_CAT_META[it.category] ? it.category : 'cargo',
-          location: SI_LOC_LABELS[it.location] ? it.location : 'local',
-          quantity: Math.max(1, parseInt(it.quantity || it.qty || 1, 10) || 1),
-          value_auec: Math.max(0, parseInt(it.value_auec || it.price || 0, 10) || 0)
-        }));
-      }
-      if (data.loadout && typeof data.loadout === 'object') {
-        starInventoryState.loadout = { ...data.loadout };
-      }
-      starInventoryState.source = 'star_inventory_json';
-      _saveStarInventory();
-      renderStarInventory();
+      _sendSI({ type: 'si_import_json', payload: data });
       playCockpitSound('chirp');
     } catch (e) {
       alert('⚠️ Ficheiro JSON inválido para Star Inventory.');
@@ -7451,15 +7881,47 @@ function importStarInventoryJson(inputEl) {
   reader.readAsText(file);
 }
 
+function siShowMoreItems() {
+  starInventoryState.maxRenderLimit += 160;
+  renderStarInventory();
+}
+
 function renderStarInventory() {
   const grid = document.getElementById('si-items-grid');
   if (!grid) return;
 
+  // Atualiza barra de controlo e estado do scanner OCR
+  const isBusy = starInventoryState.scanning || starInventoryState.hover_active;
+  const btnSweep = document.getElementById('btn-si-autosweep');
+  const btnHover = document.getElementById('btn-si-hover');
+  const btnStop = document.getElementById('btn-si-stop');
+  const btnOv = document.getElementById('btn-si-overlay');
+  const banner = document.getElementById('si-scanner-status-banner');
+  const ocrBadge = document.getElementById('si-ocr-backend-badge');
+  const bridgeLbl = document.getElementById('si-bridge-status');
+  const scanHkLbl = document.getElementById('si-scan-hk-lbl');
+  const ovHkLbl = document.getElementById('si-ov-hk-lbl');
+
+  if (btnStop) btnStop.classList.toggle('hidden', !isBusy);
+  if (btnSweep) btnSweep.disabled = starInventoryState.scanning;
+  if (btnHover) btnHover.disabled = starInventoryState.hover_active;
+  if (btnOv) btnOv.style.borderColor = starInventoryState.overlay_visible ? 'rgba(56,226,157,0.8)' : '';
+  if (ocrBadge) ocrBadge.textContent = `OCR: ${starInventoryState.ocr_backend || 'WinRT'}`;
+  if (bridgeLbl) bridgeLbl.textContent = isBusy ? '🟡 A VARRER EM TEMPO REAL...' : `🟢 ${starInventoryState.source_label || 'INTEGRADO'}`;
+  if (scanHkLbl) scanHkLbl.textContent = String(starInventoryState.scan_hotkey || 'ctrl+f12').toUpperCase();
+  if (ovHkLbl) ovHkLbl.textContent = String(starInventoryState.overlay_hotkey || 'ctrl+f10').toUpperCase();
+  if (banner) {
+    banner.classList.remove('scanning', 'ok');
+    if (isBusy) banner.classList.add('scanning');
+    else if (starInventoryState.items.length > 0) banner.classList.add('ok');
+    banner.textContent = starInventoryState.status_msg || 'Star Inventory OCR pronto.';
+  }
+
   const q = (document.getElementById('si-search-input')?.value || '').trim().toLowerCase();
-  const locFilter = document.getElementById('si-location-filter')?.value || 'all';
+  const zoneFilter = document.getElementById('si-location-filter')?.value || 'all';
+  const onlyReg = !!document.getElementById('si-only-registered')?.checked;
   const catFilter = starInventoryState.category || 'all';
 
-  // Atualiza slots de equipamento do piloto
   document.querySelectorAll('#si-loadout-slots [data-slot]').forEach(el => {
     const slotKey = el.getAttribute('data-slot');
     const val = starInventoryState.loadout?.[slotKey];
@@ -7467,82 +7929,94 @@ function renderStarInventory() {
       el.textContent = String(val);
       el.classList.remove('empty');
     } else {
-      el.textContent = 'Aguardando Star Inventory';
+      el.textContent = '—';
       el.classList.add('empty');
     }
   });
 
   const filtered = starInventoryState.items.filter(it => {
+    const z = String(it.zone || 'WAREHOUSE').toUpperCase();
     if (catFilter !== 'all' && it.category !== catFilter) return false;
-    if (locFilter !== 'all' && it.location !== locFilter) return false;
-    if (q && !`${it.name} ${it.location} ${it.category}`.toLowerCase().includes(q)) return false;
+    if (zoneFilter !== 'all' && z !== zoneFilter) return false;
+    if (onlyReg && !it.registered_to_you) return false;
+    if (q && !`${it.name} ${z} ${it.category} ${(it.details || []).join(' ')}`.toLowerCase().includes(q)) return false;
     return true;
   });
 
-  const totalQty = starInventoryState.items.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0);
-  const totalVal = starInventoryState.items.reduce((acc, it) => acc + ((Number(it.quantity) || 1) * (Number(it.value_auec) || 0)), 0);
+  const totalUnits = starInventoryState.items.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0);
   const countEl = document.getElementById('si-total-count');
   const valEl = document.getElementById('si-total-value');
   const sumEl = document.getElementById('si-filter-summary');
-  if (countEl) countEl.textContent = `${totalQty} ITENS`;
-  if (valEl) valEl.textContent = `${totalVal.toLocaleString('pt-PT')} aUEC`;
-  if (sumEl) sumEl.textContent = locFilter === 'all' ? 'TODOS OS LOCAIS' : (SI_LOC_LABELS[locFilter] || locFilter).toUpperCase();
+  if (countEl) countEl.textContent = `${starInventoryState.items.length} CARTÕES`;
+  if (valEl) valEl.textContent = `${totalUnits.toLocaleString('pt-PT')} UNID.`;
+  if (sumEl) sumEl.textContent = `${filtered.length} VISÍVEIS • ${zoneFilter === 'all' ? 'TODAS AS ZONAS' : zoneFilter}`;
 
   if (!filtered.length) {
     grid.innerHTML = `
       <div class="si-empty-state">
         <div style="font-size: 28px;">🎒</div>
         <div style="font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: #e6f7ff;">
-          ${starInventoryState.items.length ? 'Nenhum item corresponde ao filtro atual' : 'Módulo Star Inventory pronto para ligação'}
+          ${starInventoryState.items.length ? 'Nenhum item corresponde ao filtro atual' : 'Nenhum item lido ainda'}
         </div>
-        <div style="font-size: 11px; color: var(--text-secondary); max-width: 440px; line-height: 1.45;">
+        <div style="font-size: 11px; color: var(--text-secondary); max-width: 460px; line-height: 1.45;">
           ${starInventoryState.items.length
-            ? 'Altera a pesquisa ou limpa o filtro de categoria/localização para ver os restantes itens.'
-            : 'Este separador está preparado para integrar o projeto <strong>Star Inventory</strong> (armaduras, armas FPS, MedPens, componentes e carga). Também podes já registar itens manualmente ou importar um ficheiro JSON.'}
+            ? 'Altera a pesquisa ou limpa o filtro de zona/categoria para ver os restantes itens.'
+            : 'Clica em <strong>🚀 Auto-Sweep (CTRL+F12)</strong> em frente ao Freight Manager do Star Citizen, usa <strong>🖱️ Modo Rato</strong>, ou clica em <strong>📂 Sincronizar Pasta</strong> para importar o teu último varrimento.'}
         </div>
       </div>`;
     return;
   }
 
-  grid.innerHTML = filtered.map(it => {
+  const limit = starInventoryState.maxRenderLimit || 120;
+  const visible = filtered.slice(0, limit);
+  let html = visible.map(it => {
     const cm = SI_CAT_META[it.category] || SI_CAT_META.cargo;
-    const locTxt = SI_LOC_LABELS[it.location] || it.location;
-    const valTxt = it.value_auec > 0 ? `${(it.value_auec * it.quantity).toLocaleString('pt-PT')} aUEC` : '—';
+    const z = String(it.zone || 'WAREHOUSE').toUpperCase();
+    const zCls = z.toLowerCase();
+    const zLbl = SI_ZONE_LABELS[z] || z;
+    const thumbHtml = it.thumb_url
+      ? `<img src="${_pdfEscapeHtml(it.thumb_url)}" loading="lazy" alt="" onerror="this.parentElement.textContent='${cm.icon}'">`
+      : cm.icon;
+    const regHtml = it.registered_to_you ? `<span class="si-reg-badge" title="Registered To You">[R]</span>` : '';
+    const confPct = it.confidence ? `${Math.round(it.confidence * 100)}%` : '';
     return `
       <div class="si-item-card">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
-          <strong style="font-size: 12px; color: #f2fbff;">${cm.icon} ${_pdfEscapeHtml(it.name)}</strong>
-          <button type="button" class="btn-secondary" style="padding:1px 5px; font-size:9.5px;" onclick="removeStarInventoryItem('${_pdfEscapeHtml(it.id)}')" title="Remover item">✕</button>
+        <div style="display:flex; gap:9px; align-items:flex-start;">
+          <div class="si-item-thumb-wrap">${thumbHtml}</div>
+          <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:3px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
+              <strong style="font-size: 11.5px; color: #f2fbff; line-height: 1.25; word-break: break-word;">${_pdfEscapeHtml(it.name)}</strong>
+              <button type="button" class="btn-secondary" style="padding:0 4px; font-size:9px; flex-shrink:0;" onclick="removeStarInventoryItem('${_pdfEscapeHtml(it.id)}')" title="Remover item">✕</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
+              <span class="si-zone-pill ${zCls}">${zLbl}</span>
+              ${regHtml}
+              <strong style="margin-left:auto; font-family:var(--font-mono); font-size:11px; color:var(--sc-cyan);">x${it.quantity || 1}</strong>
+            </div>
+          </div>
         </div>
-        <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:10px; color:var(--text-secondary);">
-          <span>${cm.label}</span>
-          <strong style="color:var(--sc-cyan);">x${it.quantity}</strong>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:10px; padding-top:4px; border-top:1px solid rgba(130,215,255,0.12);">
-          <span style="color:var(--text-dim);">${locTxt}</span>
-          <span style="color:var(--mil-amber);">${valTxt}</span>
+        <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:9.5px; color:var(--text-dim); padding-top:4px; border-top:1px solid rgba(130,215,255,0.1);">
+          <span>${cm.icon} ${cm.label}</span>
+          <span>${confPct ? confPct + ' • ' : ''}${_pdfEscapeHtml(it.last_seen || '')}</span>
         </div>
       </div>`;
   }).join('');
+
+  if (filtered.length > visible.length) {
+    html += `
+      <div style="grid-column: 1 / -1; text-align: center; padding: 8px;">
+        <button type="button" class="btn-secondary" style="padding: 6px 16px; font-size: 11px;" onclick="siShowMoreItems()">
+          ⬇️ Mostrar mais itens (${visible.length} de ${filtered.length})
+        </button>
+      </div>`;
+  }
+  grid.innerHTML = html;
 }
 
-// Ponte extensível para integrar diretamente o projeto Star Inventory
 window.StarInventoryBridge = {
   setItems(items) {
     if (Array.isArray(items)) {
-      starInventoryState.items = items;
-      starInventoryState.source = 'star_inventory_bridge';
-      _saveStarInventory();
-      const b = document.getElementById('si-bridge-status');
-      if (b) b.textContent = '🟢 STAR INVENTORY CONECTADO';
-      renderStarInventory();
-    }
-  },
-  setLoadout(loadout) {
-    if (loadout && typeof loadout === 'object') {
-      starInventoryState.loadout = { ...loadout };
-      _saveStarInventory();
-      renderStarInventory();
+      _sendSI({ type: 'si_import_json', payload: { items } });
     }
   },
   getState() {
@@ -7550,7 +8024,6 @@ window.StarInventoryBridge = {
   }
 };
 
-_loadStarInventory();
 window.addEventListener('DOMContentLoaded', () => {
   renderStarInventory();
 });

@@ -82,6 +82,7 @@ from actionmaps_fixer import (
 from profile_generator import write_profile_to_sc, generate_sc_xml_from_config
 from hotas_devices import HOTAS_KITS_META
 from updater import APP_VERSION, check_for_updates, apply_update, create_zip_backup
+from star_inventory import StarInventoryService
 
 latest_update_info = {
     "status": "idle",
@@ -139,6 +140,7 @@ def _sync_live_config_snapshot() -> dict:
     config["razer_chroma"] = razer_chroma.export_config()
     config["philips_ambilight"] = philips_ambilight.export_config()
     config["reactive_lighting"] = reactive_lighting.export_config()
+    config["star_inventory"] = star_inventory.export_config()
     config["input_send_mode"] = get_input_guard_status()["input_send_mode"]
     return config
 
@@ -313,6 +315,19 @@ async def import_backup_http(request: Request):
     return JSONResponse({"ok": False, "message": msg}, status_code=400)
 
 
+@app.get("/api/star-inventory/state")
+async def api_star_inventory_state():
+    return JSONResponse(star_inventory.get_state(), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/star-inventory/thumb")
+async def api_star_inventory_thumb(path: str = ""):
+    resolved = star_inventory.resolve_thumbnail_path(path)
+    if resolved and resolved.is_file():
+        return FileResponse(str(resolved), media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+    return Response(status_code=404)
+
+
 @app.get("/favicon.ico")
 async def get_favicon():
     ico_path = os.path.join(WEB_DIR, "app_icon.ico")
@@ -374,10 +389,15 @@ sc_grpc = StarCitizenGRPCTelemetryClient(
     sc_live_dir=find_sc_live_dir(config.get("star_citizen_live_path")) or "",
     cache_dir=get_app_dir(),
 )
+star_inventory = StarInventoryService(
+    app_dir=get_app_dir(),
+    initial_config=config.get("star_inventory"),
+)
 atexit.register(x56_rgb.close)
 atexit.register(razer_chroma.close)
 atexit.register(philips_ambilight.close)
 atexit.register(sc_grpc.stop)
+atexit.register(star_inventory.close)
 profile_mgr = ProfileManager(
     config.get("active_profile", "combat"),
     config.get("custom_profile_mappings", {}),
@@ -409,6 +429,9 @@ def broadcast_threadsafe(message: dict):
     global main_event_loop
     if main_event_loop and main_event_loop.is_running():
         asyncio.run_coroutine_threadsafe(hub.broadcast(message), main_event_loop)
+
+
+star_inventory.on_update = broadcast_threadsafe
 
 
 # Hardware Callbacks
@@ -946,6 +969,11 @@ async def websocket_endpoint(websocket: WebSocket):
         "prompt_user": bool(latest_update_info.get("update_available")),
         "auto_check_updates": config.get("auto_check_updates", True),
         "update_source": config.get("update_source", "")
+    }))
+
+    await websocket.send_text(json.dumps({
+        "type": "star_inventory_state",
+        **star_inventory.get_state()
     }))
 
     if diag:
@@ -2007,6 +2035,89 @@ async def websocket_endpoint(websocket: WebSocket):
                     "key_hit": "🔄 REGRAS PADRÃO",
                 })
 
+            # -------------------- STAR INVENTORY (OCR & FREIGHT MANAGER) --------------------
+            elif msg_type == "si_get_state":
+                await websocket.send_text(json.dumps({"type": "star_inventory_state", **star_inventory.get_state()}))
+
+            elif msg_type == "si_start_sweep":
+                clear_ex = bool(data.get("clear_existing", False))
+                ok, msg = star_inventory.start_auto_sweep(clear_existing=clear_ex)
+                await hub.broadcast({"type": "star_inventory_state", **star_inventory.get_state()})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Star Inventory Auto-Sweep: {msg}",
+                    "key_hit": "🚀 AUTO-SWEEP" if ok else "⚠️ SWEEP",
+                })
+
+            elif msg_type == "si_start_hover":
+                ok, msg = star_inventory.start_hover_scan()
+                await hub.broadcast({"type": "star_inventory_state", **star_inventory.get_state()})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Star Inventory Modo Rato: {msg}",
+                    "key_hit": "🖱️ HOVER OCR" if ok else "⚠️ HOVER",
+                })
+
+            elif msg_type == "si_stop_scan":
+                star_inventory.stop_all_scans()
+                await hub.broadcast({"type": "star_inventory_state", **star_inventory.get_state()})
+
+            elif msg_type == "si_toggle_overlay":
+                star_inventory.toggle_overlay()
+                await hub.broadcast({"type": "star_inventory_state", **star_inventory.get_state()})
+
+            elif msg_type == "si_add_item":
+                item_payload = data.get("item") or {}
+                if isinstance(item_payload, dict) and str(item_payload.get("name", "")).strip():
+                    star_inventory.add_manual_item(item_payload)
+
+            elif msg_type == "si_remove_item":
+                item_id = str(data.get("id") or "")
+                if item_id:
+                    star_inventory.remove_item(item_id)
+
+            elif msg_type == "si_clear_items":
+                star_inventory.clear_items()
+
+            elif msg_type == "si_import_folder":
+                folder = str(data.get("folder") or "").strip() or None
+                ok, msg = await asyncio.to_thread(star_inventory.import_from_external_folder, folder, True, True)
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Star Inventory Import: {msg}",
+                    "key_hit": "📂 STAR INVENTORY" if ok else "⚠️ IMPORT",
+                })
+
+            elif msg_type == "si_import_json":
+                ok, msg = star_inventory.import_items_payload(data.get("payload"))
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Star Inventory JSON: {msg}",
+                    "key_hit": "📥 JSON OK" if ok else "⚠️ JSON",
+                })
+
+            elif msg_type == "si_export_json":
+                ok, out_p = await asyncio.to_thread(star_inventory.export_timestamped_json)
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Star Inventory exportado para {os.path.basename(out_p)}",
+                    "key_hit": "💾 EXPORTADO",
+                })
+
+            elif msg_type == "si_update_settings":
+                star_inventory.update_settings(
+                    overlay_hotkey=data.get("overlay_hotkey"),
+                    scan_hotkey=data.get("scan_hotkey"),
+                    hotkeys_enabled=data.get("hotkeys_enabled"),
+                )
+                config["star_inventory"] = star_inventory.export_config()
+                save_config(config)
+
     except WebSocketDisconnect:
         hub.disconnect(websocket)
     except Exception:
@@ -2246,10 +2357,6 @@ def run_glassmorphism_app():
                 bind_mode="full",
                 allow_uac=False,
             )
-            # Tenta aplicar reparação automática apenas se já tiver permissões de escrita (sem popup UAC no arranque)
-            diag = diagnose_actionmaps(xml_p)
-            if not diag.get("healthy", False):
-                fix_actionmaps(xml_p, fix_roll_pitch=True, allow_uac=False)
         except Exception as exc:
             _log_startup_warn("sc_profile_sync", exc)
 
@@ -2272,6 +2379,10 @@ def run_glassmorphism_app():
         start_focus_watcher()
     except Exception as exc:
         _log_startup_warn("background_watchers", exc)
+    try:
+        star_inventory.start()
+    except Exception as exc:
+        _log_startup_warn("star_inventory.start", exc)
 
     global tray_icon_ref
     try:

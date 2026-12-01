@@ -1,0 +1,476 @@
+"""Unified Star Inventory Service integrated into SC COMMANDER.
+Coordinates OCR scanning (Auto-Sweep & Hover Tooltip), global hotkeys (Ctrl+F10 / Ctrl+F12),
+topmost click-through HUD banner, thumbnail gallery serving, and persistent JSON exports.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Optional
+
+from .auto_scanner import AutoSweepWorker
+from .capture import ScreenCapturer, get_cursor_pos
+from .card_memory import AlignmentStatus
+from .hotkey import Win32GlobalHotkeys
+from .models import DetectedBox, InventoryItem, PanelRegions, Region, classify_item_category
+from .ocr_engine import InventoryAnalyzer
+from .overlay_hud import StarInventoryOverlayHUD
+
+
+class StarInventoryService:
+    """Backend service managing Star Inventory OCR scanner & item database."""
+
+    def __init__(
+        self,
+        app_dir: str,
+        initial_config: Optional[dict] = None,
+        on_update: Optional[Callable[[dict], None]] = None,
+    ) -> None:
+        cfg = initial_config or {}
+        self.app_dir = Path(app_dir)
+        self.exports_dir = self.app_dir / "star_inventory_exports"
+        self.images_dir = self.exports_dir / "images"
+        self.memory_dir = self.exports_dir / "memory"
+        self.icons_dir = self.exports_dir / "icons"
+        self.state_file = self.exports_dir / "inventory_latest.json"
+
+        self.overlay_hotkey: str = str(cfg.get("hotkey", "ctrl+f10") or "ctrl+f10")
+        self.scan_hotkey: str = str(cfg.get("scan_hotkey", "ctrl+f12") or "ctrl+f12")
+        self.hotkeys_enabled: bool = bool(cfg.get("hotkeys_enabled", True))
+        self.external_source_dir: str = str(cfg.get("external_source_dir", "") or self._detect_external_star_inventory_dir())
+        self.ocr_threshold: float = float(cfg.get("ocr_confidence_threshold", 0.55))
+
+        self.on_update = on_update
+        self._lock = threading.Lock()
+        self._items: list[dict] = []
+        self._loadout: dict = {}
+        self._source_label: str = "Integrado (OCR Pronto)"
+        self._scanning: bool = False
+        self._hover_active: bool = False
+        self._overlay_visible: bool = False
+        self._status_msg: str = f"Star Inventory OCR pronto • Atalhos: {self.overlay_hotkey.upper()} (HUD) / {self.scan_hotkey.upper()} (Auto-Sweep)"
+        self._alignment: Optional[dict] = None
+        self._last_export_file: str = ""
+
+        self._capturer: Optional[ScreenCapturer] = None
+        self._analyzer: Optional[InventoryAnalyzer] = None
+        self._sweep_worker: Optional[AutoSweepWorker] = None
+        self._hover_stop = threading.Event()
+        self._hover_thread: Optional[threading.Thread] = None
+        self._hud = StarInventoryOverlayHUD()
+        self._hotkeys = Win32GlobalHotkeys(
+            overlay_hotkey=self.overlay_hotkey,
+            scan_hotkey=self.scan_hotkey,
+            on_overlay=self.toggle_overlay,
+            on_scan=self.toggle_auto_sweep,
+        )
+
+        self._load_persisted_or_external()
+
+    @staticmethod
+    def _detect_external_star_inventory_dir() -> str:
+        candidates = [
+            Path.home() / "Downloads" / "star inventory",
+            Path.home() / "Desktop" / "star inventory",
+            Path.home() / "Documents" / "star inventory",
+        ]
+        for c in candidates:
+            if (c / "exports").is_dir():
+                return str(c)
+        return ""
+
+    def start(self) -> None:
+        if self.hotkeys_enabled:
+            self._hotkeys.start(self.overlay_hotkey, self.scan_hotkey)
+
+    def close(self) -> None:
+        self.stop_all_scans()
+        self._hotkeys.stop()
+        self._hud.close()
+        if self._analyzer is not None:
+            self._analyzer.close()
+            self._analyzer = None
+        if self._capturer is not None:
+            self._capturer.close()
+            self._capturer = None
+
+    def _ensure_vision_ready(self) -> tuple[ScreenCapturer, InventoryAnalyzer]:
+        if self._capturer is None:
+            self._capturer = ScreenCapturer()
+        if self._analyzer is None:
+            self.icons_dir.mkdir(parents=True, exist_ok=True)
+            self._analyzer = InventoryAnalyzer(
+                icons_dir=self.icons_dir,
+                ocr_threshold=self.ocr_threshold,
+            )
+        return self._capturer, self._analyzer
+
+    def _notify(self, event_type: str = "star_inventory_state") -> None:
+        if self.on_update:
+            try:
+                self.on_update({"type": event_type, **self.get_state()})
+            except Exception:
+                pass
+
+    def _normalize_item_dict(self, raw: dict, idx: int = 0) -> dict:
+        name = str(raw.get("name") or raw.get("item_name") or "Item").strip() or "Item"
+        zone_raw = str(raw.get("zone") or raw.get("location") or "WAREHOUSE").upper()
+        zone_map = {"LOCAL": "WAREHOUSE", "WAREHOUSE": "WAREHOUSE", "ELEVATOR": "ELEVATOR", "EQUIPPED": "EQUIPPED", "SHIP": "SHIP"}
+        zone = zone_map.get(zone_raw, "WAREHOUSE")
+        cat = str(raw.get("category") or "").strip().lower()
+        if cat not in ("armor", "weapon", "ammo", "medical", "ship_part", "cargo"):
+            cat = classify_item_category(name)
+        img_path = str(raw.get("image_path") or "").strip()
+        thumb_url = ""
+        if img_path and os.path.exists(img_path):
+            thumb_url = f"/api/star-inventory/thumb?path={os.path.basename(img_path)}"
+        return {
+            "id": str(raw.get("id") or f"si_{int(time.time()*1000)}_{idx}"),
+            "name": name,
+            "quantity": max(1, int(raw.get("quantity") or raw.get("qty") or 1)),
+            "zone": zone,
+            "category": cat,
+            "value_auec": max(0, int(raw.get("value_auec") or raw.get("price") or 0)),
+            "registered_to_you": bool(raw.get("registered_to_you", False)),
+            "confidence": round(float(raw.get("confidence", 1.0) or 1.0), 3),
+            "source": str(raw.get("source") or "manual"),
+            "image_path": img_path,
+            "thumb_url": thumb_url,
+            "details": list(raw.get("details") or []) if isinstance(raw.get("details"), list) else [],
+            "last_seen": str(raw.get("last_seen") or datetime.now().strftime("%H:%M:%S")),
+        }
+
+    def resolve_thumbnail_path(self, filename: str) -> Optional[Path]:
+        """Resolve a safe basename thumbnail from local star_inventory_exports/images or external star inventory."""
+        safe_name = os.path.basename(str(filename or ""))
+        if not safe_name or ".." in safe_name:
+            return None
+        search_dirs = [self.images_dir]
+        if self.external_source_dir:
+            search_dirs.append(Path(self.external_source_dir) / "exports" / "images")
+        for d in search_dirs:
+            cand = d / safe_name
+            if cand.is_file():
+                return cand
+        return None
+
+    def _load_persisted_or_external(self) -> None:
+        if self.state_file.exists():
+            try:
+                data = json.loads(self.state_file.read_text(encoding="utf-8"))
+                items = [self._normalize_item_dict(it, i) for i, it in enumerate(data.get("items") or [])]
+                self._items = items
+                self._loadout = dict(data.get("loadout") or {})
+                self._source_label = str(data.get("source_label") or "Star Inventory Local")
+                return
+            except Exception:
+                pass
+
+        # Auto-import latest scan from external 'star inventory/exports' if present!
+        if self.external_source_dir:
+            self.import_from_external_folder(self.external_source_dir, save=True, notify=False)
+
+    def _save_state(self) -> None:
+        try:
+            self.exports_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "exported_at": datetime.now().isoformat(),
+                "source_label": self._source_label,
+                "count": len(self._items),
+                "loadout": self._loadout,
+                "items": self._items,
+            }
+            self.state_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    def import_from_external_folder(self, folder_path: Optional[str] = None, save: bool = True, notify: bool = True) -> tuple[bool, str]:
+        target = Path(folder_path or self.external_source_dir or "")
+        if not target.exists():
+            return False, "Pasta Star Inventory não encontrada."
+        exp_dir = target / "exports" if (target / "exports").is_dir() else target
+        json_files = sorted(exp_dir.glob("inventario_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not json_files:
+            json_files = sorted(exp_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not json_files:
+            return False, f"Nenhum ficheiro JSON encontrado em {exp_dir}."
+
+        latest = json_files[0]
+        try:
+            data = json.loads(latest.read_text(encoding="utf-8"))
+            raw_list = data if isinstance(data, list) else (data.get("items") or [])
+            if str(target) and not self.external_source_dir:
+                self.external_source_dir = str(target)
+            with self._lock:
+                self._items = [self._normalize_item_dict(it, i) for i, it in enumerate(raw_list)]
+                if isinstance(data, dict) and isinstance(data.get("loadout"), dict):
+                    self._loadout = dict(data["loadout"])
+                self._source_label = f"Importado ({latest.name})"
+                self._status_msg = f"✅ {len(self._items)} itens carregados de {latest.name}"
+            if save:
+                self._save_state()
+            if notify:
+                self._notify()
+            return True, f"Importados {len(self._items)} itens de {latest.name}."
+        except Exception as e:
+            return False, f"Erro ao importar {latest.name}: {e}"
+
+    def import_items_payload(self, data: object) -> tuple[bool, str]:
+        raw_list = data if isinstance(data, list) else (data.get("items") if isinstance(data, dict) else None)
+        if not isinstance(raw_list, list):
+            return False, "JSON inválido: esperada lista de itens."
+        with self._lock:
+            self._items = [self._normalize_item_dict(it, i) for i, it in enumerate(raw_list)]
+            if isinstance(data, dict) and isinstance(data.get("loadout"), dict):
+                self._loadout = dict(data["loadout"])
+            self._source_label = "JSON Importado"
+            self._status_msg = f"✅ {len(self._items)} itens importados com sucesso."
+        self._save_state()
+        self._notify()
+        return True, f"Importados {len(self._items)} itens."
+
+    def add_manual_item(self, item_data: dict) -> dict:
+        norm = self._normalize_item_dict({**item_data, "source": "manual"}, len(self._items))
+        with self._lock:
+            self._items.insert(0, norm)
+        self._save_state()
+        self._notify()
+        return norm
+
+    def remove_item(self, item_id: str) -> None:
+        with self._lock:
+            self._items = [it for it in self._items if it.get("id") != item_id]
+        self._save_state()
+        self._notify()
+
+    def clear_items(self) -> None:
+        with self._lock:
+            self._items = []
+            self._status_msg = "Lista de itens limpa. Pronto para novo varrimento."
+        self._save_state()
+        self._notify()
+
+    def export_timestamped_json(self) -> tuple[bool, str]:
+        self.exports_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_path = self.exports_dir / f"inventario_{ts}.json"
+        with self._lock:
+            payload = {
+                "exported_at": datetime.now().isoformat(),
+                "count": len(self._items),
+                "loadout": self._loadout,
+                "items": self._items,
+            }
+        out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        self._last_export_file = str(out_path)
+        self._status_msg = f"💾 Exportado ({len(self._items)} itens) para {out_path.name}"
+        self._notify()
+        return True, str(out_path)
+
+    def update_settings(self, overlay_hotkey: Optional[str] = None, scan_hotkey: Optional[str] = None, hotkeys_enabled: Optional[bool] = None) -> None:
+        changed = False
+        if overlay_hotkey and overlay_hotkey.strip().lower() != self.overlay_hotkey:
+            self.overlay_hotkey = overlay_hotkey.strip().lower()
+            changed = True
+        if scan_hotkey and scan_hotkey.strip().lower() != self.scan_hotkey:
+            self.scan_hotkey = scan_hotkey.strip().lower()
+            changed = True
+        if hotkeys_enabled is not None and bool(hotkeys_enabled) != self.hotkeys_enabled:
+            self.hotkeys_enabled = bool(hotkeys_enabled)
+            changed = True
+        if changed:
+            if self.hotkeys_enabled:
+                self._hotkeys.start(self.overlay_hotkey, self.scan_hotkey)
+            else:
+                self._hotkeys.stop()
+            self._notify()
+
+    def export_config(self) -> dict:
+        return {
+            "hotkey": self.overlay_hotkey,
+            "scan_hotkey": self.scan_hotkey,
+            "hotkeys_enabled": self.hotkeys_enabled,
+            "external_source_dir": self.external_source_dir,
+            "ocr_confidence_threshold": self.ocr_threshold,
+        }
+
+    # -------------------- OVERLAY HUD & LIVE SCANNERS --------------------
+    def toggle_overlay(self) -> None:
+        if self._overlay_visible:
+            self._overlay_visible = False
+            self._hud.hide()
+            self._status_msg = "HUD Overlay fechado."
+        else:
+            self._overlay_visible = True
+            self._hud.show(
+                "STAR INVENTORY // HUD ATIVO",
+                f"Prima {self.scan_hotkey.upper()} em frente ao Freight Manager para Auto-Sweep",
+                tone="info",
+            )
+            self._status_msg = f"HUD Overlay ativo sobre o jogo ({self.scan_hotkey.upper()} inicia varrimento)."
+        self._notify()
+
+    def toggle_auto_sweep(self) -> None:
+        if self._scanning:
+            self.stop_all_scans()
+        else:
+            self.start_auto_sweep()
+
+    def start_auto_sweep(self, clear_existing: bool = False) -> tuple[bool, str]:
+        if self._scanning:
+            return False, "Já existe um varrimento em curso."
+        self.stop_hover_scan()
+        capturer, analyzer = self._ensure_vision_ready()
+        if clear_existing:
+            with self._lock:
+                self._items = []
+        self._scanning = True
+        self._alignment = None
+        self._overlay_visible = True
+        self._status_msg = "🚀 Auto-Sweep iniciado! Posicione-se em frente ao Freight Manager (Borderless)..."
+        self._hud.show("STAR INVENTORY // AUTO-SWEEP", self._status_msg, tone="scan")
+        self._notify()
+
+        def _on_align(align: AlignmentStatus):
+            self._alignment = align.to_dict()
+            self._hud.update_banner(
+                "STAR INVENTORY // ALINHAMENTO" if not align.is_centered else "STAR INVENTORY // A VARRER",
+                align.guidance,
+                tone="warn" if not align.is_centered else "scan",
+            )
+            self._notify()
+
+        def _on_status(msg: str):
+            self._status_msg = msg
+            self._hud.update_banner(
+                f"STAR INVENTORY // AUTO-SWEEP ({len(self._items)} itens • {self.scan_hotkey.upper()} parar)",
+                msg,
+                tone="scan",
+            )
+            self._notify()
+
+        def _on_item(item: InventoryItem, _box: DetectedBox):
+            norm = self._normalize_item_dict(item.to_dict(), len(self._items))
+            with self._lock:
+                self._items.insert(0, norm)
+                self._source_label = f"Auto-Sweep OCR ({analyzer.acceleration_backend})"
+            self._notify()
+
+        def _on_finished(total: int):
+            self._scanning = False
+            self._save_state()
+            self._status_msg = f"✅ Varrimento concluído! {total} cartão(ões) lidos nesta sessão ({len(self._items)} total)."
+            self._hud.update_banner("STAR INVENTORY // CONCLUÍDO", self._status_msg, tone="ok")
+            self._notify()
+
+        self._sweep_worker = AutoSweepWorker(
+            capturer=capturer,
+            analyzer=analyzer,
+            images_dir=self.images_dir,
+            memory_writable_dir=self.memory_dir,
+            on_alignment=_on_align,
+            on_status=_on_status,
+            on_item=_on_item,
+            on_finished=_on_finished,
+        )
+        self._sweep_worker.start()
+        return True, self._status_msg
+
+    def start_hover_scan(self) -> tuple[bool, str]:
+        if self._hover_active:
+            return False, "Modo Rato (Hover OCR) já está ativo."
+        self.stop_all_scans()
+        capturer, analyzer = self._ensure_vision_ready()
+        self._hover_active = True
+        self._hover_stop.clear()
+        self._overlay_visible = True
+        self._status_msg = "🖱️ Modo Rato (Hover OCR) ativo — passe o rato sobre qualquer item no inventário do Star Citizen!"
+        self._hud.show("STAR INVENTORY // MODO RATO (HOVER OCR)", self._status_msg, tone="scan")
+        self._notify()
+
+        def _hover_loop():
+            last_name = ""
+            while not self._hover_stop.is_set():
+                try:
+                    cx, cy = get_cursor_pos()
+                    tip_reg = capturer.clamp_region(Region(left=cx - 240, top=cy - 140, width=520, height=280))
+                    crop = capturer.grab_region(tip_reg)
+                    if crop is not None:
+                        res = analyzer.analyze_hover_tooltip(crop, (0, 0))
+                        if res.items:
+                            it = res.items[0]
+                            key = it.name.strip().lower()
+                            if key and key != last_name:
+                                last_name = key
+                                it.zone = "WAREHOUSE"
+                                it.source = "hover"
+                                norm = self._normalize_item_dict(it.to_dict(), len(self._items))
+                                with self._lock:
+                                    # Update existing item by name or prepend new
+                                    replaced = False
+                                    for idx_ex, ex in enumerate(self._items):
+                                        if ex.get("name", "").strip().lower() == key:
+                                            self._items[idx_ex] = norm
+                                            replaced = True
+                                            break
+                                    if not replaced:
+                                        self._items.insert(0, norm)
+                                    self._source_label = f"Hover OCR ({analyzer.acceleration_backend})"
+                                self._save_state()
+                                self._status_msg = f"✓ Lido (Hover {res.ocr_ms:.0f}ms): {it.name} x{it.quantity}"
+                                self._hud.update_banner("STAR INVENTORY // ITEM DETETADO", self._status_msg, tone="ok")
+                                self._notify()
+                except Exception:
+                    pass
+                self._hover_stop.wait(0.32)
+
+        self._hover_thread = threading.Thread(target=_hover_loop, daemon=True)
+        self._hover_thread.start()
+        return True, self._status_msg
+
+    def stop_hover_scan(self) -> None:
+        if self._hover_active:
+            self._hover_stop.set()
+            self._hover_active = False
+
+    def stop_all_scans(self) -> None:
+        if self._sweep_worker is not None and self._sweep_worker.is_alive():
+            self._sweep_worker.request_stop()
+        self.stop_hover_scan()
+        self._scanning = False
+        self._status_msg = "⏹️ Varrimento parado."
+        if self._overlay_visible:
+            self._hud.update_banner("STAR INVENTORY // PARADO", f"Prima {self.scan_hotkey.upper()} para iniciar novo varrimento", tone="info")
+        self._notify()
+
+    def get_state(self) -> dict:
+        with self._lock:
+            items_copy = list(self._items)
+            loadout_copy = dict(self._loadout)
+        backend_ocr = self._analyzer.acceleration_backend if self._analyzer else "Windows Native OCR (WinRT)"
+        backend_cap = self._capturer.backend_name if self._capturer else "Auto (DXGI / Win32)"
+        return {
+            "items": items_copy,
+            "loadout": loadout_copy,
+            "count": len(items_copy),
+            "total_units": sum(int(i.get("quantity", 1) or 1) for i in items_copy),
+            "scanning": self._scanning,
+            "hover_active": self._hover_active,
+            "overlay_visible": self._overlay_visible,
+            "status_msg": self._status_msg,
+            "source_label": self._source_label,
+            "alignment": self._alignment,
+            "ocr_backend": backend_ocr,
+            "capture_backend": backend_cap,
+            "overlay_hotkey": self.overlay_hotkey,
+            "scan_hotkey": self.scan_hotkey,
+            "hotkeys_enabled": self.hotkeys_enabled,
+            "external_source_dir": self.external_source_dir,
+            "last_export_file": self._last_export_file,
+        }

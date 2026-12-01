@@ -17,6 +17,13 @@ for fname in os.listdir(web_dir):
     if os.path.isfile(fpath):
         web_datas.append((fpath, "web"))
 
+si_mem_dir = os.path.join(pkg_dir, "star_inventory", "assets", "memory")
+if os.path.isdir(si_mem_dir):
+    for fname in os.listdir(si_mem_dir):
+        fpath = os.path.join(si_mem_dir, fname)
+        if os.path.isfile(fpath):
+            web_datas.append((fpath, os.path.join("star_inventory_assets", "memory")))
+
 hidden_imports = [
     "actionmaps_fixer",
     "config",
@@ -32,6 +39,16 @@ hidden_imports = [
     "rgb_conflict_scanner",
     "sc_grpc_telemetry",
     "sc_process_monitor",
+    "star_inventory",
+    "star_inventory.models",
+    "star_inventory.capture",
+    "star_inventory.card_memory",
+    "star_inventory.ocr_engine",
+    "star_inventory.panel_detector",
+    "star_inventory.auto_scanner",
+    "star_inventory.hotkey",
+    "star_inventory.overlay_hud",
+    "star_inventory.service",
     "switch_engine",
     "tray_service",
     "updater",
@@ -87,7 +104,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "IPython", "matplotlib", "scipy", "pandas", "PyQt5", "PyQt6", "PySide6"],
+    excludes=["pytest", "IPython", "matplotlib", "scipy", "pandas", "PyQt5", "PyQt6", "PySide6", "cv2", "onnxruntime", "rapidocr_onnxruntime"],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
