@@ -6500,8 +6500,8 @@ function applyRazerStatus(data) {
   if (layoutHint) {
     const lay = razerState.keyboard_layout || 'full';
     layoutHint.textContent = (lay === '60pct' || lay === '65pct')
-      ? 'Layout 60%/65%: 1–0 Vida/Casco • Q–P Escudos/O₂'
-      : 'F1–F12: Vida/Casco • 1–0: Escudos/O₂';
+      ? 'Layout 60%/65%: 1–0 Primária (Vida) • Q–P Secundária (Escudos/O₂)'
+      : 'F1–F12: Primária (Vida/Casco) • 1–0: Secundária (Escudos/O₂)';
   }
 
   const chkEn = document.getElementById('chk-razer-enabled');

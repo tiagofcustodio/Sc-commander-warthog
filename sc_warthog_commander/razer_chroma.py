@@ -431,33 +431,31 @@ def render_razer_keyboard_matrix(
         bars = telemetry_bars or {}
         top_pct = max(0.0, min(100.0, float(bars.get("primary_pct", 100.0))))
         sub_pct = max(0.0, min(100.0, float(bars.get("secondary_pct", 100.0))))
-        amb_bgr = rgb_to_razer_bgr(*scale_rgb(p_rgb, br * 0.42))
-        for r in range(ROWS):
-            for c in range(COLS):
-                grid[r][c] = amb_bgr
 
-        top_col = (0, 230, 118) if top_pct > 60 else ((255, 170, 0) if top_pct > 30 else (255, 25, 45))
-        top_bgr = rgb_to_razer_bgr(*scale_rgb(top_col, br))
-        sub_col = (0, 200, 255) if sub_pct > 35 else (192, 64, 255)
-        sub_bgr = rgb_to_razer_bgr(*scale_rgb(sub_col, br))
-        dim_bgr = rgb_to_razer_bgr(*scale_rgb((20, 28, 40), br))
+        # Resto do teclado fica apagado/neutro para que APENAS F1-F12 e 1-0 assumam as cores das barras!
+        # F1-F12 (Vida/Casco) -> Cor Primária escolhida pelo utilizador
+        # 1-0 (Escudos/O2)    -> Cor Secundária escolhida pelo utilizador
+        top_pulse = (0.45 + 0.55 * (0.5 + 0.5 * math.sin(t * 7.5 * spd))) if top_pct <= 25.0 else 1.0
+        top_bgr = rgb_to_razer_bgr(*scale_rgb(p_rgb, br * top_pulse))
+        sub_bgr = rgb_to_razer_bgr(*scale_rgb(s_rgb, br))
+        off_bgr = 0
 
         if layout in ("60pct", "65pct"):
-            # Teclados 60%/65% não têm linha F1-F12: usa 1..0 (row 1) para Saúde e Q..P (row 2) para Escudos/O2!
+            # Teclados 60%/65% não têm linha F1-F12: usa 1..0 (row 1) para Vida e Q..P (row 2) para Escudos/O2!
             lit_top = int(round((top_pct / 100.0) * 10))
             for idx in range(10):
-                grid[1][2 + idx] = top_bgr if idx < lit_top else dim_bgr
+                grid[1][2 + idx] = top_bgr if idx < lit_top else off_bgr
             lit_sub = int(round((sub_pct / 100.0) * 10))
             for idx in range(10):
-                grid[2][2 + idx] = sub_bgr if idx < lit_sub else dim_bgr
+                grid[2][2 + idx] = sub_bgr if idx < lit_sub else off_bgr
         else:
             # Teclados Full / TKL / 75%: F1..F12 (row 0, cols 3..14) + 1..0 (row 1, cols 2..11)
             lit_top = int(round((top_pct / 100.0) * 12))
             for idx in range(12):
-                grid[0][3 + idx] = top_bgr if idx < lit_top else dim_bgr
+                grid[0][3 + idx] = top_bgr if idx < lit_top else off_bgr
             lit_sub = int(round((sub_pct / 100.0) * 10))
             for idx in range(10):
-                grid[1][2 + idx] = sub_bgr if idx < lit_sub else dim_bgr
+                grid[1][2 + idx] = sub_bgr if idx < lit_sub else off_bgr
         return grid
 
     col = rgb_to_razer_bgr(*scale_rgb(p_rgb, br))
@@ -499,9 +497,8 @@ def compute_representative_rgb(
         rf, gf, bf = colorsys.hsv_to_rgb((t * 0.14 * spd) % 1.0, 0.92, br)
         return (int(rf * 255), int(gf * 255), int(bf * 255))
     if ef == "health_bar_fkeys":
-        pct = max(0.0, min(100.0, float((telemetry_bars or {}).get("primary_pct", 100.0))))
-        col = (0, 230, 118) if pct > 60 else ((255, 170, 0) if pct > 30 else (255, 25, 45))
-        return scale_rgb(col, br)
+        # Periféricos sem teclas F1-F12 (tapete/keypad/rato) acompanham a Cor Primária escolhida
+        return scale_rgb(primary_rgb, br)
     return scale_rgb(primary_rgb, br)
 
 
@@ -864,6 +861,7 @@ class _RazerDirect90ByteWriter:
         self.layout = "full"
         self.is_peripheral = False
         self.tx_id = 0x1F
+        self.custom_tx_id = 0x3F
         self.proto = "ext_static_5"
         self.matrix_cols = 22
 
@@ -938,11 +936,18 @@ class _RazerDirect90ByteWriter:
             _, st_ext5 = self._xfer(self.tx_id, 0x0F, 0x84, bytes([0x01, 0x05, 0x00]), wait_reply=True)
             if st_ext5 == 0x02:
                 if not self.is_peripheral and self.layout not in ("keypad", "single_zone"):
-                    # Testa suporte Per-Key Custom Row (0x0F, 0x03)
-                    probe_row = bytes([0x00, 0x00, 0, 0, self.matrix_cols - 1]) + bytes([0, 0, 0] * self.matrix_cols)
+                    # Testa suporte Per-Key Custom Row (0x0F, 0x03 com data_size 0x47 = 71 bytes, protocolo OpenRazer)
+                    probe_row = (bytes([0x00, 0x00, 0, 0, self.matrix_cols - 1]) + bytes(66))[:71]
                     _, st_pk = self._xfer(self.tx_id, 0x0F, 0x03, probe_row, wait_reply=True)
                     if st_pk == 0x02:
                         self.proto = "ext_perkey"
+                        # OpenRazer/OpenRGB usam tx_id 0x3F (ou self.tx_id) + data_size 0x0C (12 bytes) + led_id 0x00 para Custom Frame!
+                        self.custom_tx_id = self.tx_id
+                        for ctx in (0x3F, self.tx_id):
+                            _, st_cf = self._xfer(ctx, 0x0F, 0x02, bytes([0x00, 0x00, 0x08]) + bytes(9), wait_reply=True)
+                            if st_cf == 0x02:
+                                self.custom_tx_id = ctx
+                                break
                     else:
                         self.proto = "ext_static_5"
                 else:
@@ -982,13 +987,18 @@ class _RazerDirect90ByteWriter:
         return ok
 
     def push_matrix(self, mat_bgr: list[list[int]]) -> bool:
-        """Envia matriz Per-Key completa (6 linhas x 18/22 colunas) diretamente por USB 90-byte sem Synapse!"""
+        """
+        Envia matriz Per-Key completa (6 linhas x 18/22 colunas) diretamente por USB 90-byte sem Synapse!
+        Segue exatamente o protocolo OpenRazer/OpenRGB:
+          - Linhas: 0x0F, 0x03 com data_size = 0x47 (71 bytes = 5 header + 66 RGB)
+          - Ativação Custom Frame: 0x0F, 0x02 com data_size = 0x0C (12 bytes: [NOSTORE=0x00, ZERO_LED=0x00, CUSTOM=0x08, 0..0])
+        """
         if not self.handle or self.proto != "ext_perkey":
             return False
         n_cols = self.matrix_cols
         for r_idx in range(min(ROWS, len(mat_bgr))):
             row = mat_bgr[r_idx]
-            rgb_bytes = bytearray(n_cols * 3)
+            rgb_bytes = bytearray(66)  # 22*3=66 -> header(5)+66 = 71 (0x47) exigido pelo firmware Razer!
             for c_idx in range(n_cols):
                 bgr = int(row[c_idx]) if c_idx < len(row) else 0
                 rgb_bytes[c_idx * 3] = bgr & 0xFF
@@ -998,9 +1008,9 @@ class _RazerDirect90ByteWriter:
             ok, _ = self._xfer(self.tx_id, 0x0F, 0x03, args, wait_reply=False)
             if not ok:
                 return False
-            time.sleep(0.0025)
-        # Ativa Custom Frame (0x08) em RAM volátil (NOSTORE)
-        ok, _ = self._xfer(self.tx_id, 0x0F, 0x02, bytes([0x00, 0x05, 0x08]), wait_reply=False)
+            time.sleep(0.003)
+        # Ativa Custom Frame (0x08) em RAM volátil (NOSTORE=0x00, ZERO_LED=0x00, data_size=0x0C = 12 bytes)
+        ok, _ = self._xfer(self.custom_tx_id, 0x0F, 0x02, bytes([0x00, 0x00, 0x08]) + bytes(9), wait_reply=False)
         return ok
 
     def close(self):
