@@ -5760,7 +5760,7 @@ function openUpdatePromptModal(data) {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
 
-  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.3.1').replace(/^v/i, '');
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.3.2').replace(/^v/i, '');
   if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
   if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
   if (stEl) {
@@ -5963,7 +5963,7 @@ function exportCompleteMappingsPDF() {
   const modeLabel = singleModeEnabled
     ? '🔒 Modo Único (Teclas Iguais para Tudo)'
     : (cachedModesSummary.find(p => p.id === currentProfile)?.name || currentProfile);
-  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.3.1').trim();
+  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.3.2').trim();
   const nowStr = new Date().toLocaleString('pt-PT');
 
   const thrImgSrc = document.getElementById('vmap-img-throttle')?.getAttribute('src') || '/x56_throttle.png';
@@ -6463,6 +6463,21 @@ function applyRazerStatus(data) {
       : '<span class="sc-hw-chip">Nenhum teclado Razer USB detetado (Synapse/OpenRGB ainda podem ligar)</span>';
   }
 
+  // Banner de Conflitos RGB (Wallpaper Engine / MSI Mystic Light / Evnia Precision Center / Dynamic Lighting)
+  const confBanner = document.getElementById('sc-rgb-conflicts-banner');
+  const confList = document.getElementById('sc-rgb-conflicts-list');
+  if (confBanner && confList) {
+    const conflicts = Array.isArray(razerState.rgb_conflicts) ? razerState.rgb_conflicts : [];
+    if (conflicts.length > 0) {
+      confBanner.classList.remove('hidden');
+      confList.innerHTML = conflicts.map(c =>
+        `<div>• <strong style="color:#fff;">${_pdfEscapeHtml(c.name)}</strong> <span style="font-family:var(--font-mono); font-size:10px; color:var(--mil-amber);">(${_pdfEscapeHtml(c.process)})</span> — <span style="color:var(--text-secondary);">${_pdfEscapeHtml(c.tip)}</span></div>`
+      ).join('');
+    } else {
+      confBanner.classList.add('hidden');
+    }
+  }
+
   const layoutHint = document.getElementById('razer-layout-hint-lbl');
   if (layoutHint) {
     const lay = razerState.keyboard_layout || 'full';
@@ -6540,6 +6555,14 @@ function reconnectRazer() {
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: 'reconnect_razer' }));
   }
+}
+
+function forceRazerDirectUsbMode() {
+  initAudio();
+  playCockpitSound('chirp');
+  const sel = document.getElementById('sel-razer-mode');
+  if (sel) sel.value = 'hid_lamparray';
+  sendRazerSettings(true, true);
 }
 
 // ---------------- PHILIPS AMBILIGHT / AMBIGLOW UI ----------------

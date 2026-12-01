@@ -919,12 +919,14 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
         v_name = str(vs.get("name") or "").strip()
         v_cls = str(vs.get("class_name") or "").strip()
         v_mfg = str(vs.get("manufacturer") or "").strip()
-        if v_name:
-            state["ship"]["vehicle_name"] = v_name
-        elif v_mfg and v_cls:
-            state["ship"]["vehicle_name"] = f"{v_mfg} {v_cls}"
-        elif v_cls:
-            state["ship"]["vehicle_name"] = v_cls
+        # Limpa sufixos de entity ID (ex.: "ANVL_Liberator_964747874249" -> "ANVL Liberator")
+        if v_cls:
+            clean_vname = f"{v_mfg} {v_cls}".strip() if (v_mfg and v_mfg.lower() not in v_cls.lower()) else v_cls
+        else:
+            clean_vname = re.sub(r"_\d{6,}$", "", v_name)
+        clean_vname = clean_vname.replace("_", " ").strip()
+        if clean_vname:
+            state["ship"]["vehicle_name"] = clean_vname
         v_type = _strip_enum(vs.get("type"), "VEHICLE_TYPE_")
         if v_type:
             state["ship"]["vehicle_type"] = v_type
@@ -998,10 +1000,13 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
                     if bres is not None:
                         state["ship"]["boost_pct"] = _norm_pct(bres)
 
-        # Annunciators oficiais do Star Citizen (hit, misl, shld, qdrv, prox, pwr, wpn, thr, cool, radr)
+        # Annunciators oficiais do Star Citizen (pwr, wpn, thr, shld, cool, qdrv, radr, prox, hit, misl)
         ann = vs.get("annunciators")
         warnings_set = set()
         ann_clean = {}
+        is_nav_hud = bool((vs.get("flight") or {}).get("settings", {}).get("advanced_hud_enabled_nav", False))
+        cur_speed = float(state["flight"].get("speed_ms", 0.0))
+
         if isinstance(ann, dict):
             for ak, av in ann.items():
                 st_str = _strip_enum(av, "ANNUNCIATOR_STATE_")
@@ -1009,29 +1014,42 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
                     ann_clean[ak] = st_str
             state["ship"]["annunciators"] = ann_clean
 
-            def _is_warn(key):
-                v = ann_clean.get(key, "")
-                return ("MINOR" in v) or ("MAJOR" in v)
-
             def _is_major(key):
                 return "MAJOR" in ann_clean.get(key, "")
 
-            if _is_warn("hit"):
-                state["ship"]["last_vehicle_damage_ts"] = now
-                warnings_set.add("hull_damage")
-            if _is_warn("misl"):
-                warnings_set.add("missile_lock")
-            if _is_warn("shld"):
-                warnings_set.add("shield_down")
-            if _is_warn("prox"):
-                warnings_set.add("proximity")
-            if any(_is_major(k) for k in ("pwr", "wpn", "thr", "cool")):
-                warnings_set.add("master_warning")
+            def _is_flashing(key):
+                return "FLASHING" in ann_clean.get(key, "")
 
-            qdrv_active = _is_warn("qdrv") or state["flight"]["speed_ms"] > 50000.0
+            qdrv_st = ann_clean.get("qdrv", "")
+            # Salto Quântico real: velocidade > 5000 m/s (voo normal máx ~1450 m/s) OU QDrive a fazer spool/salto em modo NAV!
+            qdrv_active = (cur_speed > 5000.0) or (
+                is_nav_hud and qdrv_st in ("MINOR_FLASHING", "MAJOR_FLASHING")
+            )
             state["flight"]["quantum_active"] = qdrv_active
             if qdrv_active:
                 state["flight"]["flight_mode"] = "NAV-QT"
+
+            # Dano no casco/nave: apenas quando HIT está ativo/a piscar (MINOR_FLASHING / MAJOR_ON / MAJOR_FLASHING)
+            if _is_major("hit") or _is_flashing("hit"):
+                state["ship"]["last_vehicle_damage_ts"] = now
+                warnings_set.add("hull_damage")
+
+            # Alerta de Míssil: EXCLUSIVAMENTE no annunciator MISL em estado MAJOR (e NUNCA durante Salto Quântico!)
+            if (not qdrv_active) and _is_major("misl"):
+                warnings_set.add("missile_lock")
+
+            # Escudos em baixo: apenas em estado MAJOR (colapso sob fogo) e NUNCA durante Quantum/NAV onde os escudos desligam de propósito!
+            if (not qdrv_active) and (not is_nav_hud) and _is_major("shld"):
+                warnings_set.add("shield_down")
+
+            if (not qdrv_active) and _is_major("prox"):
+                warnings_set.add("proximity")
+        else:
+            qdrv_active = cur_speed > 5000.0
+            state["flight"]["quantum_active"] = qdrv_active
+            if qdrv_active:
+                state["flight"]["flight_mode"] = "NAV-QT"
+
         state["ship"]["warnings"] = sorted(warnings_set)
     elif locomotion in ("ON_FOOT", "EVA"):
         # Sem veículo ativo no pacote -> a pé / EVA (limpa avisos/velocidade de nave antiga!)

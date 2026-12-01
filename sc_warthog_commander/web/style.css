@@ -2895,6 +2895,19 @@ input[type="range"] {
   word-break: break-word;
 }
 
+.sc-rgb-conflicts-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  background: rgba(240, 164, 38, 0.10);
+  border: 1px solid rgba(240, 164, 38, 0.55);
+  border-left: 3px solid var(--mil-amber);
+}
+.sc-rgb-conflicts-banner.hidden {
+  display: none;
+}
+
 .sc-hw-controls-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

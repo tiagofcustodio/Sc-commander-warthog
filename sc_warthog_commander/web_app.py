@@ -1773,6 +1773,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 )
                 config["razer_chroma"] = razer_chroma.export_config()
                 save_config(config)
+                if data.get("log_event"):
+                    reactive_lighting.hold_manual_preview(5.0, "Manual Razer (5s)")
                 st = razer_chroma.get_status()
                 await hub.broadcast({"type": "razer_status", **st})
                 if data.get("log_event"):
@@ -1810,6 +1812,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 )
                 config["philips_ambilight"] = philips_ambilight.export_config()
                 save_config(config)
+                if data.get("log_event"):
+                    reactive_lighting.hold_manual_preview(5.0, "Manual Ambilight (5s)")
                 st = philips_ambilight.get_status()
                 await hub.broadcast({"type": "ambilight_status", **st})
                 if data.get("log_event"):

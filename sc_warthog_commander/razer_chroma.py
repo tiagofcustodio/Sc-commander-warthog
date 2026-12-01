@@ -32,6 +32,83 @@ import urllib.request
 import urllib.error
 from typing import Callable, Optional
 
+try:
+    import psutil
+except Exception:
+    psutil = None
+
+try:
+    import winreg
+except Exception:
+    winreg = None
+
+
+def detect_rgb_conflicts() -> list[dict]:
+    """
+    Deteta processos e serviços do Windows conhecidos por sobreporem o controlo RGB
+    de teclados Razer / monitores Philips (ex.: Wallpaper Engine, MSI Mystic Light,
+    Evnia Precision Center, SignalRGB, iCUE, Armoury Crate, Windows Dynamic Lighting).
+    """
+    conflicts: list[dict] = []
+    seen_names: set[str] = set()
+
+    known_apps = [
+        (("wallpaper64.exe", "wallpaper32.exe", "wallpaperservice64.exe"),
+         "Wallpaper Engine", "razer",
+         "Desativa o plugin LED (Definições ➔ Plugins ➔ iCUE & Chroma SDK) ou coloca 'SC HOTAS Commander PRO' no topo em Razer Synapse ➔ Connect ➔ Apps."),
+        (("mystic_light_service.exe", "msi.centralserver.exe"),
+         "MSI Mystic Light", "razer",
+         "Em MSI Center ➔ Mystic Light desativa 'Sincronizar com Razer Chroma / Terceiros'."),
+        (("evnia precision center.exe", "evniaserve.exe"),
+         "Philips Evnia Precision Center", "ambilight",
+         "Fecha o Evnia Precision Center (ou desativa Ambiglow lá) se notar o monitor a voltar à cor anterior."),
+        (("signalrgb.exe",),
+         "SignalRGB", "all",
+         "SignalRGB toma controlo exclusivo USB de todos os teclados/LEDs; fecha-o enquanto usas o SC Commander."),
+        (("icue.exe",),
+         "Corsair iCUE", "razer",
+         "Desativa integrações SDK externas em iCUE se estiver a competir pelo teclado."),
+        (("lightingservice.exe", "armourycrate.service.exe"),
+         "ASUS Aura / Armoury Crate", "all",
+         "Pode competir por dispositivos USB HID LampArray."),
+    ]
+
+    if psutil is not None:
+        running = set()
+        for p in psutil.process_iter(["name"]):
+            try:
+                nm = (p.info.get("name") or "").strip().lower()
+                if nm:
+                    running.add(nm)
+            except Exception:
+                pass
+        for proc_names, label, scope, tip in known_apps:
+            matched = [pn for pn in proc_names if pn in running]
+            if matched and label not in seen_names:
+                seen_names.add(label)
+                conflicts.append({
+                    "name": label,
+                    "process": matched[0],
+                    "scope": scope,
+                    "tip": tip,
+                })
+
+    if winreg is not None:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Lighting") as k:
+                val, _ = winreg.QueryValueEx(k, "AmbientLightingEnabled")
+                if int(val or 0) != 0:
+                    conflicts.append({
+                        "name": "Windows Dynamic Lighting",
+                        "process": "Windows 11",
+                        "scope": "all",
+                        "tip": "Desativa 'Usar Iluminação Dinâmica' em Definições do Windows ➔ Personalização ➔ Iluminação Dinâmica.",
+                    })
+        except Exception:
+            pass
+
+    return conflicts
+
 
 CHROMA_SDK_URLS = [
     "http://localhost:54235/razer/chromasdk",
@@ -529,11 +606,10 @@ def detect_razer_devices() -> dict:
             try:
                 attrs = _RazerHIDAttrs()
                 attrs.Size = ctypes.sizeof(attrs)
-                if not _WIN32_HID.hid.HidD_GetAttributes(h, ctypes.byref(attrs)) or attrs.VendorID != RAZER_VID:
+                if not _WIN32_HID.hid.HidD_GetAttributes(h, ctypes.byref(attrs)):
                     continue
+                vid = int(attrs.VendorID)
                 pid = int(attrs.ProductID)
-                pbuf = ctypes.create_unicode_buffer(128)
-                prod = pbuf.value.strip() if _WIN32_HID.hid.HidD_GetProductString(h, pbuf, ctypes.sizeof(pbuf)) else ""
 
                 up, usage, flen = 0, 0, 0
                 pp = ctypes.c_void_p(0)
@@ -545,12 +621,21 @@ def detect_razer_devices() -> dict:
                         flen = int(caps.FeatureReportByteLength)
                     _WIN32_HID.hid.HidD_FreePreparsedData(pp)
 
-                rec = by_pid.get(pid)
+                # Aceita TODOS os dispositivos Razer (VID 0x1532) E qualquer teclado USB HID LampArray (UP 0x59) de outras marcas!
+                if vid != RAZER_VID and up != 0x59:
+                    continue
+
+                pbuf = ctypes.create_unicode_buffer(128)
+                prod = pbuf.value.strip() if _WIN32_HID.hid.HidD_GetProductString(h, pbuf, ctypes.sizeof(pbuf)) else ""
+
+                dev_key = (vid, pid)
+                rec = by_pid.get(dev_key)
                 if not rec:
-                    cat = RAZER_KEYBOARD_PIDS.get(pid)
-                    name = prod or (cat[0] if cat else f"Razer USB (PID {pid:04X})")
+                    cat = RAZER_KEYBOARD_PIDS.get(pid) if vid == RAZER_VID else None
+                    name = prod or (cat[0] if cat else f"USB Keyboard (VID {vid:04X}:PID {pid:04X})")
                     layout = cat[1] if cat else _infer_layout_from_name(name)
                     rec = {
+                        "vid": vid,
                         "pid": pid,
                         "pid_hex": f"{pid:04X}",
                         "name": name,
@@ -564,15 +649,15 @@ def detect_razer_devices() -> dict:
                         "lamp_kind": 0,
                         "feature90_path": "",
                     }
-                    by_pid[pid] = rec
-                elif prod and rec["name"].startswith("Razer USB"):
+                    by_pid[dev_key] = rec
+                elif prod and rec["name"].startswith(("Razer USB", "USB Keyboard")):
                     rec["name"] = prod
                     if not rec["in_kb_catalog"]:
                         rec["layout"] = _infer_layout_from_name(prod)
 
                 if up == 0x01 and usage == 0x06:
                     rec["has_kb_usage"] = True
-                if flen == 91 and not rec["feature90_path"]:
+                if vid == RAZER_VID and flen == 91 and not rec["feature90_path"]:
                     rec["feature90_path"] = path
                 if up == 0x59:
                     rec["has_lamparray"] = True
@@ -604,14 +689,21 @@ def detect_razer_devices() -> dict:
 
     for rec in by_pid.values():
         nlow = rec["name"].lower()
-        is_non_kb = any(k in nlow for k in _NON_KEYBOARD_KEYWORDS) and not any(k in nlow for k in _KEYBOARD_KEYWORDS)
-        is_kb = (
-            rec["in_kb_catalog"]
-            or rec["lamp_kind"] == 1
-            or any(k in nlow for k in _KEYBOARD_KEYWORDS)
-            or (rec["has_kb_usage"] and not is_non_kb)
-        )
+        # Para marcas não-Razer, só aceita se for explicitamente LampArrayKind == 1 (Teclado) — NUNCA monitores Philips!
+        if rec["vid"] != RAZER_VID:
+            if rec["lamp_kind"] != 1:
+                continue
+            is_kb = True
+        else:
+            is_non_kb = any(k in nlow for k in _NON_KEYBOARD_KEYWORDS) and not any(k in nlow for k in _KEYBOARD_KEYWORDS)
+            is_kb = (
+                rec["in_kb_catalog"]
+                or rec["lamp_kind"] == 1
+                or any(k in nlow for k in _KEYBOARD_KEYWORDS)
+                or (rec["has_kb_usage"] and not is_non_kb)
+            )
         summary = {
+            "vid_hex": f"{rec['vid']:04X}",
             "pid_hex": rec["pid_hex"],
             "name": rec["name"],
             "layout": rec["layout"],
@@ -623,7 +715,7 @@ def detect_razer_devices() -> dict:
         }
         if is_kb:
             result["keyboards"].append(summary)
-        else:
+        elif rec["vid"] == RAZER_VID:
             result["peripherals"].append({
                 "pid_hex": rec["pid_hex"],
                 "name": rec["name"],
@@ -844,9 +936,12 @@ class RazerChromaController:
         self._last_connect_try: float = 0.0
         self._last_heartbeat_ts: float = 0.0
 
-        self._lamparray_writer = _RazerHIDLampArrayWriter()
-        self._razer90_writer = _RazerDirect90ByteWriter()
+        self._lamparray_writers: list[_RazerHIDLampArrayWriter] = []
+        self._razer90_writers: list[_RazerDirect90ByteWriter] = []
         self._openrgb_client = _RazerOpenRGBClient()
+        self._last_push_ts: float = 0.0
+        self._last_auto_reassert_ts: float = 0.0
+        self._rgb_conflicts: list[dict] = []
 
         self._detected_keyboards: list[dict] = []
         self._detected_peripherals: list[dict] = []
@@ -872,9 +967,11 @@ class RazerChromaController:
 
     def _refresh_detected_hardware(self):
         det = detect_razer_devices()
+        conflicts = detect_rgb_conflicts()
         with self._lock:
             self._detected_keyboards = det["keyboards"]
             self._detected_peripherals = det["peripherals"]
+            self._rgb_conflicts = conflicts
             if det["keyboards"]:
                 self._active_kb_name = det["keyboards"][0]["name"]
                 self._active_kb_layout = det["keyboards"][0]["layout"]
@@ -902,7 +999,7 @@ class RazerChromaController:
                 "contact": "https://github.com/tiagofcustodio/Sc-commander-warthog",
             },
             "device_supported": ["keyboard", "mouse", "headset", "mousepad", "keypad", "chromalink"],
-            "category": "application",
+            "category": "game",
         }
         for sdk_url in CHROMA_SDK_URLS:
             try:
@@ -938,31 +1035,47 @@ class RazerChromaController:
                 self._notify_status()
                 return False
 
-        # 2. USB HID LampArray Direto (BlackWidow V3/V4, Huntsman V2/V3, Ornata V3, DeathStalker V2 — sem Synapse!)
+        # 2. USB HID LampArray Direto — controla TODOS os teclados LampArray ligados simultaneamente (contorna Synapse & Wallpaper Engine!)
         if mode in ("auto", "hid_lamparray"):
+            writers = []
+            names = []
             for kb in kbs:
-                if kb.get("has_lamparray") and self._lamparray_writer.connect(kb):
-                    self._active_backend = "hid_lamparray"
-                    self._connected = True
-                    self._status_msg = f"Razer USB HID LampArray ativo: {kb['name']} ({kb.get('lamp_count', 88)} LEDs — sem Synapse!)"
-                    self._dirty = True
-                    self._notify_status()
-                    return True
+                if kb.get("has_lamparray"):
+                    w = _RazerHIDLampArrayWriter()
+                    if w.connect(kb):
+                        writers.append(w)
+                        names.append(f"{kb['name']} ({kb.get('lamp_count', 88)} LEDs)")
+            if writers:
+                self._lamparray_writers = writers
+                self._active_backend = "hid_lamparray"
+                self._connected = True
+                self._status_msg = f"USB HID LampArray Direto ativo: {', '.join(names)} (ignora Synapse/Wallpaper Engine)"
+                self._dirty = True
+                self._notify_status()
+                return True
             if mode == "hid_lamparray":
-                self._status_msg = "Nenhum teclado Razer com USB HID LampArray (UP 0x59) encontrado."
+                self._status_msg = "Nenhum teclado com USB HID LampArray (UP 0x59) encontrado."
                 self._notify_status()
                 return False
 
-        # 3. Protocolo USB HID 90-byte Direto Razer (teclados antigos/sem Synapse nem LampArray)
+        # 3. Protocolo USB HID 90-byte Direto Razer — controla TODOS os teclados Razer USB ligados
         if mode in ("auto", "razer_usb"):
+            writers90 = []
+            names90 = []
             for kb in kbs:
-                if kb.get("_feature90_path") and self._razer90_writer.connect(kb):
-                    self._active_backend = "razer_usb"
-                    self._connected = True
-                    self._status_msg = f"Razer USB HID Direto ativo: {kb['name']} (modo universal 90-byte)"
-                    self._dirty = True
-                    self._notify_status()
-                    return True
+                if kb.get("_feature90_path"):
+                    w90 = _RazerDirect90ByteWriter()
+                    if w90.connect(kb):
+                        writers90.append(w90)
+                        names90.append(kb["name"])
+            if writers90:
+                self._razer90_writers = writers90
+                self._active_backend = "razer_usb"
+                self._connected = True
+                self._status_msg = f"Razer USB HID Direto ativo: {', '.join(names90)} (modo universal 90-byte)"
+                self._dirty = True
+                self._notify_status()
+                return True
             if mode == "razer_usb":
                 self._status_msg = "Interface USB HID 90-byte Razer indisponível."
                 self._notify_status()
@@ -994,8 +1107,12 @@ class RazerChromaController:
                 self._http_json("DELETE", uri, None, timeout=0.6)
             except Exception:
                 pass
-        self._lamparray_writer.close()
-        self._razer90_writer.close()
+        for w in self._lamparray_writers:
+            w.close()
+        self._lamparray_writers = []
+        for w90 in self._razer90_writers:
+            w90.close()
+        self._razer90_writers = []
         self._openrgb_client.close()
         if was and notify:
             self._notify_status()
@@ -1124,6 +1241,7 @@ class RazerChromaController:
                 "keyboard_layout": self._active_kb_layout,
                 "detected_keyboards": kbs_public,
                 "detected_peripherals": list(self._detected_peripherals),
+                "rgb_conflicts": list(self._rgb_conflicts),
                 "style": self._active_style,
                 "manual_style": self.manual_style,
                 "color": self._active_color,
@@ -1186,23 +1304,36 @@ class RazerChromaController:
                             pass
 
             elif backend == "hid_lamparray":
-                # Divide os LEDs do teclado em 4 zonas horizontais com a animação real!
                 c1 = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
                 c2 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.35, spd, bars)
                 c3 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 0.70, spd, bars)
                 c4 = compute_representative_rgb(style, p_rgb, s_rgb, br, t + 1.05, spd, bars)
-                if not self._lamparray_writer.push_zones([c1, c2, c3, c4]):
+                reassert = (t - self._last_auto_reassert_ts >= 2.0)
+                if reassert:
+                    self._last_auto_reassert_ts = t
+                any_ok = False
+                for w in self._lamparray_writers:
+                    if reassert:
+                        w._set_autonomous(False)
+                    if w.push_zones([c1, c2, c3, c4]):
+                        any_ok = True
+                if not any_ok:
                     self._disconnect_session()
 
             elif backend == "razer_usb":
                 rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
-                if not self._razer90_writer.push_solid(*rgb):
+                any_ok = False
+                for w90 in self._razer90_writers:
+                    if w90.push_solid(*rgb):
+                        any_ok = True
+                if not any_ok:
                     self._disconnect_session()
 
             elif backend == "openrgb":
                 rgb = compute_representative_rgb(style, p_rgb, s_rgb, br, t, spd, bars)
                 if not self._openrgb_client.push_solid(*rgb):
                     self._disconnect_session()
+            self._last_push_ts = t
         except Exception:
             self._disconnect_session()
 
@@ -1232,11 +1363,13 @@ class RazerChromaController:
                     continue
 
             is_animated = self._active_style not in ("solid", "health_bar_fkeys")
-            if self._dirty or is_animated:
+            # Refresh contínuo anti-sobreposição mesmo em modos estáticos/barra de vida (0.28s) para impedir Wallpaper Engine/Synapse Studio de roubar as luzes!
+            need_keepalive_push = (now - self._last_push_ts >= 0.28)
+            if self._dirty or is_animated or need_keepalive_push:
                 self._push_frame(now)
-                time.sleep(0.075 if is_animated else 0.15)
+                time.sleep(0.075 if is_animated else 0.14)
             else:
-                time.sleep(0.15)
+                time.sleep(0.10)
 
     def close(self):
         self._stop_evt.set()

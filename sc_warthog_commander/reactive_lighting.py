@@ -86,9 +86,9 @@ DEFAULT_REACTIVE_RULES: list[dict] = [
     },
     {
         "id": "missile_warning",
-        "name": "Alerta de Míssil / Master Warning",
+        "name": "Alerta de Míssil (Inimigo Travado)",
         "icon": "🚀",
-        "description": "Ativo quando há míssil travado ou alerta crítico na nave",
+        "description": "Ativo APENAS quando há míssil travado ou a aproximar-se (ignora modo NAV / Quantum)",
         "enabled": True,
         "has_threshold": False,
         "threshold": 0,
@@ -298,6 +298,8 @@ class ReactiveLightingEngine:
         warnings = set(str(w).lower() for w in (ship.get("warnings") or []))
         in_veh = bool(ship.get("in_vehicle", False))
 
+        in_qt = bool(flight.get("quantum_active")) or float(flight.get("speed_ms", 0.0)) > 5000.0
+
         if rid == "player_damage_hit":
             return bool(player.get("taking_player_damage") or player.get("bleeding"))
         if rid == "player_low_health":
@@ -307,8 +309,14 @@ class ReactiveLightingEngine:
         if rid == "vehicle_low_hull":
             return in_veh and (float(ship.get("hull_hp_pct", 100.0)) <= thr or "hull_damage" in warnings)
         if rid == "missile_warning":
-            return bool({"missile_lock", "master_warning"} & warnings)
+            # Nunca dispara alerta de míssil durante Salto Quântico nem por master_warning de armas/escudos em NAV!
+            if in_qt:
+                return False
+            return "missile_lock" in warnings
         if rid == "low_shields":
+            # Em modo NAV / Salto Quântico os escudos desligam intencionalmente — não sobrepor Quantum!
+            if in_qt:
+                return False
             return in_veh and (float(ship.get("shield_pct", 100.0)) <= thr or "shield_down" in warnings)
         if rid == "low_oxygen":
             return float(player.get("oxygen_pct", 100.0)) <= thr
@@ -319,7 +327,7 @@ class ReactiveLightingEngine:
         if rid == "low_fuel":
             return in_veh and (float(ship.get("fuel_pct", 100.0)) <= thr or "low_fuel" in warnings)
         if rid == "quantum_travel":
-            return bool(flight.get("quantum_active"))
+            return in_qt
         if rid == "in_flight_idle":
             return in_veh
         if rid == "on_foot_idle":
@@ -389,6 +397,13 @@ class ReactiveLightingEngine:
             x56_eff = _STYLE_TO_X56_EFFECT.get(style, "solid")
             dur = 3500 if is_test else 3000
             self.x56_rgb.trigger_temporary_color(col, dur, effect=x56_eff)
+
+    def hold_manual_preview(self, duration_sec: float = 5.0, label: str = "Manual (Preview)"):
+        """Mantém um teste manual por alguns segundos sem que a telemetria idle o sobreponha de imediato."""
+        with self._lock:
+            self._manual_preview_until = time.time() + max(1.0, float(duration_sec))
+            self._active_rule_id = ""
+            self._active_rule_name = label
 
     def preview_rule(self, rule_id: str, duration_sec: float = 4.0) -> Optional[dict]:
         """Dispara uma pré-visualização imediata de uma regra específica em todos os dispositivos selecionados."""

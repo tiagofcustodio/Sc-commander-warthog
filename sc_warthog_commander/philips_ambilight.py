@@ -864,6 +864,8 @@ class PhilipsAmbilightController:
         self._connected: bool = False
         self._status_msg: str = "A detetar monitores e Philips Ambiglow (USB HID LampArray)..."
         self._last_scan_ts: float = 0.0
+        self._last_push_ts: float = 0.0
+        self._last_auto_reassert_ts: float = 0.0
         self._jointspace_manual_set: bool = False
 
         self._detected_monitors: list[dict] = []
@@ -1199,6 +1201,9 @@ class PhilipsAmbilightController:
 
         try:
             if backend == "hid_lamparray":
+                if t - self._last_auto_reassert_ts >= 2.0:
+                    self._last_auto_reassert_ts = t
+                    self._hid_backend._set_autonomous_mode(False)
                 if not self._hid_backend.push_zones(zones):
                     self._connected = False
             elif backend == "openrgb":
@@ -1257,13 +1262,16 @@ class PhilipsAmbilightController:
                 continue
 
             is_animated = self._active_style not in ("solid", "health_bar_fkeys")
-            if self._dirty or is_animated:
+            # Refresh contínuo anti-sobreposição (impede Evnia Precision Center / firmware de roubar o Ambiglow!)
+            keepalive_interval = 0.75 if self._active_backend in ("hue_bridge", "jointspace") else 0.30
+            need_keepalive = (now - self._last_push_ts >= keepalive_interval)
+            if self._dirty or is_animated or need_keepalive:
                 self._push_frame(now)
-                # Hue Bridge prefere ~5Hz para não saturar Zigbee; HID LampArray aguenta 20Hz liso!
+                self._last_push_ts = now
                 step = 0.22 if self._active_backend in ("hue_bridge", "jointspace") else 0.065
-                time.sleep(step if is_animated else 0.15)
+                time.sleep(step if is_animated else 0.14)
             else:
-                time.sleep(0.15)
+                time.sleep(0.10)
 
     def export_config(self) -> dict:
         with self._lock:
