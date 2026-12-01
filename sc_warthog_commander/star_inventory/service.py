@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -14,13 +15,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
+from PIL import Image
+
 from .auto_scanner import AutoSweepWorker
 from .capture import ScreenCapturer, get_cursor_pos
-from .card_memory import AlignmentStatus
+from .card_memory import AlignmentStatus, CardMemory
 from .hotkey import Win32GlobalHotkeys
 from .models import DetectedBox, InventoryItem, PanelRegions, Region, classify_item_category
 from .ocr_engine import InventoryAnalyzer
 from .overlay_hud import StarInventoryOverlayHUD
+
+_SAFE_HOVER_NAME_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 
 
 class StarInventoryService:
@@ -50,11 +55,11 @@ class StarInventoryService:
         self._lock = threading.Lock()
         self._items: list[dict] = []
         self._loadout: dict = {}
-        self._source_label: str = "Integrado (OCR Pronto)"
+        self._source_label: str = "Modo Rato (OCR Pronto)"
         self._scanning: bool = False
         self._hover_active: bool = False
         self._overlay_visible: bool = False
-        self._status_msg: str = f"Star Inventory OCR pronto • Atalhos: {self.overlay_hotkey.upper()} (HUD) / {self.scan_hotkey.upper()} (Auto-Sweep)"
+        self._status_msg: str = f"Modo Rato pronto • Prime {self.scan_hotkey.upper()} ou clica em 'Modo Rato', passa o rato sobre um item e o programa guarda imagem, nome e descrição!"
         self._alignment: Optional[dict] = None
         self._last_export_file: str = ""
 
@@ -68,7 +73,7 @@ class StarInventoryService:
             overlay_hotkey=self.overlay_hotkey,
             scan_hotkey=self.scan_hotkey,
             on_overlay=self.toggle_overlay,
-            on_scan=self.toggle_auto_sweep,
+            on_scan=self.toggle_hover_scan,
         )
 
         self._load_persisted_or_external()
@@ -130,9 +135,14 @@ class StarInventoryService:
         thumb_url = ""
         if img_path and os.path.exists(img_path):
             thumb_url = f"/api/star-inventory/thumb?path={os.path.basename(img_path)}"
+        details_list = list(raw.get("details") or []) if isinstance(raw.get("details"), list) else []
+        description = str(raw.get("description") or "").strip()
+        if not description and details_list:
+            description = "\n".join(str(d).strip() for d in details_list if str(d).strip())
         return {
             "id": str(raw.get("id") or f"si_{int(time.time()*1000)}_{idx}"),
             "name": name,
+            "description": description,
             "quantity": max(1, int(raw.get("quantity") or raw.get("qty") or 1)),
             "zone": zone,
             "category": cat,
@@ -142,7 +152,7 @@ class StarInventoryService:
             "source": str(raw.get("source") or "manual"),
             "image_path": img_path,
             "thumb_url": thumb_url,
-            "details": list(raw.get("details") or []) if isinstance(raw.get("details"), list) else [],
+            "details": details_list,
             "last_seen": str(raw.get("last_seen") or datetime.now().strftime("%H:%M:%S")),
         }
 
@@ -310,17 +320,20 @@ class StarInventoryService:
             self._overlay_visible = True
             self._hud.show(
                 "STAR INVENTORY // HUD ATIVO",
-                f"Prima {self.scan_hotkey.upper()} em frente ao Freight Manager para Auto-Sweep",
+                f"Prima {self.scan_hotkey.upper()} para ativar/parar o Modo Rato (passa sobre o item para guardar)",
                 tone="info",
             )
-            self._status_msg = f"HUD Overlay ativo sobre o jogo ({self.scan_hotkey.upper()} inicia varrimento)."
+            self._status_msg = f"HUD Overlay ativo sobre o jogo ({self.scan_hotkey.upper()} ativa/para o Modo Rato)."
         self._notify()
 
-    def toggle_auto_sweep(self) -> None:
-        if self._scanning:
+    def toggle_hover_scan(self) -> None:
+        if self._hover_active:
             self.stop_all_scans()
         else:
-            self.start_auto_sweep()
+            self.start_hover_scan()
+
+    def toggle_auto_sweep(self) -> None:
+        self.toggle_hover_scan()
 
     def start_auto_sweep(self, clear_existing: bool = False) -> tuple[bool, str]:
         if self._scanning:
@@ -382,53 +395,147 @@ class StarInventoryService:
         self._sweep_worker.start()
         return True, self._status_msg
 
+    def _capture_hover_item_image(self, capturer: ScreenCapturer, cx: int, cy: int, item_name: str, card_memory: CardMemory) -> str:
+        """Captura a imagem (recorte limpo do cartão/ícone) exatamente debaixo do cursor do rato."""
+        bounds = capturer.screen_bounds
+        icon_size = max(124, min(200, int(bounds.width * 0.08)))
+        self.images_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. Tenta detetar o cartão exato que contém o cursor usando CardMemory (se aplicável)
+        crop_bgr = None
+        try:
+            search_sz = max(360, icon_size * 3)
+            area_reg = capturer.clamp_region(Region(
+                left=cx - search_sz // 2,
+                top=cy - search_sz // 2,
+                width=search_sz,
+                height=search_sz,
+            ))
+            area_bgr = capturer.grab_region(area_reg)
+            if area_bgr is not None:
+                rel_x = cx - area_reg.left
+                rel_y = cy - area_reg.top
+                cards = card_memory.detect_cards(area_bgr, "WAREHOUSE")
+                for c in cards:
+                    if c.x <= rel_x <= c.x + c.w and c.y <= rel_y <= c.y + c.h:
+                        sub = area_bgr[c.y : c.y + c.h, c.x : c.x + c.w]
+                        if sub.size > 0:
+                            crop_bgr = sub
+                            break
+        except Exception:
+            crop_bgr = None
+
+        # 2. Fallback limpo: quadrado centrado diretamente sobre o item sob o cursor
+        if crop_bgr is None:
+            icon_reg = capturer.clamp_region(Region(
+                left=cx - icon_size // 2,
+                top=cy - icon_size // 2,
+                width=icon_size,
+                height=icon_size,
+            ))
+            crop_bgr = capturer.grab_region(icon_reg)
+
+        if crop_bgr is None or crop_bgr.size == 0:
+            return ""
+
+        safe = _SAFE_HOVER_NAME_RE.sub("_", item_name.strip().lower()).strip("_")[:50] or "item"
+        fname = f"hover_{int(time.time() * 1000)}_{safe}.png"
+        out_path = self.images_dir / fname
+        try:
+            rgb = crop_bgr[:, :, ::-1]
+            Image.fromarray(rgb).save(str(out_path), format="PNG")
+            return str(out_path)
+        except Exception:
+            return ""
+
     def start_hover_scan(self) -> tuple[bool, str]:
         if self._hover_active:
-            return False, "Modo Rato (Hover OCR) já está ativo."
+            return False, "Modo Rato já está ativo."
         self.stop_all_scans()
         capturer, analyzer = self._ensure_vision_ready()
+        card_memory = CardMemory(writable_dir=self.memory_dir)
         self._hover_active = True
         self._hover_stop.clear()
         self._overlay_visible = True
-        self._status_msg = "🖱️ Modo Rato (Hover OCR) ativo — passe o rato sobre qualquer item no inventário do Star Citizen!"
-        self._hud.show("STAR INVENTORY // MODO RATO (HOVER OCR)", self._status_msg, tone="scan")
+        self._status_msg = f"🖱️ Modo Rato ATIVO — passa o rato sobre um item no Star Citizen para guardar imagem, nome e descrição ({self.scan_hotkey.upper()} para parar)."
+        self._hud.show("STAR INVENTORY // MODO RATO ATIVO", "Passa o rato sobre um item para guardar imagem, nome e descrição", tone="scan")
         self._notify()
 
         def _hover_loop():
-            last_name = ""
+            last_saved_key = ""
+            last_saved_pos = (-999, -999)
+            anchor_pos = get_cursor_pos()
+            anchor_ts = time.perf_counter()
+
             while not self._hover_stop.is_set():
                 try:
                     cx, cy = get_cursor_pos()
-                    tip_reg = capturer.clamp_region(Region(left=cx - 240, top=cy - 140, width=520, height=280))
+                    now = time.perf_counter()
+                    # Aguarda o rato estabilizar ~240ms sobre o item antes de capturar (evita leituras tremidas)
+                    if abs(cx - anchor_pos[0]) > 14 or abs(cy - anchor_pos[1]) > 14:
+                        anchor_pos = (cx, cy)
+                        anchor_ts = now
+                        self._hover_stop.wait(0.11)
+                        continue
+
+                    if (now - anchor_ts) < 0.24:
+                        self._hover_stop.wait(0.10)
+                        continue
+
+                    # Se já guardámos exatamente nesta posição, aguarda o utilizador mover para outro item
+                    if abs(cx - last_saved_pos[0]) <= 22 and abs(cy - last_saved_pos[1]) <= 22:
+                        self._hover_stop.wait(0.16)
+                        continue
+
+                    bounds = capturer.screen_bounds
+                    bw = max(640, min(960, int(bounds.width * 0.36)))
+                    bh = max(380, min(560, int(bounds.height * 0.38)))
+                    tip_reg = capturer.clamp_region(Region(
+                        left=cx - bw // 2,
+                        top=cy - bh // 2,
+                        width=bw,
+                        height=bh,
+                    ))
                     crop = capturer.grab_region(tip_reg)
                     if crop is not None:
                         res = analyzer.analyze_hover_tooltip(crop, (0, 0))
                         if res.items:
                             it = res.items[0]
                             key = it.name.strip().lower()
-                            if key and key != last_name:
-                                last_name = key
+                            if key:
+                                img_path = self._capture_hover_item_image(capturer, cx, cy, it.name, card_memory)
                                 it.zone = "WAREHOUSE"
                                 it.source = "hover"
+                                if img_path:
+                                    it.image_path = img_path
                                 norm = self._normalize_item_dict(it.to_dict(), len(self._items))
                                 with self._lock:
-                                    # Update existing item by name or prepend new
                                     replaced = False
                                     for idx_ex, ex in enumerate(self._items):
                                         if ex.get("name", "").strip().lower() == key:
+                                            # Preserva descrição/imagem mais completa se já existir
+                                            if not norm.get("description") and ex.get("description"):
+                                                norm["description"] = ex["description"]
+                                            if not norm.get("image_path") and ex.get("image_path"):
+                                                norm["image_path"] = ex["image_path"]
+                                                norm["thumb_url"] = ex.get("thumb_url", "")
                                             self._items[idx_ex] = norm
                                             replaced = True
                                             break
                                     if not replaced:
                                         self._items.insert(0, norm)
-                                    self._source_label = f"Hover OCR ({analyzer.acceleration_backend})"
+                                    self._source_label = f"Modo Rato OCR ({analyzer.acceleration_backend})"
                                 self._save_state()
-                                self._status_msg = f"✓ Lido (Hover {res.ocr_ms:.0f}ms): {it.name} x{it.quantity}"
-                                self._hud.update_banner("STAR INVENTORY // ITEM DETETADO", self._status_msg, tone="ok")
+                                last_saved_key = key
+                                last_saved_pos = (cx, cy)
+                                desc_preview = (norm.get("description") or "").replace("\n", " • ")[:65]
+                                desc_suffix = f" — {desc_preview}" if desc_preview else ""
+                                self._status_msg = f"✅ Guardado ({res.ocr_ms:.0f}ms): {it.name} x{it.quantity}{desc_suffix}"
+                                self._hud.update_banner(f"✓ GUARDADO: {it.name} (x{it.quantity})", desc_preview or "Imagem + Nome guardados!", tone="ok")
                                 self._notify()
                 except Exception:
                     pass
-                self._hover_stop.wait(0.32)
+                self._hover_stop.wait(0.18)
 
         self._hover_thread = threading.Thread(target=_hover_loop, daemon=True)
         self._hover_thread.start()
@@ -444,9 +551,9 @@ class StarInventoryService:
             self._sweep_worker.request_stop()
         self.stop_hover_scan()
         self._scanning = False
-        self._status_msg = "⏹️ Varrimento parado."
+        self._status_msg = f"⏹️ Modo Rato parado. Prime {self.scan_hotkey.upper()} ou clica em 'Modo Rato' para reativar."
         if self._overlay_visible:
-            self._hud.update_banner("STAR INVENTORY // PARADO", f"Prima {self.scan_hotkey.upper()} para iniciar novo varrimento", tone="info")
+            self._hud.update_banner("STAR INVENTORY // PARADO", f"Prima {self.scan_hotkey.upper()} para ativar o Modo Rato", tone="info")
         self._notify()
 
     def get_state(self) -> dict:

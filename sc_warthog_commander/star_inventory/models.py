@@ -112,6 +112,7 @@ class InventoryItem:
     confidence: float = 0.0
     source: DetectionSource = "ocr"
     image_path: Optional[str] = None
+    description: str = ""
     details: list[str] = field(default_factory=list)
     last_seen: str = field(default_factory=lambda: datetime.now().strftime("%H:%M:%S"))
     category: str = ""
@@ -121,13 +122,19 @@ class InventoryItem:
     def __post_init__(self) -> None:
         if not self.category:
             self.category = classify_item_category(self.name)
+        if not self.description and self.details:
+            self.description = " • ".join(str(d).strip() for d in self.details if str(d).strip())
         if not self.item_id:
             self.item_id = f"si_{abs(hash((self.name, self.zone, self.image_path or ''))) % 10**9}"
 
     def to_dict(self) -> dict:
+        desc = str(self.description or "").strip()
+        if not desc and self.details:
+            desc = " • ".join(str(d).strip() for d in self.details if str(d).strip())
         return {
             "id": self.item_id,
             "name": self.name,
+            "description": desc,
             "quantity": int(max(1, self.quantity)),
             "zone": self.zone,
             "category": self.category or classify_item_category(self.name),

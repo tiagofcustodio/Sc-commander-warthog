@@ -392,27 +392,77 @@ class InventoryAnalyzer:
 
             if _is_ui_chrome(text):
                 continue
-            title_candidates.append(((x, y, w, h), text, conf))
+            cleaned_cand = _clean_item_name(text)
+            if not cleaned_cand or _is_ui_chrome(cleaned_cand):
+                continue
+            title_candidates.append(((x, y, w, h), cleaned_cand, conf))
 
-        grouped = self._group_lines(title_candidates)
         boxes: list[DetectedBox] = []
         items: list[InventoryItem] = []
 
-        if grouped:
-            grouped.sort(key=lambda g: (len(g[1]), g[2]), reverse=True)
-            (gx, gy, gw, gh), raw_main_name, avg_conf = grouped[0]
-            main_name = _clean_item_name(raw_main_name)
-            if not main_name or _is_ui_chrome(main_name):
-                main_name = ""
-            for _, extra_text, _ in grouped[1:]:
-                cleaned_extra = _clean_item_name(extra_text)
-                if cleaned_extra and not _is_ui_chrome(cleaned_extra):
-                    details.append(cleaned_extra)
-            if main_name:
-                boxes.append(DetectedBox(x=gx, y=gy, w=gw, h=gh, label=main_name, confidence=avg_conf, source="hover"))
+        if title_candidates:
+            # Ordena de cima para baixo (no Star Citizen o NOME do item aparece no topo do tooltip
+            # e a DESCRIÇÃO/fabricante/atributos aparecem nas linhas abaixo!)
+            ordered = sorted(title_candidates, key=lambda item: (item[0][1], item[0][0]))
+
+            # Seleciona a 1ª linha válida de título (evita escolher um parágrafo enorme como título se houver cabeçalho)
+            title_idx = 0
+            for idx_c, (_, txt_c, _) in enumerate(ordered):
+                if len(txt_c) <= 64 and not txt_c.endswith("."):
+                    title_idx = idx_c
+                    break
+
+            (tx, ty, tw, th), main_name, main_conf = ordered[title_idx]
+            used_indices = {title_idx}
+
+            # Se a linha logo abaixo continuar o título (curta, alinhada e sem parecer stat/frase), junta ao nome
+            if title_idx + 1 < len(ordered):
+                (nx, ny, nw, nh), ntxt, nconf = ordered[title_idx + 1]
+                vgap = ny - (ty + th)
+                looks_like_desc = (
+                    ":" in ntxt
+                    or "." in ntxt
+                    or len(ntxt) > 36
+                    or ntxt.lower().startswith(("manufacturer", "type", "volume", "size", "weight", "damage", "grade", "class", "capacity", "resistance", "temp"))
+                )
+                if (not looks_like_desc) and len(main_name) < 32 and (-4 <= vgap <= max(10, int(th * 0.65))) and abs(nx - tx) < max(90, tw):
+                    main_name = f"{main_name} {ntxt}".strip()
+                    main_conf = (main_conf + nconf) / 2.0
+                    tw = max(tx + tw, nx + nw) - min(tx, nx)
+                    th = (ny + nh) - ty
+                    tx = min(tx, nx)
+                    used_indices.add(title_idx + 1)
+
+            # Extrai quantidade inline (ex.: "P4-AR Rifle x2") se presente no nome
+            m_qty = _INLINE_QTY_PATTERN.search(main_name)
+            if m_qty:
+                if quantity <= 1:
+                    quantity = max(1, int(m_qty.group(1)))
+                main_name = _INLINE_QTY_PATTERN.sub("", main_name).strip(" -|")
+
+            # Todas as restantes linhas formam a DESCRIÇÃO completa do item
+            desc_lines: list[str] = []
+            for idx_c, (_, txt_c, _) in enumerate(ordered):
+                if idx_c in used_indices:
+                    continue
+                if txt_c and txt_c.lower() != main_name.lower() and txt_c not in desc_lines:
+                    desc_lines.append(txt_c)
+            for d_extra in details:
+                if d_extra and d_extra not in desc_lines:
+                    desc_lines.append(d_extra)
+
+            description_str = "\n".join(desc_lines).strip()
+
+            if main_name and not _is_ui_chrome(main_name):
+                boxes.append(DetectedBox(x=tx, y=ty, w=tw, h=th, label=main_name, confidence=main_conf, source="hover"))
                 items.append(InventoryItem(
-                    name=main_name, quantity=quantity, registered_to_you=registered,
-                    confidence=avg_conf, source="hover", details=details,
+                    name=main_name,
+                    quantity=quantity,
+                    registered_to_you=registered,
+                    confidence=main_conf,
+                    source="hover",
+                    description=description_str,
+                    details=desc_lines,
                 ))
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0

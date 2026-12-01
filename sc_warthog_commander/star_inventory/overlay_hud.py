@@ -34,7 +34,7 @@ class StarInventoryOverlayHUD:
         self._thread = threading.Thread(target=self._tk_loop, daemon=True)
         self._thread.start()
 
-    def show(self, title: str = "STAR INVENTORY HUD", detail: str = "Pronto • CTRL+F12 iniciar varrimento", tone: str = "info") -> None:
+    def show(self, title: str = "STAR INVENTORY // MODO RATO", detail: str = "Pronto • CTRL+F12 ativar Modo Rato", tone: str = "info") -> None:
         self._ensure_thread()
         self._visible = True
         self._q.put(("show", (title, detail, tone)))

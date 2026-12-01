@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.5.0</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.0">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.0">
+  <title>SC COMMANDER v6.5.1</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.1">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.1">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.5.0">
+  <link rel="stylesheet" href="style.css?v=6.5.1">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.5.0</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.5.1</span>
         </div>
       </div>
 
@@ -1357,12 +1357,12 @@
                   <span id="si-total-value" class="mil-stamp" style="font-size: 10.5px; color: var(--mil-amber); border-color: rgba(240,164,38,0.45);">0 UNID.</span>
                 </div>
 
-                <!-- BARRA DO MOTOR OCR & AUTO-SWEEP STAR INVENTORY -->
+                <!-- BARRA DO MOTOR OCR — MODO RATO (STAR INVENTORY) -->
                 <div class="si-scanner-control-bar">
                   <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
-                    <button type="button" id="btn-si-autosweep" class="btn-glow" style="padding: 6px 13px; font-size: 11px;" onclick="siStartAutoSweep()" title="Deteta automaticamente ELEVATOR e WAREHOUSE, verifica alinhamento W/A/S/D, lê cada cartão e faz scroll até ao fim (Atalho: Ctrl+F12)">🚀 Auto-Sweep (<span id="si-scan-hk-lbl">CTRL+F12</span>)</button>
-                    <button type="button" id="btn-si-hover" class="btn-secondary" style="padding: 6px 11px; font-size: 11px; border-color: rgba(72,220,255,0.5); color: var(--sc-cyan);" onclick="siStartHoverScan()" title="Passa o rato sobre qualquer item no inventário do Star Citizen para ler o tooltip em tempo real">🖱️ Modo Rato</button>
-                    <button type="button" id="btn-si-stop" class="btn-secondary hidden" style="padding: 6px 11px; font-size: 11px; border-color: rgba(255,59,92,0.75); color: #ff8fa3;" onclick="siStopScan()">⏹️ Parar Scan</button>
+                    <button type="button" id="btn-si-autosweep" style="display: none;" aria-hidden="true" onclick="siStartAutoSweep()">Auto-Sweep</button>
+                    <button type="button" id="btn-si-hover" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="siStartHoverScan()" title="Ativa o Modo Rato: coloca o cursor sobre qualquer item no inventário do Star Citizen e o programa guarda automaticamente a imagem, o nome e a descrição (Atalho: Ctrl+F12)">🖱️ Modo Rato (<span id="si-scan-hk-lbl">CTRL+F12</span>)</button>
+                    <button type="button" id="btn-si-stop" class="btn-secondary hidden" style="padding: 6px 11px; font-size: 11px; border-color: rgba(255,59,92,0.75); color: #ff8fa3;" onclick="siStopScan()">⏹️ Parar Modo Rato</button>
                     <button type="button" id="btn-si-overlay" class="btn-secondary" style="padding: 6px 10px; font-size: 11px;" onclick="siToggleOverlay()" title="Mostra/oculta a barra HUD transparente por cima do Star Citizen em Borderless (Atalho: Ctrl+F10)">🪟 HUD (<span id="si-ov-hk-lbl">CTRL+F10</span>)</button>
                   </div>
                   <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
@@ -1375,9 +1375,9 @@
                   </div>
                 </div>
 
-                <!-- BANNER DE ESTADO & ALINHAMENTO W/A/S/D -->
+                <!-- BANNER DE ESTADO MODO RATO -->
                 <div id="si-scanner-status-banner" class="si-scanner-status-banner">
-                  📦 Star Inventory OCR integrado (captura passiva 100% segura com EAC). Abre o Freight Manager em Borderless e prime <strong>CTRL+F12</strong> ou clica em <strong>Auto-Sweep</strong>.
+                  🖱️ <strong>Modo Rato (Star Inventory):</strong> ativa o Modo Rato (ou prime <strong>CTRL+F12</strong>), coloca o rato sobre qualquer item no inventário do Star Citizen e o programa guarda automaticamente a <strong>imagem</strong>, o <strong>nome</strong> e a <strong>descrição</strong>.
                 </div>
 
                 <div class="si-toolbar" style="margin-top: 10px;">
@@ -1409,8 +1409,9 @@
                 </div>
 
                 <!-- FORMULÁRIO RÁPIDO PARA REGISTAR ITEM MANUALMENTE -->
-                <div id="si-add-form" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(6, 15, 24, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); display: none; grid-template-columns: 1.5fr 1fr 1fr 75px 95px auto; gap: 8px; align-items: center;">
+                <div id="si-add-form" class="hidden" style="margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(6, 15, 24, 0.85); border: 1px solid rgba(72, 220, 255, 0.3); display: none; grid-template-columns: 1.3fr 1.6fr 0.9fr 0.9fr 66px auto; gap: 8px; align-items: center;">
                   <input type="text" id="si-new-name" class="form-input" placeholder="Nome do item (ex: P4-AR, MedPen, ADP Core...)" style="font-size: 11px; padding: 5px 8px;">
+                  <input type="text" id="si-new-desc" class="form-input" placeholder="Descrição do item (opcional)..." style="font-size: 11px; padding: 5px 8px;">
                   <select id="si-new-cat" class="form-input" style="font-size: 11px; padding: 5px 8px;">
                     <option value="armor">🛡️ Armadura</option>
                     <option value="weapon">🔫 Arma FPS</option>
@@ -1426,7 +1427,6 @@
                     <option value="SHIP">🛸 Nave</option>
                   </select>
                   <input type="number" id="si-new-qty" class="form-input" value="1" min="1" placeholder="Qtd" style="font-size: 11px; padding: 5px 8px;" title="Quantidade">
-                  <input type="number" id="si-new-val" class="form-input" value="0" min="0" placeholder="aUEC" style="font-size: 11px; padding: 5px 8px;" title="Valor unitário (aUEC)">
                   <button type="button" class="btn-glow" style="padding: 5px 12px; font-size: 11px;" onclick="addStarInventoryItem()">💾 Guardar</button>
                 </div>
               </div>
@@ -1451,11 +1451,11 @@
                     <div class="si-slot-card"><span class="si-slot-label">Pistola / Multi-Tool</span><span class="si-slot-item empty" data-slot="sidearm">—</span></div>
                   </div>
                   <div style="margin-top: 10px; padding: 9px 11px; border-radius: 8px; background: rgba(72, 220, 255, 0.06); border: 1px solid rgba(72, 220, 255, 0.22); font-size: 10.5px; color: var(--text-secondary); line-height: 1.5;">
-                    <div style="color: var(--sc-cyan); font-weight: 700; margin-bottom: 4px;">⚡ Star Inventory Integrado:</div>
+                    <div style="color: var(--sc-cyan); font-weight: 700; margin-bottom: 4px;">🖱️ Como usar o Modo Rato:</div>
                     • <strong>Borderless Windowed</strong> no Star Citizen<br>
-                    • <strong>CTRL+F10</strong>: Mostrar / Ocultar HUD sobre o jogo<br>
-                    • <strong>CTRL+F12</strong>: Iniciar / Parar Auto-Sweep (Elevator + Warehouse)<br>
-                    • Captura 100% passiva (zero leitura de memória / EAC Safe)
+                    • <strong>CTRL+F12</strong> (ou botão Modo Rato): Ativar / Parar captura<br>
+                    • Coloca o rato sobre o item (~0.3s) ➔ guarda <strong>Imagem + Nome + Descrição</strong><br>
+                    • <strong>CTRL+F10</strong>: Mostrar / Ocultar barra HUD sobre o jogo
                   </div>
                 </div>
 
@@ -2064,7 +2064,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.0</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.1</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -2090,6 +2090,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.5.0"></script>
+  <script src="app.js?v=6.5.1"></script>
 </body>
 </html>

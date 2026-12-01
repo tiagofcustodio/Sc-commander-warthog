@@ -7828,17 +7828,22 @@ function setStarInventoryCategory(cat, btnEl) {
 
 function addStarInventoryItem() {
   const nameEl = document.getElementById('si-new-name');
+  const descEl = document.getElementById('si-new-desc');
   const name = (nameEl?.value || '').trim();
   if (!name) return;
+  const description = (descEl?.value || '').trim();
   const item = {
     name,
+    description,
+    details: description ? [description] : [],
     category: document.getElementById('si-new-cat')?.value || 'cargo',
     zone: document.getElementById('si-new-loc')?.value || 'WAREHOUSE',
     quantity: Math.max(1, parseInt(document.getElementById('si-new-qty')?.value || '1', 10) || 1),
-    value_auec: Math.max(0, parseInt(document.getElementById('si-new-val')?.value || '0', 10) || 0)
+    value_auec: 0
   };
   _sendSI({ type: 'si_add_item', item });
   if (nameEl) nameEl.value = '';
+  if (descEl) descEl.value = '';
   playCockpitSound('chirp');
 }
 
@@ -7903,18 +7908,17 @@ function renderStarInventory() {
   const ovHkLbl = document.getElementById('si-ov-hk-lbl');
 
   if (btnStop) btnStop.classList.toggle('hidden', !isBusy);
-  if (btnSweep) btnSweep.disabled = starInventoryState.scanning;
   if (btnHover) btnHover.disabled = starInventoryState.hover_active;
   if (btnOv) btnOv.style.borderColor = starInventoryState.overlay_visible ? 'rgba(56,226,157,0.8)' : '';
   if (ocrBadge) ocrBadge.textContent = `OCR: ${starInventoryState.ocr_backend || 'WinRT'}`;
-  if (bridgeLbl) bridgeLbl.textContent = isBusy ? '🟡 A VARRER EM TEMPO REAL...' : `🟢 ${starInventoryState.source_label || 'INTEGRADO'}`;
+  if (bridgeLbl) bridgeLbl.textContent = isBusy ? '🟡 MODO RATO ATIVO (PASSA SOBRE O ITEM)...' : `🟢 ${starInventoryState.source_label || 'MODO RATO PRONTO'}`;
   if (scanHkLbl) scanHkLbl.textContent = String(starInventoryState.scan_hotkey || 'ctrl+f12').toUpperCase();
   if (ovHkLbl) ovHkLbl.textContent = String(starInventoryState.overlay_hotkey || 'ctrl+f10').toUpperCase();
   if (banner) {
     banner.classList.remove('scanning', 'ok');
     if (isBusy) banner.classList.add('scanning');
     else if (starInventoryState.items.length > 0) banner.classList.add('ok');
-    banner.textContent = starInventoryState.status_msg || 'Star Inventory OCR pronto.';
+    banner.textContent = starInventoryState.status_msg || 'Modo Rato pronto — passa o rato sobre um item para guardar imagem, nome e descrição.';
   }
 
   const q = (document.getElementById('si-search-input')?.value || '').trim().toLowerCase();
@@ -7939,7 +7943,8 @@ function renderStarInventory() {
     if (catFilter !== 'all' && it.category !== catFilter) return false;
     if (zoneFilter !== 'all' && z !== zoneFilter) return false;
     if (onlyReg && !it.registered_to_you) return false;
-    if (q && !`${it.name} ${z} ${it.category} ${(it.details || []).join(' ')}`.toLowerCase().includes(q)) return false;
+    const descTxt = it.description || (it.details || []).join(' ');
+    if (q && !`${it.name} ${descTxt} ${z} ${it.category}`.toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -7947,21 +7952,21 @@ function renderStarInventory() {
   const countEl = document.getElementById('si-total-count');
   const valEl = document.getElementById('si-total-value');
   const sumEl = document.getElementById('si-filter-summary');
-  if (countEl) countEl.textContent = `${starInventoryState.items.length} CARTÕES`;
+  if (countEl) countEl.textContent = `${starInventoryState.items.length} ITENS`;
   if (valEl) valEl.textContent = `${totalUnits.toLocaleString('pt-PT')} UNID.`;
   if (sumEl) sumEl.textContent = `${filtered.length} VISÍVEIS • ${zoneFilter === 'all' ? 'TODAS AS ZONAS' : zoneFilter}`;
 
   if (!filtered.length) {
     grid.innerHTML = `
       <div class="si-empty-state">
-        <div style="font-size: 28px;">🎒</div>
+        <div style="font-size: 28px;">🖱️</div>
         <div style="font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: #e6f7ff;">
-          ${starInventoryState.items.length ? 'Nenhum item corresponde ao filtro atual' : 'Nenhum item lido ainda'}
+          ${starInventoryState.items.length ? 'Nenhum item corresponde ao filtro atual' : 'Nenhum item capturado ainda'}
         </div>
         <div style="font-size: 11px; color: var(--text-secondary); max-width: 460px; line-height: 1.45;">
           ${starInventoryState.items.length
             ? 'Altera a pesquisa ou limpa o filtro de zona/categoria para ver os restantes itens.'
-            : 'Clica em <strong>🚀 Auto-Sweep (CTRL+F12)</strong> em frente ao Freight Manager do Star Citizen, usa <strong>🖱️ Modo Rato</strong>, ou clica em <strong>📂 Sincronizar Pasta</strong> para importar o teu último varrimento.'}
+            : 'Clica em <strong>🖱️ Modo Rato (CTRL+F12)</strong>, coloca o cursor sobre qualquer item no inventário do Star Citizen (~0.3s) e o programa guarda automaticamente a <strong>imagem</strong>, o <strong>nome</strong> e a <strong>descrição</strong>.'}
         </div>
       </div>`;
     return;
@@ -7975,18 +7980,23 @@ function renderStarInventory() {
     const zCls = z.toLowerCase();
     const zLbl = SI_ZONE_LABELS[z] || z;
     const thumbHtml = it.thumb_url
-      ? `<img src="${_pdfEscapeHtml(it.thumb_url)}" loading="lazy" alt="" onerror="this.parentElement.textContent='${cm.icon}'">`
+      ? `<img src="${_pdfEscapeHtml(it.thumb_url)}" loading="lazy" alt="${_pdfEscapeHtml(it.name)}" onerror="this.parentElement.textContent='${cm.icon}'">`
       : cm.icon;
     const regHtml = it.registered_to_you ? `<span class="si-reg-badge" title="Registered To You">[R]</span>` : '';
     const confPct = it.confidence ? `${Math.round(it.confidence * 100)}%` : '';
+    const descRaw = String(it.description || (Array.isArray(it.details) ? it.details.join(' • ') : '') || '').trim();
+    const descClean = descRaw.replace(/\n+/g, ' • ');
+    const descHtml = descClean
+      ? `<div class="si-item-desc" title="${_pdfEscapeHtml(descClean)}">${_pdfEscapeHtml(descClean)}</div>`
+      : '';
     return `
       <div class="si-item-card">
-        <div style="display:flex; gap:9px; align-items:flex-start;">
+        <div style="display:flex; gap:10px; align-items:flex-start;">
           <div class="si-item-thumb-wrap">${thumbHtml}</div>
-          <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:3px;">
+          <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;">
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
-              <strong style="font-size: 11.5px; color: #f2fbff; line-height: 1.25; word-break: break-word;">${_pdfEscapeHtml(it.name)}</strong>
-              <button type="button" class="btn-secondary" style="padding:0 4px; font-size:9px; flex-shrink:0;" onclick="removeStarInventoryItem('${_pdfEscapeHtml(it.id)}')" title="Remover item">✕</button>
+              <strong style="font-size: 12px; color: #f2fbff; line-height: 1.25; word-break: break-word;">${_pdfEscapeHtml(it.name)}</strong>
+              <button type="button" class="btn-secondary" style="padding:0 5px; font-size:9px; flex-shrink:0;" onclick="removeStarInventoryItem('${_pdfEscapeHtml(it.id)}')" title="Remover item">✕</button>
             </div>
             <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
               <span class="si-zone-pill ${zCls}">${zLbl}</span>
@@ -7995,7 +8005,8 @@ function renderStarInventory() {
             </div>
           </div>
         </div>
-        <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:9.5px; color:var(--text-dim); padding-top:4px; border-top:1px solid rgba(130,215,255,0.1);">
+        ${descHtml}
+        <div style="display:flex; justify-content:space-between; font-family:var(--font-mono); font-size:9.5px; color:var(--text-dim); padding-top:4px; border-top:1px solid rgba(130,215,255,0.1); margin-top:auto;">
           <span>${cm.icon} ${cm.label}</span>
           <span>${confPct ? confPct + ' • ' : ''}${_pdfEscapeHtml(it.last_seen || '')}</span>
         </div>
