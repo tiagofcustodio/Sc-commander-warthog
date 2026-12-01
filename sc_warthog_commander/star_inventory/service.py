@@ -20,6 +20,7 @@ from PIL import Image
 from .auto_scanner import AutoSweepWorker
 from .capture import ScreenCapturer, get_cursor_pos
 from .card_memory import AlignmentStatus, CardMemory
+from .catalog import StarCitizenItemCatalog
 from .hotkey import Win32GlobalHotkeys
 from .models import (
     ALL_LOADOUT_SLOTS,
@@ -76,6 +77,7 @@ class StarInventoryService:
         self._sweep_worker: Optional[AutoSweepWorker] = None
         self._hover_stop = threading.Event()
         self._hover_thread: Optional[threading.Thread] = None
+        self.catalog = StarCitizenItemCatalog(self.exports_dir)
         self._hud = StarInventoryOverlayHUD()
         self._hotkeys = Win32GlobalHotkeys(
             overlay_hotkey=self.overlay_hotkey,
@@ -185,7 +187,7 @@ class StarInventoryService:
         safe_name = os.path.basename(str(filename or ""))
         if not safe_name or ".." in safe_name:
             return None
-        search_dirs = [self.images_dir]
+        search_dirs = [self.images_dir, self.catalog.images_dir]
         if self.external_source_dir:
             search_dirs.append(Path(self.external_source_dir) / "exports" / "images")
         for d in search_dirs:
@@ -193,6 +195,152 @@ class StarInventoryService:
             if cand.is_file():
                 return cand
         return None
+
+    def resolve_catalog_image_path(self, filename: str) -> Optional[Path]:
+        return self.catalog.resolve_local_image_path(filename)
+
+    def search_catalog(self, query: str = "", category: str = "all", only_with_image: bool = False, limit: int = 60) -> dict:
+        return self.catalog.search(query=query, category=category, only_with_image=only_with_image, limit=limit)
+
+    def sync_catalog_from_p4k(self, sc_live_dir: str) -> tuple[bool, str]:
+        def _prog(_msg: str):
+            self._notify()
+        ok, msg = self.catalog.sync_from_game_p4k(sc_live_dir, progress_cb=_prog)
+        self._notify()
+        return ok, msg
+
+    def sync_catalog_from_wiki(self) -> tuple[bool, str]:
+        def _prog(_msg: str):
+            self._notify()
+        ok, msg = self.catalog.sync_from_fandom_wiki(progress_cb=_prog)
+        self._notify()
+        return ok, msg
+
+    def resolve_catalog_item_image(self, item_name: str, item_id: str = "") -> Optional[dict]:
+        resolved = self.catalog.resolve_item_online(item_name, download_local=True)
+        if not resolved:
+            return None
+        if item_id:
+            with self._lock:
+                for idx, it in enumerate(self._items):
+                    if it.get("id") == item_id:
+                        updated = dict(it)
+                        if resolved.get("thumb_url"):
+                            updated["thumb_url"] = resolved["thumb_url"]
+                            if resolved.get("local_image"):
+                                updated["image_path"] = str(self.catalog.images_dir / resolved["local_image"])
+                        if resolved.get("description") and len(resolved["description"]) > len(updated.get("description") or ""):
+                            updated["description"] = resolved["description"]
+                        self._items[idx] = updated
+                        for sk, sv in list(self._loadout.items()):
+                            if isinstance(sv, dict) and sv.get("id") == item_id:
+                                self._loadout[sk] = dict(updated, slot=sk)
+                        break
+            self._save_state()
+        self._notify()
+        return resolved
+
+    def add_item_from_catalog(self, item_name: str, zone: str = "BACKPACK", equip: bool = False) -> Optional[dict]:
+        info = self.catalog.lookup_official_info(item_name)
+        if not info:
+            info = self.catalog.resolve_item_online(item_name, download_local=True)
+        if not info:
+            return None
+
+        # Tenta garantir imagem local em cache (descarrega se só tiver URL remota)
+        local_img = str(info.get("local_image") or "").strip()
+        img_url = str(info.get("image_url") or "").strip()
+        if img_url and not local_img:
+            local_img = self.catalog.download_image_locally(img_url, info["name"])
+            if local_img:
+                self.catalog.resolve_item_online(info["name"], download_local=True)
+        thumb_url = ""
+        img_path = ""
+        if local_img and (self.catalog.images_dir / local_img).is_file():
+            img_path = str(self.catalog.images_dir / local_img)
+            thumb_url = f"/api/star-inventory/catalog-img?file={local_img}"
+        elif img_url:
+            thumb_url = img_url
+
+        slot = str(info.get("slot") or "").strip().lower() or infer_loadout_slot(info["name"], info.get("description", ""))
+        target_zone = "EQUIPPED" if (equip or str(zone).upper() == "EQUIPPED") else str(zone or "BACKPACK").upper()
+        norm = self._normalize_item_dict({
+            "name": info["name"],
+            "description": info.get("description", ""),
+            "category": info.get("category") or classify_item_category(info["name"]),
+            "zone": target_zone,
+            "slot": slot,
+            "quantity": 1,
+            "source": "import",
+            "image_path": img_path,
+            "thumb_url": thumb_url,
+        }, len(self._items))
+        with self._lock:
+            self._items.insert(0, norm)
+            self._auto_place_loadout_unlocked(norm)
+            self._status_msg = f"✅ Adicionado do Catálogo SC: {norm['name']} ({norm['zone']})"
+        self._save_state()
+        self._notify()
+        return norm
+
+    def enrich_existing_items(self, replace_images: bool = False) -> tuple[int, str]:
+        """Enriquece os itens já no inventário com descrições oficiais (Data.p4k) e imagens da Wiki."""
+        with self._lock:
+            items_snap = list(self._items)
+        updated_count = 0
+        for it in items_snap:
+            nm = str(it.get("name") or "").strip()
+            if not nm:
+                continue
+            need_img = replace_images or (not it.get("thumb_url"))
+            info = self.catalog.lookup_official_info(nm)
+            if need_img and (not info or not (info.get("image_url") or info.get("local_image"))):
+                resolved = self.catalog.resolve_item_online(nm, download_local=True)
+                if resolved:
+                    info = resolved
+            if not info:
+                continue
+            local_img = str(info.get("local_image") or "").strip()
+            img_url = str(info.get("image_url") or "").strip()
+            if need_img and img_url and not local_img:
+                local_img = self.catalog.download_image_locally(img_url, nm)
+            new_thumb = ""
+            new_path = ""
+            if local_img and (self.catalog.images_dir / local_img).is_file():
+                new_path = str(self.catalog.images_dir / local_img)
+                new_thumb = f"/api/star-inventory/catalog-img?file={local_img}"
+            elif img_url:
+                new_thumb = img_url
+            new_desc = str(info.get("description") or "").strip()
+
+            changed = False
+            with self._lock:
+                for idx, cur in enumerate(self._items):
+                    if cur.get("id") != it.get("id"):
+                        continue
+                    merged = dict(cur)
+                    if new_desc and len(new_desc) > len(merged.get("description") or ""):
+                        merged["description"] = new_desc
+                        changed = True
+                    if need_img and new_thumb:
+                        merged["thumb_url"] = new_thumb
+                        if new_path:
+                            merged["image_path"] = new_path
+                        changed = True
+                    if changed:
+                        self._items[idx] = merged
+                        for sk, sv in list(self._loadout.items()):
+                            if isinstance(sv, dict) and sv.get("id") == cur.get("id"):
+                                self._loadout[sk] = dict(merged, slot=sk)
+                    break
+            if changed:
+                updated_count += 1
+        if updated_count > 0:
+            self._save_state()
+        msg = f"✨ Enriquecimento concluído: {updated_count} item(ns) atualizado(s) com dados oficiais / fotos Wiki."
+        self._status_msg = msg
+        self._notify()
+        return updated_count, msg
 
     def _load_persisted_or_external(self) -> None:
         if self.state_file.exists():
@@ -646,9 +794,21 @@ class StarInventoryService:
                                     # Se não leu cabeçalho, coloca em EQUIPPED se for armadura/arma clara, senão BACKPACK
                                     it.zone = "EQUIPPED" if slot_hint in ("undersuit", "helmet", "core", "arms", "legs", "backpack", "primary1", "sidearm") else "BACKPACK"
                                 it.source = "hover"
+                                # Enriquecimento instantâneo a partir do Catálogo (Data.p4k + Wiki)
+                                cat_info = self.catalog.lookup_official_info(it.name)
+                                if cat_info:
+                                    off_desc = str(cat_info.get("description") or "").strip()
+                                    if off_desc and len(off_desc) > len(it.description or ""):
+                                        it.description = off_desc
                                 if img_path:
                                     it.image_path = img_path
                                 norm = self._normalize_item_dict(it.to_dict(), len(self._items))
+                                if not norm.get("thumb_url") and cat_info:
+                                    c_loc = str(cat_info.get("local_image") or "").strip()
+                                    if c_loc and (self.catalog.images_dir / c_loc).is_file():
+                                        norm["thumb_url"] = f"/api/star-inventory/catalog-img?file={c_loc}"
+                                    elif cat_info.get("image_url"):
+                                        norm["thumb_url"] = str(cat_info["image_url"])
                                 with self._lock:
                                     replaced = False
                                     for idx_ex, ex in enumerate(self._items):
@@ -721,4 +881,5 @@ class StarInventoryService:
             "hotkeys_enabled": self.hotkeys_enabled,
             "external_source_dir": self.external_source_dir,
             "last_export_file": self._last_export_file,
+            "catalog": self.catalog.get_summary(),
         }

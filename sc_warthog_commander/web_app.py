@@ -328,6 +328,22 @@ async def api_star_inventory_thumb(path: str = ""):
     return Response(status_code=404)
 
 
+@app.get("/api/star-inventory/catalog-img")
+async def api_star_inventory_catalog_img(file: str = ""):
+    resolved = star_inventory.resolve_catalog_image_path(file)
+    if resolved and resolved.is_file():
+        ext = resolved.suffix.lower()
+        mtype = "image/webp" if ext == ".webp" else ("image/png" if ext == ".png" else "image/jpeg")
+        return FileResponse(str(resolved), media_type=mtype, headers={"Cache-Control": "public, max-age=86400"})
+    return Response(status_code=404)
+
+
+@app.get("/api/star-inventory/catalog/search")
+async def api_star_inventory_catalog_search(q: str = "", cat: str = "all", only_img: bool = False, limit: int = 60):
+    res = star_inventory.search_catalog(query=q, category=cat, only_with_image=bool(only_img), limit=limit)
+    return JSONResponse(res, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/favicon.ico")
 async def get_favicon():
     ico_path = os.path.join(WEB_DIR, "app_icon.ico")
@@ -2135,6 +2151,72 @@ async def websocket_endpoint(websocket: WebSocket):
                 )
                 config["star_inventory"] = star_inventory.export_config()
                 save_config(config)
+
+            elif msg_type == "si_catalog_sync_p4k":
+                sc_live = find_sc_live_dir(config.get("star_citizen_live_path")) or sc_live
+                async def _run_p4k_sync(live_dir: str):
+                    ok, msg = await asyncio.to_thread(star_inventory.sync_catalog_from_p4k, live_dir or "")
+                    await hub.broadcast({"type": "star_inventory_catalog_updated", "summary": star_inventory.catalog.get_summary()})
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": f"Catálogo SC (Data.p4k): {msg}",
+                        "key_hit": "🎮 P4K OK" if ok else "⚠️ P4K",
+                    })
+                asyncio.create_task(_run_p4k_sync(sc_live or ""))
+
+            elif msg_type == "si_catalog_sync_wiki":
+                async def _run_wiki_sync():
+                    ok, msg = await asyncio.to_thread(star_inventory.sync_catalog_from_wiki)
+                    await hub.broadcast({"type": "star_inventory_catalog_updated", "summary": star_inventory.catalog.get_summary()})
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": f"Catálogo SC (Fandom Wiki): {msg}",
+                        "key_hit": "🌐 WIKI OK" if ok else "⚠️ WIKI",
+                    })
+                asyncio.create_task(_run_wiki_sync())
+
+            elif msg_type == "si_catalog_resolve_img":
+                nm = str(data.get("name") or "").strip()
+                item_id = str(data.get("item_id") or "").strip()
+                if nm:
+                    async def _run_resolve(target_nm: str, target_id: str):
+                        res = await asyncio.to_thread(star_inventory.resolve_catalog_item_image, target_nm, target_id)
+                        await hub.broadcast({
+                            "type": "star_inventory_catalog_item_resolved",
+                            "name": target_nm,
+                            "item_id": target_id,
+                            "item": res,
+                            "summary": star_inventory.catalog.get_summary(),
+                        })
+                    asyncio.create_task(_run_resolve(nm, item_id))
+
+            elif msg_type == "si_catalog_add_item":
+                nm = str(data.get("name") or "").strip()
+                zone = str(data.get("zone") or "BACKPACK").strip().upper()
+                equip = bool(data.get("equip", False))
+                if nm:
+                    added = await asyncio.to_thread(star_inventory.add_item_from_catalog, nm, zone, equip)
+                    if added:
+                        await hub.broadcast({
+                            "type": "log",
+                            "timestamp": time.strftime("%H:%M:%S"),
+                            "text": f"Adicionado do Catálogo SC: {added['name']} ({added['zone']})",
+                            "key_hit": "📚 +ITEM",
+                        })
+
+            elif msg_type == "si_enrich_my_items":
+                replace_imgs = bool(data.get("replace_images", False))
+                async def _run_enrich(rep: bool):
+                    cnt, msg = await asyncio.to_thread(star_inventory.enrich_existing_items, rep)
+                    await hub.broadcast({
+                        "type": "log",
+                        "timestamp": time.strftime("%H:%M:%S"),
+                        "text": msg,
+                        "key_hit": f"✨ {cnt} ITENS",
+                    })
+                asyncio.create_task(_run_enrich(replace_imgs))
 
     except WebSocketDisconnect:
         hub.disconnect(websocket)

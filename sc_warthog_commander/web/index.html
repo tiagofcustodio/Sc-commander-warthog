@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.5.4</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.4">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.4">
+  <title>SC COMMANDER v6.5.5</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.5.5">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.5.5">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.5.4">
+  <link rel="stylesheet" href="style.css?v=6.5.5">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.5.4</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.5.5</span>
         </div>
       </div>
 
@@ -1239,6 +1239,7 @@
                     <button type="button" id="btn-si-hover" class="btn-glow" style="padding: 6px 14px; font-size: 11px;" onclick="siStartHoverScan()" title="Ativa o Modo Rato: coloca o cursor sobre qualquer item nos 2 estilos de inventário do Star Citizen e o programa guarda automaticamente a imagem, o nome e a descrição (Atalho: Ctrl+F12)">🖱️ Modo Rato (<span id="si-scan-hk-lbl">CTRL+F12</span>)</button>
                     <button type="button" id="btn-si-stop" class="btn-secondary hidden" style="padding: 6px 11px; font-size: 11px; border-color: rgba(255,59,92,0.75); color: #ff8fa3;" onclick="siStopScan()">⏹️ Parar Modo Rato</button>
                     <button type="button" id="btn-si-overlay" class="btn-secondary" style="padding: 6px 10px; font-size: 11px;" onclick="siToggleOverlay()" title="Mostra/oculta a barra HUD transparente por cima do Star Citizen em Borderless (Atalho: Ctrl+F10)">🪟 HUD (<span id="si-ov-hk-lbl">CTRL+F10</span>)</button>
+                    <button type="button" id="btn-si-toggle-catalog" class="btn-secondary" style="padding: 6px 11px; font-size: 11px; border-color: rgba(46,220,255,0.65); color: #7dd3fc;" onclick="toggleStarInventoryCatalog()" title="Abrir Catálogo Oficial Star Citizen (extraído do Data.p4k da pasta do jogo + imagens da Wiki Fandom/SC.tools)">📚 Catálogo SC (Jogo + Wiki)</button>
                   </div>
                   <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                     <button type="button" class="btn-secondary" style="padding: 5px 10px; font-size: 10.5px; border-color: rgba(56,226,157,0.5); color: #6ee7b7;" onclick="siImportExternalFolder()" title="Importar da pasta Downloads\star inventory\exports">📂 Sincronizar</button>
@@ -1309,6 +1310,48 @@
                   <input type="number" id="si-new-qty" class="form-input" value="1" min="1" placeholder="Qtd" style="font-size: 11px; padding: 5px 8px;" title="Quantidade">
                   <button type="button" class="btn-glow" style="padding: 5px 12px; font-size: 11px;" onclick="addStarInventoryItem()">💾 Guardar</button>
                 </div>
+              </div>
+
+              <!-- ============================================================ -->
+              <!-- CATÁLOGO OFICIAL STAR CITIZEN (DATA.P4K DO JOGO + WIKI FANDOM) -->
+              <!-- ============================================================ -->
+              <div id="si-catalog-drawer" class="mg-glass-panel si-catalog-drawer hidden">
+                <div class="mg-header-bar" style="flex-wrap: wrap;">
+                  <div class="mg-header-pill">
+                    <span class="mg-header-title" style="font-size: 12px;">📚 CATÁLOGO OFICIAL STAR CITIZEN</span>
+                    <span id="si-cat-counts-pill" class="mg-header-sub">0 ITENS • 0 FOTOS</span>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto;">
+                    <button type="button" id="btn-si-cat-p4k" class="btn-glow" style="padding: 5px 11px; font-size: 10.5px;" onclick="siCatalogSyncP4k()" title="Extrai todos os 5.000+ equipamentos, armaduras, armas e consumíveis diretamente do Data.p4k na pasta do jogo!">🎮 Extrair do Jogo (Data.p4k)</button>
+                    <button type="button" id="btn-si-cat-wiki" class="btn-secondary" style="padding: 5px 11px; font-size: 10.5px; border-color: rgba(168,85,247,0.65); color: #e9d5ff;" onclick="siCatalogSyncWiki()" title="Sincroniza todas as listas e fotos de starcitizen.fandom.com (Consumíveis, Armas, Capacetes, Armaduras, Mochilas)">🌐 Sincronizar Imagens Wiki</button>
+                    <button type="button" id="btn-si-cat-enrich" class="btn-secondary" style="padding: 5px 10px; font-size: 10.5px; border-color: rgba(56,226,157,0.6); color: #6ee7b7;" onclick="siEnrichMyItems()" title="Preenche automaticamente fotos da Wiki e descrições oficiais do Data.p4k nos teus itens já guardados">✨ Enriquecer Meus Itens</button>
+                    <button type="button" class="btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="toggleStarInventoryCatalog()" title="Fechar catálogo">✕</button>
+                  </div>
+                </div>
+
+                <div id="si-cat-status-banner" class="si-scanner-status-banner" style="margin-bottom: 8px;">
+                  📚 Clica em <strong>🎮 Extrair do Jogo (Data.p4k)</strong> para carregar 5.000+ itens oficiais da tua pasta do Star Citizen e em <strong>🌐 Sincronizar Imagens Wiki</strong> para obter as fotos de armaduras, armas e consumíveis!
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+                  <input type="text" id="si-cat-search-input" class="form-input" placeholder="🔍 Pesquisar no Catálogo SC (ex: Cruz Lux, P4-AR, Morozov, MedPen, MacFlex, Burrito...)" style="flex: 1; min-width: 220px; font-size: 11.5px; padding: 6px 10px;" oninput="siCatalogSearchDebounced()">
+                  <select id="si-cat-filter-sel" class="form-input" style="width: auto; font-size: 11px; padding: 6px 8px;" onchange="siCatalogFetchResults()">
+                    <option value="all">📦 Todas Categorias</option>
+                    <option value="armor">🛡️ Armaduras &amp; Mochilas</option>
+                    <option value="weapon">🔫 Armas FPS</option>
+                    <option value="ammo">🎯 Munições &amp; Granadas</option>
+                    <option value="medical">💉 Consumíveis &amp; Médico</option>
+                    <option value="ship_part">⚙️ Comp. Nave</option>
+                    <option value="cargo">📦 Outros</option>
+                  </select>
+                  <label class="sc-inline-toggle" style="font-size: 10.5px; padding: 4px 8px; background: rgba(6,15,24,0.7); border: 1px solid rgba(46,220,255,0.3); border-radius: 5px;">
+                    <input type="checkbox" id="si-cat-only-img" onchange="siCatalogFetchResults()">
+                    <span>🖼️ Só com foto</span>
+                  </label>
+                  <span id="si-cat-match-lbl" style="font-family: var(--font-mono); font-size: 10px; color: var(--sc-cyan);">—</span>
+                </div>
+
+                <div id="si-catalog-grid" class="si-catalog-grid"></div>
               </div>
 
               <!-- ============================================================ -->
@@ -2328,7 +2371,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.4</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.5.5</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -2429,8 +2472,11 @@
         <textarea id="si-modal-desc" class="form-input" rows="4" style="resize: vertical; font-size: 11.5px; line-height: 1.45;" placeholder="Descrição capturada do tooltip do Star Citizen..."></textarea>
       </div>
 
-      <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);">
-        <button type="button" class="btn-secondary" style="border-color: rgba(255,59,92,0.55); color: #ff8fa3;" onclick="deleteModalStarInventoryItem()">🗑️ Remover</button>
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.08);">
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <button type="button" class="btn-secondary" style="border-color: rgba(255,59,92,0.55); color: #ff8fa3;" onclick="deleteModalStarInventoryItem()">🗑️ Remover</button>
+          <button type="button" id="btn-si-modal-wiki" class="btn-secondary" style="border-color: rgba(46,220,255,0.55); color: #7dd3fc;" onclick="resolveModalStarInventoryOnline()" title="Buscar foto limpa na Wiki (Fandom / SC.tools) e descrição oficial do Data.p4k para este item">🌐 Foto &amp; Desc. Oficial</button>
+        </div>
         <div style="display: flex; gap: 8px;">
           <button type="button" class="btn-secondary" onclick="closeStarInventoryModal()">Cancelar</button>
           <button type="button" class="btn-glow" style="padding: 7px 16px;" onclick="saveStarInventoryModal()">💾 Guardar</button>
@@ -2442,6 +2488,6 @@
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.5.4"></script>
+  <script src="app.js?v=6.5.5"></script>
 </body>
 </html>

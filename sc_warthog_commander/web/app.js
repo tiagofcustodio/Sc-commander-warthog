@@ -646,6 +646,14 @@ function handleServerMessage(data) {
       applyStarInventoryServerState(data);
       break;
 
+    case 'star_inventory_catalog_updated':
+      onStarInventoryCatalogUpdated(data);
+      break;
+
+    case 'star_inventory_catalog_item_resolved':
+      onStarInventoryCatalogItemResolved(data);
+      break;
+
     case 'rgb_conflict_action_result':
       onRgbConflictActionResult(data);
       break;
@@ -7933,7 +7941,245 @@ function applyStarInventoryServerState(data) {
   if (data.ocr_backend) starInventoryState.ocr_backend = data.ocr_backend;
   if (data.overlay_hotkey) starInventoryState.overlay_hotkey = data.overlay_hotkey;
   if (data.scan_hotkey) starInventoryState.scan_hotkey = data.scan_hotkey;
+  if (data.catalog && typeof data.catalog === 'object') {
+    starInventoryState.catalog = data.catalog;
+    _renderStarInventoryCatalogSummary(data.catalog);
+  }
   renderStarInventory();
+}
+
+let _siCatalogSearchTimer = null;
+
+function _renderStarInventoryCatalogSummary(summary) {
+  if (!summary) return;
+  const pill = document.getElementById('si-cat-counts-pill');
+  const banner = document.getElementById('si-cat-status-banner');
+  const btnP4k = document.getElementById('btn-si-cat-p4k');
+  const btnWiki = document.getElementById('btn-si-cat-wiki');
+  const toggleBtn = document.getElementById('btn-si-toggle-catalog');
+
+  const total = Number(summary.total || 0);
+  const imgs = Number(summary.with_image || 0);
+  if (pill) pill.textContent = `${total.toLocaleString('pt-PT')} ITENS • ${imgs.toLocaleString('pt-PT')} FOTOS`;
+  if (toggleBtn && total > 0) {
+    toggleBtn.textContent = `📚 Catálogo SC (${total.toLocaleString('pt-PT')})`;
+  }
+  if (banner && summary.status_msg) {
+    banner.classList.remove('scanning', 'ok');
+    if (summary.syncing) banner.classList.add('scanning');
+    else if (total > 0) banner.classList.add('ok');
+    banner.textContent = summary.status_msg;
+  }
+  if (btnP4k) btnP4k.disabled = !!summary.syncing;
+  if (btnWiki) btnWiki.disabled = !!summary.syncing;
+}
+
+function toggleStarInventoryCatalog() {
+  const drawer = document.getElementById('si-catalog-drawer');
+  if (!drawer) return;
+  initAudio();
+  playCockpitSound('click');
+  const nowHidden = drawer.classList.toggle('hidden');
+  if (!nowHidden) {
+    siCatalogFetchResults();
+    const inp = document.getElementById('si-cat-search-input');
+    if (inp) setTimeout(() => inp.focus(), 40);
+  }
+}
+
+function siCatalogSyncP4k() {
+  initAudio();
+  playCockpitSound('chirp');
+  const banner = document.getElementById('si-cat-status-banner');
+  if (banner) {
+    banner.className = 'si-scanner-status-banner scanning';
+    banner.textContent = '🎮 A extrair catálogo oficial do Data.p4k na pasta do Star Citizen...';
+  }
+  _sendSI({ type: 'si_catalog_sync_p4k' });
+}
+
+function siCatalogSyncWiki() {
+  initAudio();
+  playCockpitSound('chirp');
+  const banner = document.getElementById('si-cat-status-banner');
+  if (banner) {
+    banner.className = 'si-scanner-status-banner scanning';
+    banner.textContent = '🌐 A sincronizar listas oficiais e imagens de starcitizen.fandom.com (Consumíveis, Armas, Armaduras, Mochilas)...';
+  }
+  _sendSI({ type: 'si_catalog_sync_wiki' });
+}
+
+function siEnrichMyItems() {
+  initAudio();
+  playCockpitSound('chirp');
+  const replaceImgs = confirm(
+    'Atualizar também as imagens existentes dos teus itens com as fotos limpas da Wiki?\n\n' +
+    '• OK = Preenche descrições oficiais + substitui por fotos da Wiki quando disponíveis\n' +
+    '• Cancelar = Mantém os teus recortes do ecrã e preenche apenas descrições e fotos em falta'
+  );
+  _sendSI({ type: 'si_enrich_my_items', replace_images: replaceImgs });
+}
+
+function siCatalogSearchDebounced() {
+  if (_siCatalogSearchTimer) clearTimeout(_siCatalogSearchTimer);
+  _siCatalogSearchTimer = setTimeout(siCatalogFetchResults, 160);
+}
+
+async function siCatalogFetchResults() {
+  const grid = document.getElementById('si-catalog-grid');
+  if (!grid) return;
+  const q = (document.getElementById('si-cat-search-input')?.value || '').trim();
+  const cat = document.getElementById('si-cat-filter-sel')?.value || 'all';
+  const onlyImg = !!document.getElementById('si-cat-only-img')?.checked;
+  try {
+    const url = `/api/star-inventory/catalog/search?q=${encodeURIComponent(q)}&cat=${encodeURIComponent(cat)}&only_img=${onlyImg ? 'true' : 'false'}&limit=60`;
+    const resp = await fetch(url, { cache: 'no-store' });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.summary) _renderStarInventoryCatalogSummary(data.summary);
+    renderStarInventoryCatalog(data);
+  } catch (_) {}
+}
+
+function renderStarInventoryCatalog(data) {
+  const grid = document.getElementById('si-catalog-grid');
+  const matchLbl = document.getElementById('si-cat-match-lbl');
+  if (!grid) return;
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const total = Number(data?.summary?.total || 0);
+  const matched = Number(data?.matched || items.length);
+  if (matchLbl) matchLbl.textContent = `${matched.toLocaleString('pt-PT')} encontrados`;
+
+  if (!items.length) {
+    grid.innerHTML = `
+      <div class="si-empty-state" style="grid-column: 1 / -1;">
+        <div style="font-size: 26px;">📚</div>
+        <div style="font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: #e6f7ff;">
+          ${total === 0 ? 'Catálogo local ainda vazio' : 'Nenhum item corresponde à pesquisa'}
+        </div>
+        <div style="font-size: 11px; color: var(--text-secondary); max-width: 520px; line-height: 1.45;">
+          ${total === 0
+            ? 'Clica primeiro em <strong>🎮 Extrair do Jogo (Data.p4k)</strong> para carregar mais de 5.000 equipamentos oficiais da tua pasta do Star Citizen, e em <strong>🌐 Sincronizar Imagens Wiki</strong> para carregar as fotos de <em>starcitizen.fandom.com</em>!'
+            : 'Tenta outro nome (ex.: Cruz, P4-AR, Morozov, MedPen, MacFlex) ou desmarca "Só com foto".'}
+        </div>
+      </div>`;
+    return;
+  }
+
+  grid.innerHTML = items.map(it => {
+    const cm = SI_CAT_META[it.category] || SI_CAT_META.cargo;
+    const safeNameJs = String(it.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const thumbHtml = it.thumb_url
+      ? `<img src="${_pdfEscapeHtml(it.thumb_url)}" loading="lazy" alt="${_pdfEscapeHtml(it.name)}" onerror="this.parentElement.textContent='${cm.icon}'">`
+      : cm.icon;
+    const slotBadge = (it.slot && SI_SLOT_META[it.slot])
+      ? `<span class="si-reg-badge" style="color:#facc15;border-color:rgba(250,204,21,0.45);background:rgba(250,204,21,0.1);">${SI_SLOT_META[it.slot].ph}</span>`
+      : '';
+    const srcTag = it.source ? `<span class="si-cat-src-tag">${_pdfEscapeHtml(it.source)}</span>` : '';
+    const descTxt = String(it.description || '').replace(/\n+/g, ' • ').trim();
+    const resolveBtn = !it.thumb_url
+      ? `<button type="button" class="btn-secondary" style="border-color:rgba(46,220,255,0.5);color:#7dd3fc;" onclick="siCatalogResolveImg('${_pdfEscapeHtml(safeNameJs)}', this)" title="Procurar foto real na Fandom Wiki / StarCitizen.tools">🔍 Foto</button>`
+      : '';
+    const equipBtn = it.slot
+      ? `<button type="button" class="btn-secondary" style="border-color:rgba(56,226,157,0.55);color:#6ee7b7;" onclick="siCatalogAddItem('${_pdfEscapeHtml(safeNameJs)}', 'EQUIPPED', true)" title="Adicionar e equipar diretamente no slot ${SI_SLOT_META[it.slot]?.label || it.slot}">🧍 +Equipar</button>`
+      : '';
+
+    return `
+      <div class="si-cat-card">
+        <div class="si-cat-card-top">
+          <div class="si-cat-thumb">${thumbHtml}</div>
+          <div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;">
+            <strong style="font-size: 11.5px; color: #f2fbff; line-height: 1.25; word-break: break-word;">${_pdfEscapeHtml(it.name)}</strong>
+            <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
+              <span style="font-family:var(--font-mono); font-size:9px; color:var(--text-dim);">${cm.icon} ${cm.label}</span>
+              ${slotBadge}
+              ${srcTag}
+            </div>
+          </div>
+        </div>
+        ${descTxt ? `<div class="si-cat-desc" title="${_pdfEscapeHtml(descTxt)}">${_pdfEscapeHtml(descTxt)}</div>` : ''}
+        <div class="si-cat-actions">
+          <button type="button" class="btn-secondary" onclick="siCatalogAddItem('${_pdfEscapeHtml(safeNameJs)}', 'BACKPACK', false)" title="Adicionar à Backpack / Personal">🎒 +BP</button>
+          ${equipBtn}
+          <button type="button" class="btn-secondary" onclick="siCatalogAddItem('${_pdfEscapeHtml(safeNameJs)}', 'EXTERNAL', false)" title="Adicionar a External / Warehouse">📦 +Ext</button>
+          ${resolveBtn}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function siCatalogResolveImg(name, btnEl) {
+  if (!name) return;
+  initAudio();
+  playCockpitSound('click');
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳...';
+  }
+  _sendSI({ type: 'si_catalog_resolve_img', name });
+}
+
+function siCatalogAddItem(name, zone, equip) {
+  if (!name) return;
+  initAudio();
+  playCockpitSound('chirp');
+  _sendSI({ type: 'si_catalog_add_item', name, zone: zone || 'BACKPACK', equip: !!equip });
+}
+
+function resolveModalStarInventoryOnline() {
+  const name = (document.getElementById('si-modal-name')?.value || '').trim();
+  if (!name) {
+    alert('Introduz primeiro o nome do item para procurar a foto e descrição oficial.');
+    return;
+  }
+  initAudio();
+  playCockpitSound('chirp');
+  const btn = document.getElementById('btn-si-modal-wiki');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ A procurar...';
+  }
+  _sendSI({
+    type: 'si_catalog_resolve_img',
+    name,
+    item_id: starInventoryState.editingItemId || ''
+  });
+}
+
+function onStarInventoryCatalogUpdated(data) {
+  if (data?.summary) _renderStarInventoryCatalogSummary(data.summary);
+  const drawer = document.getElementById('si-catalog-drawer');
+  if (drawer && !drawer.classList.contains('hidden')) {
+    siCatalogFetchResults();
+  }
+}
+
+function onStarInventoryCatalogItemResolved(data) {
+  if (data?.summary) _renderStarInventoryCatalogSummary(data.summary);
+  const btn = document.getElementById('btn-si-modal-wiki');
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = '🌐 Foto & Desc. Oficial';
+  }
+  const resolved = data?.item;
+  const modal = document.getElementById('si-item-modal');
+  if (modal && modal.classList.contains('active') && resolved) {
+    const curName = (document.getElementById('si-modal-name')?.value || '').trim().toLowerCase();
+    if (!data.item_id || data.item_id === starInventoryState.editingItemId || curName === String(data.name || '').toLowerCase()) {
+      const imgBox = document.getElementById('si-modal-img-box');
+      if (imgBox && resolved.thumb_url) {
+        imgBox.innerHTML = `<img src="${_pdfEscapeHtml(resolved.thumb_url)}" alt="${_pdfEscapeHtml(resolved.name || '')}">`;
+      }
+      const descEl = document.getElementById('si-modal-desc');
+      if (descEl && resolved.description && resolved.description.length > (descEl.value || '').length) {
+        descEl.value = resolved.description;
+      }
+    }
+  }
+  const drawer = document.getElementById('si-catalog-drawer');
+  if (drawer && !drawer.classList.contains('hidden')) {
+    siCatalogFetchResults();
+  }
 }
 
 function siStartAutoSweep() {
