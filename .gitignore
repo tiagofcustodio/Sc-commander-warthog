@@ -7,3 +7,15 @@ backups/
 build/
 .DS_Store
 Thumbs.db
+
+# Ficheiros locais / runtime (nao versionar)
+sc_warthog_commander/star_inventory_exports/
+dist/config.json
+dist/profiles/
+dist/crash_log.txt
+dist/update_log.txt
+dist/*.txt
+dist/*.old
+dist/*.running_old_*
+sc_warthog_commander/profiles/actionmaps_CALIBRADO.xml
+sc_warthog_commander/profiles/layout_x56_sc_commander.xml

@@ -39,12 +39,14 @@ if os.path.isdir(si_cat_dir):
 
 hidden_imports = [
     "actionmaps_fixer",
+    "axis_curves",
     "config",
     "dinput_reader",
     "directinput8_backend",
     "hotas_devices",
     "input_sender",
     "philips_ambilight",
+    "print3d_generator",
     "profile_generator",
     "profile_manager",
     "razer_chroma",

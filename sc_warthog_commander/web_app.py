@@ -863,12 +863,7 @@ def start_axis_streamer():
     t.start()
 
 
-@app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket):
-    global main_event_loop
-    main_event_loop = asyncio.get_running_loop()
-    await hub.connect(websocket)
-
+async def _send_initial_ws_state(websocket: WebSocket):
     sc_live = find_sc_live_dir(config.get("star_citizen_live_path"))
     diag = {"exists": False, "path": "", "sc_live_dir": sc_live or "", "summary": "Pasta Star Citizen LIVE não encontrada. Seleciona-a manualmente abaixo.", "anomalies": []}
     if sc_live:
@@ -1021,10 +1016,23 @@ async def websocket_endpoint(websocket: WebSocket):
             **diag
         }))
 
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    global main_event_loop
+    main_event_loop = asyncio.get_running_loop()
+    await hub.connect(websocket)
+
     try:
+        await _send_initial_ws_state(websocket)
         while True:
             text = await websocket.receive_text()
-            data = json.loads(text)
+            try:
+                data = json.loads(text)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(data, dict):
+                continue
             msg_type = data.get("type")
 
             if msg_type == "set_profile":

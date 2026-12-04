@@ -364,8 +364,10 @@ def extract_sc_descriptors_from_exe(exe_path: str, cache_path: Optional[str] = N
     if found_fds and cache_path:
         try:
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-            with open(cache_path, "w", encoding="utf-8") as cf:
+            tmp_cache = cache_path + ".tmp"
+            with open(tmp_cache, "w", encoding="utf-8") as cf:
                 json.dump({"sig": sig, "fds_hex": [b.hex() for b in found_fds]}, cf)
+            os.replace(tmp_cache, cache_path)
         except Exception:
             pass
     return found_fds
@@ -676,7 +678,12 @@ def create_default_telemetry_state() -> dict:
             "heading_deg": 0.0,
             "g_force": 0.0,
             "quantum_active": False,
+            "quantum_reason": "",
             "flight_mode": "STANDBY",
+            "_qfuel_last_raw": None,
+            "_qfuel_drop_ts": 0.0,
+            "_qfuel_drop_streak": 0,
+            "_qfuel_veh_key": "",
         },
         "environment": {
             "external_temp_c": 21.0,
@@ -843,6 +850,41 @@ def _norm_pct(val: Optional[float]) -> Optional[float]:
     return round(max(0.0, min(100.0, val)), 1)
 
 
+def _detect_explicit_quantum_in_vehicle(vs: dict) -> tuple[bool, bool]:
+    """
+    Deteta campos explícitos de Quantum Drive ou Master Mode (NAV / QT) caso uma build
+    mais recente do Star Citizen exponha campos adicionais no proto (via Reflection ou .exe).
+    Devolve (explicit_qt, explicit_nav).
+    """
+    explicit_qt = False
+    explicit_nav = False
+    if not isinstance(vs, dict):
+        return False, False
+    flat = _flatten_dict(vs)
+    for k, v in flat.items():
+        if "advanced_hud_" in k or "annunciator" in k:
+            continue
+        if any(tok in k for tok in ("quantum", "qdrive", "qdrv")):
+            if any(skip in k for skip in ("fuel", "tank", "capacity", "reserve")):
+                continue
+            if isinstance(v, bool) and v:
+                explicit_qt = True
+            elif isinstance(v, str):
+                uv = v.strip().upper()
+                if uv and not any(off in uv for off in ("OFF", "IDLE", "NONE", "INACTIVE", "DISABLED", "UNSPECIFIED", "STANDBY")):
+                    if any(on in uv for on in ("TRAVEL", "JUMP", "SPOOL", "CALIBRAT", "ENGAG", "ACTIVE", "BOOST", "QT", "QUANTUM", "READY", "CHARG")):
+                        explicit_qt = True
+        elif any(tok in k for tok in ("master_mode", "operator_mode", "flight_mode")):
+            if isinstance(v, str):
+                uv = v.strip().upper()
+                if "QT" in uv or "QUANTUM" in uv:
+                    explicit_qt = True
+                    explicit_nav = True
+                elif "NAV" in uv:
+                    explicit_nav = True
+    return explicit_qt, explicit_nav
+
+
 def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -> None:
     """
     Descodificador EXATO para sc.game.telemetry.v1.TelemetryStreamResponse (Star Citizen 4.10.3+ / 5.0):
@@ -935,6 +977,7 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
     veh = payload_dict.get("vehicle")
     if isinstance(veh, dict) and isinstance(veh.get("state"), dict):
         vs = veh["state"]
+        prev_in_vehicle = bool(state["ship"].get("in_vehicle", False))
         state["ship"]["in_vehicle"] = True
         v_name = str(vs.get("name") or "").strip()
         v_cls = str(vs.get("class_name") or "").strip()
@@ -968,6 +1011,7 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
             state["ship"]["weapons_on"] = bool(pwr.get("weapons", False))
             state["ship"]["shields_on"] = bool(pwr.get("shield_generators", False) or pwr.get("shield_emitters", False))
 
+        qf_raw: Optional[float] = None
         fl = vs.get("flight")
         if isinstance(fl, dict):
             fst = fl.get("state")
@@ -979,15 +1023,6 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
                     state["ship"]["landing_gear_down"] = gear_s in ("DEPLOYED", "DEPLOYING")
                 if vtol_s:
                     state["ship"]["vtol_on"] = vtol_s in ("DEPLOYED", "DEPLOYING")
-
-            fset = fl.get("settings")
-            if isinstance(fset, dict):
-                if fset.get("advanced_hud_enabled_nav"):
-                    state["flight"]["flight_mode"] = "NAV"
-                elif state["ship"].get("is_landed"):
-                    state["flight"]["flight_mode"] = "LANDED"
-                else:
-                    state["flight"]["flight_mode"] = "SCM"
 
             inst = fl.get("instruments")
             if isinstance(inst, dict):
@@ -1010,9 +1045,15 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
                 hf = _to_float(inst.get("hydrogen_fuel"))
                 if hf is not None:
                     state["ship"]["fuel_pct"] = _norm_pct(hf)
-                qf = _to_float(inst.get("quantum_fuel"))
-                if qf is not None:
-                    state["ship"]["quantum_fuel_pct"] = _norm_pct(qf)
+                raw_qf_obj = inst.get("quantum_fuel")
+                if isinstance(raw_qf_obj, dict):
+                    qf_raw = _to_float(raw_qf_obj.get("current"))
+                    qf_pct = _read_gauge_pct(raw_qf_obj)
+                else:
+                    qf_raw = _to_float(raw_qf_obj)
+                    qf_pct = _norm_pct(qf_raw)
+                if qf_pct is not None:
+                    state["ship"]["quantum_fuel_pct"] = qf_pct
                 boost = inst.get("boost")
                 if isinstance(boost, dict):
                     state["ship"]["boost_engaged"] = bool(boost.get("engaged", False))
@@ -1020,35 +1061,133 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
                     if bres is not None:
                         state["ship"]["boost_pct"] = _norm_pct(bres)
 
+        # Rastreio contínuo do consumo de Quantum Fuel (único fenómeno que consome qfuel é Quantum Drive / Boost!)
+        fl_st = state["flight"]
+        is_landed = bool(state["ship"].get("is_landed", False))
+        power_on = bool(state["ship"].get("power_on", False))
+        engines_on = bool(state["ship"].get("engines_on", False))
+        weapons_on = bool(state["ship"].get("weapons_on", True))
+        shields_on = bool(state["ship"].get("shields_on", True))
+        veh_key = state["ship"].get("vehicle_name") or "__veh__"
+
+        if (not prev_in_vehicle) or (fl_st.get("_qfuel_veh_key") != veh_key):
+            fl_st["_qfuel_veh_key"] = veh_key
+            fl_st["_qfuel_last_raw"] = qf_raw
+            fl_st["_qfuel_drop_ts"] = 0.0
+            fl_st["_qfuel_drop_streak"] = 0
+        elif is_landed or (not power_on):
+            fl_st["_qfuel_drop_ts"] = 0.0
+            fl_st["_qfuel_drop_streak"] = 0
+            if qf_raw is not None:
+                fl_st["_qfuel_last_raw"] = qf_raw
+        elif qf_raw is not None:
+            prev_qf = fl_st.get("_qfuel_last_raw")
+            if prev_qf is None:
+                fl_st["_qfuel_last_raw"] = qf_raw
+            else:
+                delta_qf = float(prev_qf) - float(qf_raw)
+                max_step = 0.15 if float(prev_qf) <= 1.05 else max(10.0, float(prev_qf) * 0.15)
+                if 1e-6 < delta_qf < max_step:
+                    streak = int(fl_st.get("_qfuel_drop_streak", 0)) + 1
+                    fl_st["_qfuel_drop_streak"] = streak
+                    sig_step = 0.0004 if float(prev_qf) <= 1.05 else 0.05
+                    if streak >= 2 or delta_qf >= sig_step:
+                        fl_st["_qfuel_drop_ts"] = now
+                    fl_st["_qfuel_last_raw"] = qf_raw
+                elif float(qf_raw) > float(prev_qf) + 1e-6 or delta_qf >= max_step:
+                    # Reabastecimento ou troca de nave -> limpa deteção
+                    fl_st["_qfuel_drop_ts"] = 0.0
+                    fl_st["_qfuel_drop_streak"] = 0
+                    fl_st["_qfuel_last_raw"] = qf_raw
+                elif (now - float(fl_st.get("_qfuel_drop_ts", 0.0))) > 2.2:
+                    fl_st["_qfuel_drop_streak"] = 0
+
+        qfuel_burning = (
+            (not is_landed)
+            and power_on
+            and ((now - float(fl_st.get("_qfuel_drop_ts", 0.0))) < 2.2)
+        )
+
         # Annunciators oficiais do Star Citizen (pwr, wpn, thr, shld, cool, qdrv, radr, prox, hit, misl)
         ann = vs.get("annunciators")
         warnings_set = set()
-        ann_clean = {}
-        is_nav_hud = bool((vs.get("flight") or {}).get("settings", {}).get("advanced_hud_enabled_nav", False))
-        cur_speed = float(state["flight"].get("speed_ms", 0.0))
-
         if isinstance(ann, dict):
+            ann_clean = {}
             for ak, av in ann.items():
                 st_str = _strip_enum(av, "ANNUNCIATOR_STATE_")
                 if st_str:
                     ann_clean[ak] = st_str
             state["ship"]["annunciators"] = ann_clean
+        else:
+            ann_clean = dict(state["ship"].get("annunciators") or {})
 
-            def _is_major(key):
-                return "MAJOR" in ann_clean.get(key, "")
+        def _is_major(key):
+            return "MAJOR" in ann_clean.get(key, "")
 
-            def _is_flashing(key):
-                return "FLASHING" in ann_clean.get(key, "")
+        def _is_flashing(key):
+            return "FLASHING" in ann_clean.get(key, "")
 
-            qdrv_st = ann_clean.get("qdrv", "")
-            # Salto Quântico real: velocidade > 5000 m/s (voo normal máx ~1450 m/s) OU QDrive a fazer spool/salto em modo NAV!
-            qdrv_active = (cur_speed > 5000.0) or (
-                is_nav_hud and qdrv_st in ("MINOR_FLASHING", "MAJOR_FLASHING")
+        cur_speed = float(fl_st.get("speed_ms", 0.0))
+        qdrv_st = ann_clean.get("qdrv", "")
+        explicit_qt, explicit_nav = _detect_explicit_quantum_in_vehicle(vs)
+
+        # Modo NAV real (Master Modes): armas e escudos desligam intencionalmente e QDRV acende;
+        # NÃO depender de advanced_hud_enabled_nav (que é apenas uma preferência de HUD nas opções do jogo!).
+        is_nav_mode = (
+            explicit_nav
+            or (
+                (not is_landed)
+                and power_on
+                and (
+                    cur_speed > 600.0
+                    or (
+                        (not weapons_on)
+                        and (not shields_on)
+                        and (qdrv_st not in ("", "OFF"))
+                    )
+                )
             )
-            state["flight"]["quantum_active"] = qdrv_active
-            if qdrv_active:
-                state["flight"]["flight_mode"] = "NAV-QT"
+        )
 
+        # Deteção multi-sinal de Quantum Drive (à prova de diferenças entre naves e patches SC 4.x/5.0):
+        #  1. Campo explícito de Quantum no proto (builds mais recentes)
+        #  2. Velocidade > 2000 m/s (voo NAV máximo de qualquer nave ~1450 m/s)
+        #  3. Consumo ativo de Quantum Fuel (funciona mesmo quando instruments.speed só reporta velocidade IFCS!)
+        #  4. Annunciator QDRV a piscar (spool / calibração / alerta ativo) em voo
+        #  5. Modo NAV-QT ativo (QDRV ligado/NOMINAL + armas e escudos desligados + motores ligados em voo)
+        qt_reason = ""
+        if explicit_qt and (not is_landed):
+            qt_reason = "proto_field"
+        elif cur_speed > 2000.0:
+            qt_reason = "speed"
+        elif qfuel_burning:
+            qt_reason = "quantum_fuel_burn"
+        elif (not is_landed) and power_on and qdrv_st in ("MINOR_FLASHING", "MAJOR_FLASHING"):
+            qt_reason = "qdrv_flashing"
+        elif (
+            (not is_landed)
+            and power_on
+            and engines_on
+            and (not weapons_on)
+            and (not shields_on)
+            and qdrv_st in ("NOMINAL", "MINOR_ON", "MAJOR_ON")
+        ):
+            qt_reason = "nav_qdrv_active"
+
+        qdrv_active = bool(qt_reason)
+        fl_st["quantum_active"] = qdrv_active
+        fl_st["quantum_reason"] = qt_reason
+
+        if qdrv_active:
+            fl_st["flight_mode"] = "NAV-QT"
+        elif is_landed:
+            fl_st["flight_mode"] = "LANDED"
+        elif is_nav_mode:
+            fl_st["flight_mode"] = "NAV"
+        else:
+            fl_st["flight_mode"] = "SCM"
+
+        if ann_clean:
             # Dano no casco/nave: apenas quando HIT está ativo/a piscar (MINOR_FLASHING / MAJOR_ON / MAJOR_FLASHING)
             if _is_major("hit") or _is_flashing("hit"):
                 state["ship"]["last_vehicle_damage_ts"] = now
@@ -1059,16 +1198,11 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
                 warnings_set.add("missile_lock")
 
             # Escudos em baixo: apenas em estado MAJOR (colapso sob fogo) e NUNCA durante Quantum/NAV onde os escudos desligam de propósito!
-            if (not qdrv_active) and (not is_nav_hud) and _is_major("shld"):
+            if (not qdrv_active) and (not is_nav_mode) and _is_major("shld"):
                 warnings_set.add("shield_down")
 
             if (not qdrv_active) and _is_major("prox"):
                 warnings_set.add("proximity")
-        else:
-            qdrv_active = cur_speed > 5000.0
-            state["flight"]["quantum_active"] = qdrv_active
-            if qdrv_active:
-                state["flight"]["flight_mode"] = "NAV-QT"
 
         state["ship"]["warnings"] = sorted(warnings_set)
     elif locomotion in ("ON_FOOT", "EVA"):
@@ -1079,6 +1213,11 @@ def _merge_official_sc_v1_payload(state: dict, payload_dict: dict, now: float) -
         state["flight"]["speed_ms"] = 0.0
         state["flight"]["altitude_m"] = 0.0
         state["flight"]["quantum_active"] = False
+        state["flight"]["quantum_reason"] = ""
+        state["flight"]["_qfuel_last_raw"] = None
+        state["flight"]["_qfuel_drop_ts"] = 0.0
+        state["flight"]["_qfuel_drop_streak"] = 0
+        state["flight"]["_qfuel_veh_key"] = ""
         state["flight"]["flight_mode"] = locomotion
 
     # --- 3. WEAPONS & COUNTERMEASURES ---
@@ -1703,6 +1842,10 @@ class StarCitizenGRPCTelemetryClient:
             self.state["flight"]["altitude_m"] = 1840.0
             self.state["flight"]["heading_deg"] = 142.0
             self.state["flight"]["quantum_active"] = False
+            self.state["flight"]["quantum_reason"] = ""
+            self.state["flight"]["_qfuel_last_raw"] = None
+            self.state["flight"]["_qfuel_drop_ts"] = 0.0
+            self.state["flight"]["_qfuel_drop_streak"] = 0
             self.state["flight"]["flight_mode"] = "SCM"
             self.state["environment"]["external_temp_c"] = -18.0
             self.state["environment"]["radiation_level"] = 0.0
@@ -1754,6 +1897,7 @@ class StarCitizenGRPCTelemetryClient:
             elif sc == "quantum":
                 self.state["ship"]["in_vehicle"] = True
                 self.state["flight"]["quantum_active"] = True
+                self.state["flight"]["quantum_reason"] = "simulated"
                 self.state["flight"]["flight_mode"] = "NAV-QT"
                 self.state["flight"]["speed_ms"] = 198500000.0
                 self.state["ship"]["warnings"] = []

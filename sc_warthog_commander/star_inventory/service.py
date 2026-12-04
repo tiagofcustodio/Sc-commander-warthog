@@ -541,7 +541,14 @@ class StarInventoryService:
 
     def export_items_to_xml(self) -> str:
         """Serializa o Star Inventory completo (loadout + itens) para XML limpo e legível."""
-        root = ET.Element("StarInventory", version="6.6.0", exported_at=datetime.now().isoformat())
+        try:
+            from updater import APP_VERSION as _APP_VER
+        except Exception:
+            try:
+                from ..updater import APP_VERSION as _APP_VER
+            except Exception:
+                _APP_VER = "6.6.2"
+        root = ET.Element("StarInventory", version=str(_APP_VER), exported_at=datetime.now().isoformat())
         with self._lock:
             loadout_snap = dict(self._loadout)
             items_snap = list(self._items)

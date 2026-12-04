@@ -24,7 +24,7 @@ from typing import Optional, Tuple
 
 from config import get_app_dir
 
-APP_VERSION = "6.6.1"
+APP_VERSION = "6.6.2"
 APP_DIR = get_app_dir()
 BACKUP_DIR = os.path.join(APP_DIR, "backups")
 STATE_FILE = os.path.join(APP_DIR, "update_state.json")
@@ -87,8 +87,10 @@ def _load_update_state() -> dict:
 
 def _save_update_state(state: dict):
     try:
-        with open(STATE_FILE, "w", encoding="utf-8") as f:
+        tmp_path = STATE_FILE + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, STATE_FILE)
     except Exception:
         pass
 

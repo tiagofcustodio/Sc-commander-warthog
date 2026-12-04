@@ -2501,36 +2501,37 @@ function clearLogStream() {
   updateLogCountBadge();
 }
 
-// Auto-Doctor UI Renderer
+// Diagnóstico do actionmaps (o painel visual Auto-Doctor foi removido; mantém apenas
+// a sincronização do caminho do Star Citizen LIVE e tolera elementos em falta).
 function renderDiagnosis(data) {
+  if (!data || typeof data !== 'object') return;
+
+  // Compatibilidade: só atualiza o banner antigo se ainda existir no DOM.
   const banner = document.getElementById('doctor-banner');
-  const title = document.getElementById('doctor-title');
-  const desc = document.getElementById('doctor-desc');
-  const js1Name = document.getElementById('diag-js1-name');
-  const js2Name = document.getElementById('diag-js2-name');
-  const anomaliesBox = document.getElementById('anomalies-box');
-
-  if (data.healthy) {
-    banner.className = 'glass-panel health-banner hud-brackets healthy';
-    title.textContent = '✅ Thrusters, Manche (19B) e Manete (32B) Perfeitamente Sincronizados';
-    desc.textContent = 'Nenhum bloqueio de Speed Limiter ou inversão de eixos no actionmaps.xml.';
-  } else {
-    banner.className = 'glass-panel health-banner hud-brackets warning';
-    title.textContent = '⚠️ Anomalias de Thrusters / Controlos Detetadas no Star Citizen';
-    desc.textContent = data.summary;
-  }
-
-  if (data.instances && data.instances['1']) {
-    js1Name.textContent = data.instances['1'].product || 'Vazio / Não configurado';
-  }
-  if (data.instances && data.instances['2']) {
-    js2Name.textContent = data.instances['2'].product || 'Vazio / Não configurado';
-  }
-
-  if (data.anomalies && data.anomalies.length > 0) {
-    anomaliesBox.innerHTML = data.anomalies.map(a => `• ${a}`).join('<br>');
-  } else {
-    anomaliesBox.innerHTML = '✅ Nenhuma anomalia detetada! Todos os eixos e botões estão prontos.';
+  if (banner) {
+    const title = document.getElementById('doctor-title');
+    const desc = document.getElementById('doctor-desc');
+    const js1Name = document.getElementById('diag-js1-name');
+    const js2Name = document.getElementById('diag-js2-name');
+    const anomaliesBox = document.getElementById('anomalies-box');
+    banner.className = 'glass-panel health-banner hud-brackets ' + (data.healthy ? 'healthy' : 'warning');
+    if (title) title.textContent = data.healthy
+      ? '✅ Thrusters, Manche (19B) e Manete (32B) Perfeitamente Sincronizados'
+      : '⚠️ Anomalias de Thrusters / Controlos Detetadas no Star Citizen';
+    if (desc) desc.textContent = data.healthy
+      ? 'Nenhum bloqueio de Speed Limiter ou inversão de eixos no actionmaps.xml.'
+      : (data.summary || '');
+    if (js1Name && data.instances && data.instances['1']) {
+      js1Name.textContent = data.instances['1'].product || 'Vazio / Não configurado';
+    }
+    if (js2Name && data.instances && data.instances['2']) {
+      js2Name.textContent = data.instances['2'].product || 'Vazio / Não configurado';
+    }
+    if (anomaliesBox) {
+      anomaliesBox.innerHTML = (data.anomalies && data.anomalies.length > 0)
+        ? data.anomalies.map(a => `• ${a}`).join('<br>')
+        : '✅ Nenhuma anomalia detetada! Todos os eixos e botões estão prontos.';
+    }
   }
 
   const pathInp = document.getElementById('sc-live-path-input');
@@ -6295,7 +6296,7 @@ function openUpdatePromptModal(data) {
   const btnGo = document.getElementById('btn-confirm-update-now');
   const btnDis = document.getElementById('btn-dismiss-update');
 
-  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.3.2').replace(/^v/i, '');
+  if (curEl) curEl.textContent = 'v' + String(info.current_version || '6.6.2').replace(/^v/i, '');
   if (latEl) latEl.textContent = info.latest_version || 'Nova Versão';
   if (logEl) logEl.textContent = info.changelog || info.message || 'Nova compilação pronta no GitHub.';
   if (stEl) {
@@ -6498,7 +6499,7 @@ function exportCompleteMappingsPDF() {
   const modeLabel = singleModeEnabled
     ? '🔒 Modo Único (Teclas Iguais para Tudo)'
     : (cachedModesSummary.find(p => p.id === currentProfile)?.name || currentProfile);
-  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.4.1').trim();
+  const verText = (document.getElementById('app-version-tag')?.textContent || 'v6.6.2').trim();
   const nowStr = new Date().toLocaleString('pt-PT');
 
   const thrImgSrc = document.getElementById('vmap-img-throttle')?.getAttribute('src') || '/x56_throttle.png';
@@ -9155,11 +9156,6 @@ function renderStarInventory() {
 }
 
 window.StarInventoryBridge = {
-  setItems(items) {
-    if (Array.isArray(items)) {
-      _sendSI({ type: 'si_import_json', payload: { items } });
-    }
-  },
   getState() {
     return { ...starInventoryState };
   }

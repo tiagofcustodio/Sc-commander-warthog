@@ -298,7 +298,7 @@ class ReactiveLightingEngine:
         warnings = set(str(w).lower() for w in (ship.get("warnings") or []))
         in_veh = bool(ship.get("in_vehicle", False))
 
-        in_qt = bool(flight.get("quantum_active")) or float(flight.get("speed_ms", 0.0)) > 5000.0
+        in_qt = bool(flight.get("quantum_active")) or float(flight.get("speed_ms", 0.0)) > 2000.0
 
         if rid == "player_damage_hit":
             if player.get("healing"):
@@ -331,6 +331,9 @@ class ReactiveLightingEngine:
         if rid == "hazard_env":
             rad = float(env.get("radiation_level", 0.0))
             temp = float(env.get("external_temp_c", 21.0))
+            if in_qt:
+                # No espaço / Quantum a temperatura externa é extrema (-270°C) — só interromper Quantum por radiação real!
+                return rad >= max(0.5, thr)
             return (rad >= max(0.5, thr)) or (temp >= 85.0) or (temp <= -85.0)
         if rid == "low_fuel":
             return in_veh and (float(ship.get("fuel_pct", 100.0)) <= thr or "low_fuel" in warnings)
