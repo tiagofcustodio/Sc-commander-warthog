@@ -645,13 +645,12 @@ foreach ($ns in 'root\LibreHardwareMonitor','root\OpenHardwareMonitor') {
   }
 }
 $since = (Get-Date).AddHours(-48)
-foreach ($ln in 'Microsoft-Windows-Kernel-PnP/Configuration','System') {
-  $ev = Get-WinEvent -FilterHashtable @{ LogName = $ln; StartTime = $since } -MaxEvents 4000
-  foreach ($e in $ev) {
-    $m = "$($e.Message)"
-    if ($m -match $rx) {
-      $out.usb_events += @{ t = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'); id = $e.Id; log = $ln; prov = "$($e.ProviderName)"; msg = ($m -split "`n")[0] }
-    }
+$ev = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Kernel-PnP/Configuration'; Id = 400,410,420,430; StartTime = $since } -MaxEvents 250
+foreach ($e in $ev) {
+  $inst = ''
+  if ($e.Properties -and $e.Properties.Count -gt 0) { $inst = "$($e.Properties[0].Value)" }
+  if ($inst -match $rx) {
+    $out.usb_events += @{ t = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss'); id = $e.Id; log = 'Kernel-PnP'; prov = "$($e.ProviderName)"; msg = "PnP Event $($e.Id): $inst" }
   }
 }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -839,8 +838,19 @@ def analyze(rep: dict) -> list[dict]:
                       ["Os que passaram são os cliques falsos que o jogo vê. Resolver a causa acima elimina-os; "
                        "subir o Debounce reduz os que passam."] if acc else ["O escudo está a apanhar os falsos — mas a causa continua presente."]))
 
-    # 9) eixos + quedas simultâneas de referência 5V
+    # 9) eixos + quedas simultâneas de referência 5V + conector do punho destacável do X56 Stick
     for d, ds in devs.items():
+        ax_map = ds.get("axes") or {}
+        if d == "stick" and "x56" in (ds.get("name") or "").lower():
+            xy_clean = (ax_map.get("x", {}).get("spikes", 0) == 0 and ax_map.get("y", {}).get("spikes", 0) == 0
+                        and ax_map.get("x", {}).get("std", 0) < 40 and ax_map.get("y", {}).get("std", 0) < 40)
+            grip_spikes = ax_map.get("rx", {}).get("spikes", 0) + ax_map.get("ry", {}).get("spikes", 0) + ax_map.get("rz", {}).get("spikes", 0)
+            if xy_clean and (grip_spikes >= 10 or ds.get("axis_voltage_dips", 0) >= 5):
+                out.append(_f("crit", 91, "Mau contacto no conector do punho destacável do X56 Stick (eixos RX/RY/RZ)",
+                              f"Os sensores Hall da base (X/Y) estão 100% estáveis (0 picos), mas os sensores dentro do punho (RX/RY/RZ) tiveram {grip_spikes} picos e {ds.get('axis_voltage_dips', 0)} oscilações simultâneas.",
+                              ["Desaperta a porca/anel roscado na base do punho do X56 Stick, retira o punho e limpa os pinos metálicos de contacto (álcool isopropílico ou spray limpa-contactos).",
+                               "Volta a encaixar o punho firme e aperta bem o anel roscado sem folga.",
+                               "No Star Citizen / Logitech G HUB, adiciona zona morta (deadzone 8–12%) ao mini-stick RX/RY ou desativa-o se não usares."]))
         if ds.get("axis_voltage_dips", 0) >= 3:
             out.append(_f("crit", 86, f"Oscilações simultâneas em vários eixos do {_DEVICE_LABEL[d]} (assinatura de queda 5V)",
                           f"{ds['axis_voltage_dips']} vezes 2+ eixos analógicos saltaram juntos sem ninguém tocar — nos potenciómetros do X56 isso acontece quando a linha de 5V oscila.",
