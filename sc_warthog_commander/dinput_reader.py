@@ -200,11 +200,14 @@ class WarthogDeviceWatcher:
         self.throttle_slot = None
         self.stick_name: str = "Desconectado"
         self.throttle_name: str = "Desconectado"
+        self.stick_ids: str = ""
+        self.throttle_ids: str = ""
         self.detected_kit: str = "warthog"
         self.detected_stick_kit: Optional[str] = None
         self.detected_throttle_kit: Optional[str] = None
         self.left_device_role: str = "throttle"  # 'throttle' (HOTAS), 'stick' (HOSAS 2 Joysticks), ou 'none' (1 Stick)
         self.detected_devices: list[dict] = []
+        self.diag_fast_poll: bool = False
 
         # Estados de botões anteriores (bitmasks arbitrárias até 64 bits)
         self.prev_stick_buttons = 0
@@ -256,6 +259,7 @@ class WarthogDeviceWatcher:
         self.on_cutoff_change: Optional[Callable[[bool, bool], None]] = None
         self.on_ghost_blocked: Optional[Callable[[str], None]] = None
         self.on_ghost_event: Optional[Callable[[dict], None]] = None
+        self.on_raw_sample: Optional[Callable[[str, Optional[int], int, Optional[dict], float], None]] = None
         self.on_log: Optional[Callable[[str], None]] = None
 
     def log(self, message: str):
@@ -427,14 +431,17 @@ class WarthogDeviceWatcher:
         self._di_throttle_info = throttle_dev if (throttle_dev and backend == "dinput8") else None
 
         self.stick_name = stick_dev["model"] if stick_dev else "Desconectado"
+        self.stick_ids = f"VID_{stick_dev['vid_hex']}&PID_{stick_dev['pid_hex']}" if stick_dev else ""
         if throttle_dev:
             self.throttle_name = (
                 f"{throttle_dev['model']} (Esq. / HOSAS)"
                 if left_role == "stick"
                 else throttle_dev["model"]
             )
+            self.throttle_ids = f"VID_{throttle_dev['vid_hex']}&PID_{throttle_dev['pid_hex']}"
         else:
             self.throttle_name = "Desconectado"
+            self.throttle_ids = ""
 
         stick_kit = stick_dev["kit"] if (stick_dev and stick_dev["kit"] != "generic") else None
         throttle_kit = throttle_dev["kit"] if (throttle_dev and throttle_dev["kit"] != "generic") else None
@@ -947,6 +954,11 @@ class WarthogDeviceWatcher:
                 if st is not None:
                     stick_connected = True
                     curr_buttons, pov_raw, ax = st
+                    if self.on_raw_sample:
+                        try:
+                            self.on_raw_sample("stick", curr_buttons, pov_raw, ax, now_perf)
+                        except Exception:
+                            pass
                     self.prev_stick_buttons = self._process_button_mask(
                         "stick", curr_buttons, self.prev_stick_buttons,
                         self._pending_stick_press, 32, now_perf,
@@ -977,6 +989,11 @@ class WarthogDeviceWatcher:
                         self.on_axis_change("stick", "y", ax["y"])
                         self.on_axis_change("stick", "rz", ax["rz"])
                 else:
+                    if self.on_raw_sample:
+                        try:
+                            self.on_raw_sample("stick", None, 0xFFFF, None, now_perf)
+                        except Exception:
+                            pass
                     self._close_di_stick()
                     self._pending_stick_press.clear()
                     self._clear_device_timing_state("stick")
@@ -991,6 +1008,11 @@ class WarthogDeviceWatcher:
                 if th is not None:
                     throttle_connected = True
                     curr_buttons, pov_raw, ax = th
+                    if self.on_raw_sample:
+                        try:
+                            self.on_raw_sample("throttle", curr_buttons, pov_raw, ax, now_perf)
+                        except Exception:
+                            pass
 
                     # Idle Cutoff apenas no Thrustmaster Warthog (Botões 29/30)
                     if self.detected_throttle_kit == "warthog":
@@ -1067,6 +1089,11 @@ class WarthogDeviceWatcher:
                         self.on_axis_change("throttle", "rz", self.throttle_axes["rz"])
                         self.on_axis_change("throttle", "slider", self.throttle_axes["slider"])
                 else:
+                    if self.on_raw_sample:
+                        try:
+                            self.on_raw_sample("throttle", None, 0xFFFF, None, now_perf)
+                        except Exception:
+                            pass
                     self._close_di_throttle()
                     self._pending_throttle_press.clear()
                     self._pending_throttle_release.clear()
@@ -1083,5 +1110,5 @@ class WarthogDeviceWatcher:
                 if self.on_device_status_change:
                     self.on_device_status_change(stick_connected, throttle_connected)
 
-            # Polling a 100Hz (~10ms) para precisão fina no filtro anti-ghosting (debounce)
-            time.sleep(0.01)
+            # Polling a ~333Hz durante o diagnóstico de ghosting ou 100Hz (~10ms) em operação normal
+            time.sleep(0.003 if self.diag_fast_poll else 0.01)

@@ -662,6 +662,18 @@ function handleServerMessage(data) {
       onStarInventoryCatalogItemResolved(data);
       break;
 
+    case 'diag_live':
+      applyJoyDiagLive(data);
+      break;
+
+    case 'diag_report':
+      applyJoyDiagReport(data.report);
+      break;
+
+    case 'diag_system_probe':
+      applyJoyDiagSystemProbe(data.system, data.context);
+      break;
+
     case 'rgb_conflict_action_result':
       onRgbConflictActionResult(data);
       break;
@@ -9183,6 +9195,12 @@ window.addEventListener('DOMContentLoaded', () => {
       if (e.target === qtyModal) closeStarInventoryQtyPrompt();
     });
   }
+  const jdiagModal = document.getElementById('joy-diag-modal');
+  if (jdiagModal) {
+    jdiagModal.addEventListener('click', (e) => {
+      if (e.target === jdiagModal) closeJoyDiagModal();
+    });
+  }
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       const m = document.getElementById('si-item-modal');
@@ -9191,6 +9209,421 @@ window.addEventListener('DOMContentLoaded', () => {
       if (rm && rm.classList.contains('active')) closeRgbConflictsModal();
       const qm = document.getElementById('si-qty-prompt-modal');
       if (qm && qm.classList.contains('active')) closeStarInventoryQtyPrompt();
+      const jm = document.getElementById('joy-diag-modal');
+      if (jm && jm.classList.contains('active')) closeJoyDiagModal();
     }
   });
 });
+
+// ================= JOYSTICK / X56 GHOSTING & POWER DIAGNOSTICS POPUP (v6.6.2) =================
+let _joyDiagRunning = false;
+let _joyDiagLastReport = null;
+let _joyDiagLastSystem = null;
+
+function _joyDiagSend(payload) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function _joyDiagFmtClock(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+}
+
+function _joyDiagEsc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function openJoyDiagModal() {
+  initAudio();
+  playCockpitSound('chirp');
+  const modal = document.getElementById('joy-diag-modal');
+  if (modal) modal.classList.add('active');
+  _joyDiagSend({ type: 'diag_get_state' });
+  if (!_joyDiagLastSystem && !_joyDiagRunning) {
+    probeJoyDiagNow();
+  }
+}
+
+function closeJoyDiagModal() {
+  const modal = document.getElementById('joy-diag-modal');
+  if (modal) modal.classList.remove('active');
+}
+
+function probeJoyDiagNow() {
+  const badge = document.getElementById('jdiag-sys-badge');
+  if (badge) badge.textContent = 'A ler USB/Energia...';
+  _joyDiagSend({ type: 'diag_probe_now' });
+}
+
+function startJoyDiag() {
+  initAudio();
+  playCockpitSound('chirp');
+  const mode = document.getElementById('jdiag-mode-sel')?.value || 'hands_off';
+  const durMin = parseFloat(document.getElementById('jdiag-dur-sel')?.value || '5');
+  _joyDiagLastReport = null;
+  const repSec = document.getElementById('jdiag-report-section');
+  if (repSec) repSec.classList.add('hidden');
+  const footCopy = document.getElementById('jdiag-btn-copy-foot');
+  if (footCopy) footCopy.classList.add('hidden');
+  _joyDiagSend({ type: 'diag_start', mode, duration_min: isNaN(durMin) ? 5 : durMin });
+}
+
+function stopJoyDiag() {
+  initAudio();
+  playCockpitSound('click');
+  const pill = document.getElementById('jdiag-status-pill');
+  if (pill) {
+    pill.textContent = 'A ANALISAR...';
+    pill.className = 'jdiag-pill';
+  }
+  _joyDiagSend({ type: 'diag_stop' });
+}
+
+function _renderJoyDiagAxes(containerId, axesDetail) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const entries = Object.entries(axesDetail || {});
+  if (!entries.length) {
+    el.innerHTML = '<span class="jdiag-dim">Sem eixos lidos ainda.</span>';
+    return;
+  }
+  el.innerHTML = entries.map(([name, a]) => {
+    const pct = Math.max(0, Math.min(100, Math.round((Number(a.val || 0) / 65535) * 100)));
+    const spikes = Number(a.spikes || 0);
+    const std = Number(a.std || 0);
+    const mv = Number(a.mv_noise || 0);
+    const cls = spikes > 0 ? 'spike' : (std >= 120 ? 'noisy' : '');
+    return `<div class="jdiag-axis-row">
+      <span>${_joyDiagEsc(name.toUpperCase())}</span>
+      <div class="jdiag-axis-bar"><div class="jdiag-axis-fill" style="width:${pct}%"></div></div>
+      <span class="jdiag-axis-meta ${cls}">±${mv.toFixed(1)}mV • ${spikes} pico${spikes === 1 ? '' : 's'}</span>
+    </div>`;
+  }).join('');
+}
+
+function _renderJoyDiagButtons(containerId, pressed, pov) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  const pills = (pressed || []).map(b => `<span class="jdiag-btn-pill">B${b}</span>`);
+  if (pov !== undefined && pov !== null && pov !== 65535) {
+    pills.push(`<span class="jdiag-btn-pill" style="border-color:var(--mil-amber);color:var(--mil-amber);">POV ${Math.round(pov / 100)}°</span>`);
+  }
+  el.innerHTML = pills.length ? pills.join('') : '<span class="jdiag-dim">Nenhum</span>';
+}
+
+function applyJoyDiagSystemProbe(sys, ctx) {
+  if (!sys || typeof sys !== 'object') return;
+  _joyDiagLastSystem = sys;
+  const grid = document.getElementById('jdiag-sys-grid');
+  const badge = document.getElementById('jdiag-sys-badge');
+  if (!grid) return;
+
+  if (ctx) {
+    const sn = document.getElementById('jdiag-stick-name');
+    const tn = document.getElementById('jdiag-thr-name');
+    if (sn && ctx.stick_name && sn.textContent === '—') sn.textContent = ctx.stick_name;
+    if (tn && ctx.throttle_name && tn.textContent === '—') tn.textContent = ctx.throttle_name;
+  }
+
+  const cards = [];
+
+  // 1. Suspensão Seletiva USB
+  const susAc = sys.suspend_ac;
+  const susDc = sys.suspend_dc;
+  const susWarn = susAc === 1 || susDc === 1;
+  cards.push({
+    cls: susWarn ? 'warn' : (susAc === 0 ? 'ok' : ''),
+    k: 'Suspensão Seletiva USB (Windows)',
+    v: `Corrente: ${susAc === 1 ? '⚠️ ATIVA' : (susAc === 0 ? '✅ Desativada' : '?')} | Bateria: ${susDc === 1 ? '⚠️ ATIVA' : (susDc === 0 ? '✅ Desativada' : '?')}`,
+  });
+
+  // 2. Tensões (+5V / Motherboard)
+  const volts = Array.isArray(sys.voltages) ? sys.voltages : [];
+  if (volts.length) {
+    const low5v = volts.some(v => /5v/i.test(v.name || '') && !/5vsb/i.test(v.name || '') && v.min > 3 && v.min < 4.75);
+    cards.push({
+      cls: low5v ? 'crit' : 'ok',
+      k: `Tensões Motherboard (${sys.voltage_source || 'WMI'})`,
+      v: volts.slice(0, 5).map(v => `${v.name}: ${v.value}V (min ${v.min}V)`).join(' • '),
+    });
+  } else {
+    cards.push({
+      cls: '',
+      k: 'Voltagem 5V USB / Sensores',
+      v: 'O Windows não expõe 5V por porta USB (sem LibreHardwareMonitor WMI). Falhas 5V detetadas via quedas USB, bursts multi-botão e ripple ADC (±mV).',
+    });
+  }
+
+  // 3. Topologia USB & Hubs + Gestão de Energia nos dispositivos
+  const usbDevs = (sys.devices || []).filter(d => d && (d.cls === 'USB' || d.cls === 'HIDClass'));
+  const parentMap = {};
+  const pmDevices = [];
+  const hubLines = [];
+  usbDevs.forEach(d => {
+    const reg = d.reg || {};
+    if (String(reg.EnhancedPowerManagementEnabled) === '1' || String(reg.SelectiveSuspendEnabled) === '1') {
+      pmDevices.push(d.bus_desc || d.name || d.id);
+    }
+    if (d.cls === 'USB') {
+      const lbl = d.bus_desc || d.name || d.id;
+      const par = d.parent_name || d.parent || '?';
+      hubLines.push(`${lbl} → ${par}`);
+      if (d.parent) {
+        if (!parentMap[d.parent]) parentMap[d.parent] = new Set();
+        parentMap[d.parent].add(lbl);
+      }
+    }
+  });
+  const shared = Object.values(parentMap).some(s => s.size >= 2);
+  cards.push({
+    cls: shared ? 'warn' : (hubLines.length ? 'ok' : ''),
+    k: shared ? '⚠️ Topologia USB (HUB PARTILHADO!)' : 'Topologia de Portas / Hubs USB',
+    v: hubLines.length ? hubLines.join('<br>') : 'Nenhum HOTAS/X56 encontrado via PnP (verifica se está ligado).',
+  });
+
+  // 4. Gestão de Energia nos Dispositivos & Re-ligações 48h
+  const evs = Array.isArray(sys.usb_events) ? sys.usb_events : [];
+  const recons = evs.filter(e => ['400', '410', '420', '430', '225'].includes(String(e.id))).length;
+  cards.push({
+    cls: recons >= 4 ? 'crit' : (pmDevices.length ? 'warn' : 'ok'),
+    k: 'Gestão Energia HOTAS & Re-ligações (48h)',
+    v: `Re-ligações USB (48h): <strong>${recons}</strong> ${recons >= 4 ? '⚠️' : '✅'}<br>Poupança energia no dispositivo: ${pmDevices.length ? '⚠️ ATIVA (' + pmDevices.length + ')' : '✅ Desativada / OK'}`,
+  });
+
+  // 5. Software em Conflito
+  const sw = Array.isArray(sys.software) ? sys.software : [];
+  cards.push({
+    cls: sw.length ? 'warn' : 'ok',
+    k: 'Software em Execução (Joysticks / RGB)',
+    v: sw.length ? sw.join(', ') : '✅ Nenhum software concorrente detetado.',
+  });
+
+  grid.innerHTML = cards.map(c => `
+    <div class="jdiag-sys-item ${c.cls}">
+      <span class="jdiag-sys-k">${_joyDiagEsc(c.k)}</span>
+      <div class="jdiag-sys-v">${c.v}</div>
+    </div>`).join('');
+
+  if (badge) {
+    badge.textContent = `${usbDevs.length} disp. • ${sw.length} soft. • ${recons} rel. 48h`;
+  }
+}
+
+function applyJoyDiagLive(d) {
+  if (!d || typeof d !== 'object') return;
+  _joyDiagRunning = !!d.running;
+
+  const topBtn = document.getElementById('btn-joy-diag-top');
+  if (topBtn) {
+    topBtn.classList.toggle('recording', _joyDiagRunning);
+    topBtn.textContent = _joyDiagRunning ? `🩺 REC ${_joyDiagFmtClock(d.elapsed)}` : '🩺 Diagnóstico';
+  }
+
+  const btnStart = document.getElementById('jdiag-btn-start');
+  const btnStop = document.getElementById('jdiag-btn-stop');
+  const pill = document.getElementById('jdiag-status-pill');
+  const timerTxt = document.getElementById('jdiag-timer-txt');
+  const prog = document.getElementById('jdiag-progress-fill');
+
+  if (btnStart) btnStart.classList.toggle('hidden', _joyDiagRunning);
+  if (btnStop) btnStop.classList.toggle('hidden', !_joyDiagRunning);
+  if (pill) {
+    if (_joyDiagRunning) {
+      pill.textContent = d.mode === 'hands_off' ? '● REC MÃOS FORA' : '● REC INTERATIVO';
+      pill.className = 'jdiag-pill rec';
+    } else if (_joyDiagLastReport) {
+      pill.textContent = 'CONCLUÍDO';
+      pill.className = 'jdiag-pill done';
+    } else {
+      pill.textContent = 'PRONTO';
+      pill.className = 'jdiag-pill';
+    }
+  }
+  if (timerTxt) {
+    timerTxt.textContent = d.duration > 0
+      ? `${_joyDiagFmtClock(d.elapsed)} / ${_joyDiagFmtClock(d.duration)}`
+      : _joyDiagFmtClock(d.elapsed);
+  }
+  if (prog) {
+    const pct = d.duration > 0 ? Math.min(100, (Number(d.elapsed || 0) / d.duration) * 100) : (_joyDiagRunning ? 100 : 0);
+    prog.style.width = `${pct.toFixed(1)}%`;
+  }
+
+  const devs = d.devices || {};
+  const stk = devs.stick || {};
+  const thr = devs.throttle || {};
+
+  const totRaw = (stk.raw_presses || 0) + (thr.raw_presses || 0);
+  const totShort = (stk.short || 0) + (thr.short || 0);
+  const totMulti = (stk.multi || 0) + (thr.multi || 0);
+  const totDrops = (stk.drops || 0) + (thr.drops || 0);
+  const totDips = (stk.axis_dips || 0) + (thr.axis_dips || 0);
+  const totShield = (stk.shield || 0) + (thr.shield || 0);
+  const totAcc = (stk.accepted || 0) + (thr.accepted || 0);
+
+  const setT = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  setT('jdiag-kpi-raw', String(totRaw));
+  setT('jdiag-kpi-suspects', `${d.suspects || 0} eventos suspeitos`);
+  setT('jdiag-kpi-short', String(totShort));
+  setT('jdiag-kpi-power', `${totMulti} / ${totDrops}`);
+  setT('jdiag-kpi-vdips', `${totDips} oscilações 5V nos eixos`);
+  setT('jdiag-kpi-shield', `${totShield} / ${totAcc}`);
+
+  setT('jdiag-stick-name', stk.name || 'Desconectado');
+  setT('jdiag-stick-hz', stk.connected ? `${stk.hz || 0} Hz` : 'OFFLINE');
+  setT('jdiag-thr-name', thr.name || 'Desconectado');
+  setT('jdiag-thr-hz', thr.connected ? `${thr.hz || 0} Hz` : 'OFFLINE');
+
+  _renderJoyDiagButtons('jdiag-stick-btns', stk.pressed, stk.pov);
+  _renderJoyDiagButtons('jdiag-thr-btns', thr.pressed, thr.pov);
+  _renderJoyDiagAxes('jdiag-stick-axes', stk.axes_detail);
+  _renderJoyDiagAxes('jdiag-thr-axes', thr.axes_detail);
+
+  if (d.system_ready && d.system && Object.keys(d.system).length) {
+    applyJoyDiagSystemProbe(d.system);
+  }
+
+  const evs = Array.isArray(d.events) ? d.events : [];
+  setT('jdiag-events-count', `${evs.length} recente${evs.length === 1 ? '' : 's'}`);
+  const evBox = document.getElementById('jdiag-events-stream');
+  if (evBox && evs.length) {
+    const devLbl = { stick: 'MANCHE', throttle: 'MANETE' };
+    evBox.innerHTML = evs.slice().reverse().map(e => {
+      const bStr = (e.buttons || []).map(b => `B${b}`).join('+');
+      return `<div class="jdiag-ev-row ${_joyDiagEsc(e.kind || '')}">
+        <span style="color:var(--text-dim);">${_joyDiagEsc(e.t_lbl || '')}</span>
+        <span style="color:var(--sc-cyan);font-weight:700;">${devLbl[e.device] || _joyDiagEsc(e.device)}</span>
+        <span style="color:#fff;">${_joyDiagEsc((e.kind || '').toUpperCase())}</span>
+        ${bStr ? `<span class="jdiag-btn-pill">${_joyDiagEsc(bStr)}</span>` : ''}
+        <span style="color:var(--text-secondary);">${_joyDiagEsc(e.text || '')}</span>
+      </div>`;
+    }).join('');
+  }
+}
+
+function applyJoyDiagReport(rep) {
+  if (!rep || typeof rep !== 'object') return;
+  _joyDiagLastReport = rep;
+  _joyDiagRunning = false;
+
+  const topBtn = document.getElementById('btn-joy-diag-top');
+  if (topBtn) {
+    topBtn.classList.remove('recording');
+    topBtn.textContent = '🩺 Diagnóstico ✓';
+  }
+  const pill = document.getElementById('jdiag-status-pill');
+  if (pill) {
+    pill.textContent = 'DIAGNÓSTICO PRONTO';
+    pill.className = 'jdiag-pill done';
+  }
+  const btnStart = document.getElementById('jdiag-btn-start');
+  const btnStop = document.getElementById('jdiag-btn-stop');
+  if (btnStart) btnStart.classList.remove('hidden');
+  if (btnStop) btnStop.classList.add('hidden');
+
+  if (rep.system && Object.keys(rep.system).length) {
+    applyJoyDiagSystemProbe(rep.system, rep.meta?.context);
+  }
+
+  const sec = document.getElementById('jdiag-report-section');
+  if (sec) sec.classList.remove('hidden');
+  const footCopy = document.getElementById('jdiag-btn-copy-foot');
+  if (footCopy) footCopy.classList.remove('hidden');
+
+  const findings = Array.isArray(rep.findings) ? rep.findings : [];
+  const mainF = findings.find(f => f.severity === 'crit' || f.severity === 'warn') || findings[0];
+  const head = document.getElementById('jdiag-headline');
+  if (head) {
+    const sev = mainF ? mainF.severity : 'ok';
+    head.className = `jdiag-headline ${sev}`;
+    head.textContent = mainF
+      ? `${sev === 'crit' ? '🚨 CAUSA PRINCIPAL PROVÁVEL: ' : (sev === 'warn' ? '⚠️ AVISO PRINCIPAL: ' : '✅ ')}${mainF.title} (${rep.suspects || 0} eventos suspeitos • ${rep.suspects_per_hour || 0}/h)`
+      : `Diagnóstico concluído (${rep.suspects || 0} eventos suspeitos).`;
+  }
+
+  const dbBtn = document.getElementById('jdiag-btn-apply-db');
+  if (dbBtn) {
+    const rec = rep.recommended_debounce_ms;
+    if (rec && rec > 0) {
+      dbBtn.textContent = `🛡️ Aplicar Debounce Recomendado (${rec} ms)`;
+      dbBtn.dataset.ms = String(rec);
+      dbBtn.classList.remove('hidden');
+    } else {
+      dbBtn.classList.add('hidden');
+    }
+  }
+
+  const tagMap = { crit: 'CRÍTICO', warn: 'AVISO', ok: 'OK', info: 'INFO' };
+  const listEl = document.getElementById('jdiag-findings-list');
+  if (listEl) {
+    listEl.innerHTML = findings.map(f => {
+      const sev = f.severity || 'info';
+      const fixes = (f.fixes || []).map(x => `<li>${_joyDiagEsc(x)}</li>`).join('');
+      return `<div class="jdiag-finding ${sev}">
+        <div class="jdiag-finding-hdr">
+          <span class="jdiag-sev-tag ${sev}">${tagMap[sev] || sev.toUpperCase()}</span>
+          <span>${_joyDiagEsc(f.title)}</span>
+        </div>
+        <div class="jdiag-finding-ev">${_joyDiagEsc(f.evidence)}</div>
+        ${fixes ? `<ol class="jdiag-finding-fixes">${fixes}</ol>` : ''}
+      </div>`;
+    }).join('');
+  }
+
+  const pre = document.getElementById('jdiag-report-text');
+  if (pre) pre.textContent = String(rep.text || '');
+
+  // Abre automaticamente o popup se o utilizador o tinha fechado durante um teste longo
+  const modal = document.getElementById('joy-diag-modal');
+  if (modal && !modal.classList.contains('active')) {
+    modal.classList.add('active');
+  }
+}
+
+async function copyJoyDiagReport() {
+  const text = String(_joyDiagLastReport?.text || '');
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    const hint = document.getElementById('jdiag-footer-hint');
+    if (hint) {
+      hint.style.color = '#5ef2b6';
+      hint.textContent = '✅ Relatório completo copiado para a área de transferência! Cola e envia para análise.';
+    }
+  } catch (_) {
+    const pre = document.getElementById('jdiag-report-text');
+    if (pre) {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(pre);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.execCommand('copy');
+    }
+  }
+}
+
+function downloadJoyDiagReport() {
+  window.location.href = '/api/diagnostics/export';
+}
+
+function applyJoyDiagRecommendedDebounce() {
+  const btn = document.getElementById('jdiag-btn-apply-db');
+  const ms = parseInt(btn?.dataset?.ms || '60', 10);
+  if (!ms || isNaN(ms)) return;
+  _joyDiagSend({ type: 'diag_apply_debounce', ms });
+  if (btn) {
+    btn.textContent = `✅ Debounce ${ms} ms aplicado!`;
+    btn.disabled = true;
+  }
+}

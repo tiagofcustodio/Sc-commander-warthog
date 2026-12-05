@@ -81,6 +81,7 @@ from actionmaps_fixer import (
 )
 from profile_generator import write_profile_to_sc, generate_sc_xml_from_config
 from hotas_devices import HOTAS_KITS_META
+from input_diagnostics import InputDiagnostics
 from updater import APP_VERSION, check_for_updates, apply_update, create_zip_backup
 from star_inventory import StarInventoryService
 
@@ -124,6 +125,26 @@ async def get_version():
         "config_path": get_config_path(),
         "update_info": latest_update_info,
     }
+
+
+@app.get("/api/diagnostics/export")
+async def export_diagnostics_report():
+    """Exporta o último relatório de diagnóstico HOTAS em .txt pronto a enviar para análise."""
+    rep = diagnostics.last_report
+    if rep is None and diagnostics.running:
+        rep = diagnostics.build_report()
+    if rep is None:
+        return Response(content="Nenhum diagnóstico concluído ainda.", media_type="text/plain; charset=utf-8", status_code=404)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    fname = f"SC_HOTAS_Diagnostico_{stamp}.txt"
+    return Response(
+        content=str(rep.get("text") or ""),
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{fname}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 def _sync_live_config_snapshot() -> dict:
@@ -431,6 +452,68 @@ active_profile_data = profile_mgr.get_active_profile()
 
 watcher = WarthogDeviceWatcher()
 watcher.set_debounce_ms(config.get("button_debounce_ms", 25))
+diagnostics = InputDiagnostics()
+_diag_live_task_running = False
+
+
+def _build_diag_context() -> dict:
+    vids = {"0738", "06A3", "046D", "044F"}
+    for d in (watcher.detected_devices or []):
+        vh = str(d.get("vid_hex") or "").upper()
+        if len(vh) == 4:
+            vids.add(vh)
+    return {
+        "app_version": APP_VERSION,
+        "backend": getattr(watcher, "_backend_mode", "dinput8"),
+        "debounce_ms": watcher.debounce_ms,
+        "kit": watcher.detected_kit or config.get("selected_hotas_kit", "warthog"),
+        "stick_name": watcher.stick_name,
+        "throttle_name": watcher.throttle_name,
+        "stick_ids": getattr(watcher, "stick_ids", ""),
+        "throttle_ids": getattr(watcher, "throttle_ids", ""),
+        "vidpid_regex": "VID_(" + "|".join(sorted(vids)) + ")&PID_",
+    }
+
+
+def _on_x56_rgb_usb_write():
+    watcher.notify_x56_usb_transient()
+    diagnostics.feed_rgb_write()
+
+
+def _on_diag_finished(report: dict):
+    watcher.diag_fast_poll = False
+    broadcast_threadsafe({"type": "diag_report", "report": report})
+    suspects = int(report.get("suspects") or 0)
+    top = next((f["title"] for f in (report.get("findings") or []) if f.get("severity") in ("crit", "warn")), "Sem falhas críticas")
+    broadcast_threadsafe({
+        "type": "log",
+        "timestamp": time.strftime("%H:%M:%S"),
+        "text": f"Diagnóstico HOTAS concluído ({suspects} eventos suspeitos): {top}",
+        "key_hit": "🩺 DIAGNÓSTICO",
+    })
+
+
+def _start_diag_live_ticker():
+    global _diag_live_task_running
+    if _diag_live_task_running:
+        return
+    _diag_live_task_running = True
+
+    def _tick():
+        global _diag_live_task_running
+        try:
+            while diagnostics.running:
+                broadcast_threadsafe({"type": "diag_live", **diagnostics.live_snapshot()})
+                time.sleep(0.25)
+            # Envia um último snapshot parado para atualizar o estado do popup
+            broadcast_threadsafe({"type": "diag_live", **diagnostics.live_snapshot()})
+        finally:
+            _diag_live_task_running = False
+
+    threading.Thread(target=_tick, daemon=True).start()
+
+
+diagnostics.on_finished = _on_diag_finished
 engine = SwitchEngine(
     active_profile_data.get("mappings", DEFAULT_SC_MAPPINGS),
     config.get("pulse_hold_ms", 60),
@@ -457,6 +540,7 @@ star_inventory.on_update = broadcast_threadsafe
 
 # Hardware Callbacks
 def on_hardware_button(device: str, button: int, is_down: bool):
+    diagnostics.feed_accepted(device, button, is_down)
     engine.handle_button_event(device, button, is_down)
     dur_ms = watcher.get_last_button_duration_ms(device, button) if not is_down else None
     broadcast_threadsafe({
@@ -777,6 +861,7 @@ def on_x56_ghost_blocked(reason: str):
 
 
 def on_x56_ghost_event(event: dict):
+    diagnostics.feed_shield(event)
     broadcast_threadsafe({
         "type": "ghost_event",
         "timestamp": time.strftime("%H:%M:%S"),
@@ -791,6 +876,7 @@ watcher.on_cutoff_change = on_cutoff_change
 watcher.on_device_status_change = on_device_status
 watcher.on_ghost_blocked = on_x56_ghost_blocked
 watcher.on_ghost_event = on_x56_ghost_event
+watcher.on_raw_sample = diagnostics.feed_raw
 engine.on_action_triggered = on_action_triggered
 engine.on_shift_change = on_shift_change
 engine.on_afterburner_change = on_afterburner_change
@@ -799,7 +885,7 @@ engine.on_profile_select_requested = on_profile_select_requested
 engine.on_loops_changed = on_loops_changed
 led_controller.on_state_change = on_led_state_change
 x56_rgb.on_state_change = on_x56_rgb_change
-x56_rgb.on_usb_write = watcher.notify_x56_usb_transient
+x56_rgb.on_usb_write = _on_x56_rgb_usb_write
 razer_chroma.on_status_change = on_razer_status_change
 philips_ambilight.on_status_change = on_ambilight_status_change
 reactive_lighting.on_state_change = on_reactive_lighting_change
@@ -2249,6 +2335,69 @@ async def websocket_endpoint(websocket: WebSocket):
                         "key_hit": f"✨ {cnt} ITENS",
                     })
                 asyncio.create_task(_run_enrich(replace_imgs))
+
+            # -------------------- DIAGNÓSTICO DE JOYSTICKS / X56 GHOSTING --------------------
+            elif msg_type == "diag_get_state":
+                snap = diagnostics.live_snapshot()
+                await websocket.send_text(json.dumps({"type": "diag_live", **snap}))
+                if diagnostics.last_report is not None:
+                    await websocket.send_text(json.dumps({"type": "diag_report", "report": diagnostics.last_report}))
+
+            elif msg_type == "diag_probe_now":
+                ctx = _build_diag_context()
+                async def _run_probe(c: dict):
+                    sys_info = await asyncio.to_thread(diagnostics.probe_now, c)
+                    await hub.broadcast({
+                        "type": "diag_system_probe",
+                        "system": sys_info,
+                        "context": c,
+                    })
+                asyncio.create_task(_run_probe(ctx))
+
+            elif msg_type == "diag_start":
+                dur_min = float(data.get("duration_min", 5) or 0)
+                mode = str(data.get("mode") or "hands_off").strip()
+                ctx = _build_diag_context()
+                watcher.diag_fast_poll = True
+                diagnostics.start(dur_min, mode, ctx)
+                _start_diag_live_ticker()
+                await hub.broadcast({"type": "diag_live", **diagnostics.live_snapshot()})
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Diagnóstico HOTAS iniciado ({'Mãos Fora' if mode == 'hands_off' else 'Interativo'} • {'Manual' if dur_min <= 0 else f'{dur_min:g} min'} • ~333 Hz)",
+                    "key_hit": "🩺 INICIADO",
+                })
+
+            elif msg_type == "diag_stop":
+                watcher.diag_fast_poll = False
+                async def _stop_diag():
+                    await asyncio.to_thread(diagnostics.stop, "parado pelo utilizador")
+                asyncio.create_task(_stop_diag())
+
+            elif msg_type == "diag_apply_debounce":
+                req_ms = int(data.get("ms", 60) or 60)
+                actual = watcher.set_debounce_ms(req_ms)
+                config["button_debounce_ms"] = actual
+                save_config(config)
+                await hub.broadcast({
+                    "type": "config",
+                    "config": {
+                        **config,
+                        "app_version": APP_VERSION,
+                        "config_path": get_config_path(),
+                        "active_profile": profile_mgr.active_profile_id,
+                        "single_mode_enabled": profile_mgr.single_mode_enabled,
+                        "input_send_mode": get_input_guard_status()["input_send_mode"],
+                        "mappings": engine.mappings,
+                    },
+                })
+                await hub.broadcast({
+                    "type": "log",
+                    "timestamp": time.strftime("%H:%M:%S"),
+                    "text": f"Filtro Anti-Ghost (Debounce) atualizado pelo Diagnóstico para {actual} ms",
+                    "key_hit": f"🛡️ {actual}ms",
+                })
 
     except WebSocketDisconnect:
         hub.disconnect(websocket)

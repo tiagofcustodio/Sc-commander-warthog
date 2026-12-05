@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SC COMMANDER v6.6.2</title>
-  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.6.2">
-  <link rel="icon" type="image/png" href="/app_icon.png?v=6.6.2">
+  <title>SC COMMANDER v6.6.3</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=6.6.3">
+  <link rel="icon" type="image/png" href="/app_icon.png?v=6.6.3">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;600;700;800&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6.6.2">
+  <link rel="stylesheet" href="style.css?v=6.6.3">
 </head>
 <body>
 
@@ -23,7 +23,7 @@
         </div>
         <div class="brand-text">
           <h1>SC COMMANDER</h1>
-          <span class="mil-version-tag" id="app-version-tag">v6.6.2</span>
+          <span class="mil-version-tag" id="app-version-tag">v6.6.3</span>
         </div>
       </div>
 
@@ -152,6 +152,7 @@
             <input type="file" id="backup-file-input" accept=".xml" style="display: none;" onchange="handleBackupFileSelected(this)">
           </div>
 
+          <button type="button" id="btn-joy-diag-top" class="btn-secondary topbar-mini-btn jdiag-top-btn" onclick="openJoyDiagModal()" title="Abrir Diagnóstico em tempo real de Joysticks / X56 (cliques falsos, ghosting, energia USB, ruído de eixos e relatório)">🩺 Diagnóstico</button>
           <button type="button" id="btn-check-update-top" class="btn-secondary topbar-mini-btn" onclick="onTopbarUpdateClick()" title="Verificar atualizações no GitHub">🔄 Update</button>
           <button class="btn-secondary" style="padding: 3px 9px; font-size: 10.5px; border-color: rgba(240,164,38,0.45); color: var(--mil-amber);" onclick="minimizeToTray()" title="Minimizar Dashboard para o System Tray">📥 Tray</button>
         </div>
@@ -243,6 +244,7 @@
                     <div style="display: flex; align-items: center; gap: 5px; margin-left: auto; z-index: 1;">
                       <span id="log-count-badge" style="font-size: 9.5px; font-family: var(--font-mono); padding: 1px 5px; border-radius: 3px; background: rgba(0, 210, 255, 0.14); color: var(--neon-cyan);">1</span>
                       <span id="log-ghost-count-badge" class="log-ghost-counter hidden" title="Teclas ghost bloqueadas pelo Escudo Anti-Ghost">👻 0</span>
+                      <button type="button" class="btn-secondary" style="padding: 1px 6px; font-size: 9.5px; border-color: rgba(72,220,255,0.55); color: var(--sc-cyan);" onclick="openJoyDiagModal()" title="Abrir Popup de Diagnóstico de Ghosting / Voltagens / USB">🩺 Diag</button>
                       <label style="display: flex; align-items: center; gap: 3px; font-size: 9.5px; color: var(--text-dim); cursor: pointer;">
                         <input type="checkbox" id="chk-log-autoscroll" checked style="accent-color: var(--neon-cyan);"> Auto
                       </label>
@@ -255,7 +257,7 @@
                 </div>
                 <div class="terminal-stream dash-mini-log" id="log-stream">
                   <div class="log-entry">
-                    <span class="timestamp">[PRONTO]</span> SC COMMANDER v6.6.2 ativo. Monitoriza cliques, tempo de pressão (ms) e teclas ghost em tempo real.
+                    <span class="timestamp">[PRONTO]</span> SC COMMANDER v6.6.3 ativo. Monitoriza cliques, tempo de pressão (ms) e teclas ghost em tempo real.
                   </div>
                 </div>
               </div>
@@ -2376,7 +2378,7 @@
           <div>
             <div class="modal-title" style="color: var(--mil-amber);">Nova Atualização Disponível!</div>
             <div style="font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary);">
-              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.6.2</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
+              Atual: <strong id="upd-modal-current" style="color: var(--sc-cyan);">v6.6.3</strong> ➔ Nova: <strong id="upd-modal-latest" style="color: var(--mil-green);">—</strong>
             </div>
           </div>
         </div>
@@ -2582,9 +2584,173 @@
     </div>
   </div>
 
+  <!-- ================= JOYSTICK / X56 GHOSTING & POWER DIAGNOSTICS POPUP (v6.6.3) ================= -->
+  <div id="joy-diag-modal" class="modal-overlay">
+    <div class="modal-window jdiag-window">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 22px;">🩺</span>
+          <div>
+            <div class="modal-title">Diagnóstico Avançado de Joysticks / HOTAS (X56 Ghosting &amp; Energia USB)</div>
+            <div id="jdiag-subtitle" style="font-family: var(--font-mono); font-size: 10.5px; color: var(--sc-cyan);">
+              Leitura BRUTA (~333 Hz) antes do escudo anti-ghost • Deteta cliques falsos, pulsos &lt;25ms, bursts multi-botão, quedas USB, ruído de eixos e topologia de energia
+            </div>
+          </div>
+        </div>
+        <button class="modal-close-btn" onclick="closeJoyDiagModal()" title="Fechar popup (ESC — gravação continua em segundo plano se ativa)">&times;</button>
+      </div>
+
+      <!-- Barra de Controlo do Teste -->
+      <div class="jdiag-controls">
+        <div class="jdiag-ctrl-group">
+          <label class="jdiag-lbl" for="jdiag-mode-sel">Modo de Teste</label>
+          <select id="jdiag-mode-sel" class="form-input jdiag-select">
+            <option value="hands_off" selected>🙌 Mãos Fora (Não tocar no HOTAS — caça ghost clicks)</option>
+            <option value="interactive">🎮 Interativo (Usar botões/eixos normalmente)</option>
+          </select>
+        </div>
+        <div class="jdiag-ctrl-group">
+          <label class="jdiag-lbl" for="jdiag-dur-sel">Duração</label>
+          <select id="jdiag-dur-sel" class="form-input jdiag-select">
+            <option value="1">1 minuto (teste rápido)</option>
+            <option value="5" selected>5 minutos (recomendado)</option>
+            <option value="15">15 minutos</option>
+            <option value="30">30 minutos</option>
+            <option value="60">1 hora</option>
+            <option value="120">2 horas (sessão longa X56)</option>
+            <option value="0">∞ Manual (parar quando quiser)</option>
+          </select>
+        </div>
+        <div class="jdiag-ctrl-actions">
+          <button type="button" id="jdiag-btn-start" class="btn-glow" style="padding: 7px 14px; font-size: 11.5px;" onclick="startJoyDiag()">▶ Iniciar Diagnóstico</button>
+          <button type="button" id="jdiag-btn-stop" class="btn-secondary hidden" style="padding: 7px 14px; font-size: 11.5px; border-color: rgba(255,68,94,0.8); color: #ff8fa3;" onclick="stopJoyDiag()">⏹ Parar e Diagnosticar</button>
+          <button type="button" id="jdiag-btn-probe" class="btn-secondary" style="padding: 7px 11px; font-size: 11px;" onclick="probeJoyDiagNow()" title="Ler já ligação USB, suspensão seletiva, sensores +5V e software em conflito">🔌 Sonda USB / Energia</button>
+        </div>
+        <div class="jdiag-timer-box">
+          <span id="jdiag-status-pill" class="jdiag-pill idle">PRONTO</span>
+          <span id="jdiag-timer-txt" class="jdiag-timer">00:00</span>
+        </div>
+      </div>
+
+      <div class="jdiag-progress-track">
+        <div id="jdiag-progress-fill" class="jdiag-progress-fill" style="width: 0%;"></div>
+      </div>
+
+      <!-- Corpo Scrollável -->
+      <div class="jdiag-body">
+
+        <!-- 4 KPIs ao Vivo -->
+        <div class="jdiag-kpi-grid">
+          <div class="jdiag-kpi">
+            <div class="jdiag-kpi-lbl">CLIQUES BRUTOS (RAW)</div>
+            <div id="jdiag-kpi-raw" class="jdiag-kpi-val">0</div>
+            <div id="jdiag-kpi-suspects" class="jdiag-kpi-sub">0 eventos suspeitos</div>
+          </div>
+          <div class="jdiag-kpi">
+            <div class="jdiag-kpi-lbl">PULSOS CURTOS (&lt;25ms)</div>
+            <div id="jdiag-kpi-short" class="jdiag-kpi-val warn">0</div>
+            <div class="jdiag-kpi-sub">Ruído elétrico / microswitch</div>
+          </div>
+          <div class="jdiag-kpi">
+            <div class="jdiag-kpi-lbl">MULTI-BOTÃO / QUEDAS USB</div>
+            <div id="jdiag-kpi-power" class="jdiag-kpi-val crit">0 / 0</div>
+            <div id="jdiag-kpi-vdips" class="jdiag-kpi-sub">0 oscilações 5V nos eixos</div>
+          </div>
+          <div class="jdiag-kpi">
+            <div class="jdiag-kpi-lbl">ESCUDO VS JOGO</div>
+            <div id="jdiag-kpi-shield" class="jdiag-kpi-val ok">0 / 0</div>
+            <div class="jdiag-kpi-sub">Bloqueados / Passaram ao jogo</div>
+          </div>
+        </div>
+
+        <!-- Leitura Direta em Tempo Real: Manche & Manete -->
+        <div class="jdiag-dev-grid">
+          <div class="jdiag-card">
+            <div class="jdiag-card-hdr">
+              <span class="jdiag-card-title">🕹️ MANCHE (STICK) — <span id="jdiag-stick-name">—</span></span>
+              <span id="jdiag-stick-hz" class="jdiag-hz-badge">0 Hz</span>
+            </div>
+            <div class="jdiag-raw-row">
+              <span class="jdiag-mini-lbl">Botões Brutos Ativos:</span>
+              <div id="jdiag-stick-btns" class="jdiag-btn-pills"><span class="jdiag-dim">Nenhum</span></div>
+            </div>
+            <div id="jdiag-stick-axes" class="jdiag-axes-list">
+              <span class="jdiag-dim">Inicia o diagnóstico para medir ruído ADC (±mV) e picos nos eixos.</span>
+            </div>
+          </div>
+
+          <div class="jdiag-card">
+            <div class="jdiag-card-hdr">
+              <span class="jdiag-card-title">🎚️ MANETE (THROTTLE) — <span id="jdiag-thr-name">—</span></span>
+              <span id="jdiag-thr-hz" class="jdiag-hz-badge">0 Hz</span>
+            </div>
+            <div class="jdiag-raw-row">
+              <span class="jdiag-mini-lbl">Botões Brutos Ativos:</span>
+              <div id="jdiag-thr-btns" class="jdiag-btn-pills"><span class="jdiag-dim">Nenhum</span></div>
+            </div>
+            <div id="jdiag-thr-axes" class="jdiag-axes-list">
+              <span class="jdiag-dim">Inicia o diagnóstico para medir ruído ADC (±mV) e picos nos eixos.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Painel Sonda USB / Voltagens / Energia / Software -->
+        <div class="jdiag-card">
+          <div class="jdiag-card-hdr">
+            <span class="jdiag-card-title">⚡ ENERGIA USB, TOPOLOGIA DE HUBS, VOLTAGENS &amp; SOFTWARE</span>
+            <span id="jdiag-sys-badge" class="jdiag-hz-badge">A aguardar sonda...</span>
+          </div>
+          <div id="jdiag-sys-grid" class="jdiag-sys-grid">
+            <div class="jdiag-dim">A ler portas USB, gestão de energia do Windows, sensores de tensão (+5V) e processos em conflito...</div>
+          </div>
+        </div>
+
+        <!-- Diagnóstico Final & Causas Prováveis -->
+        <div id="jdiag-report-section" class="jdiag-card jdiag-report-card hidden">
+          <div class="jdiag-card-hdr">
+            <span class="jdiag-card-title">📋 DIAGNÓSTICO &amp; CAUSA PROVÁVEL</span>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <button type="button" id="jdiag-btn-apply-db" class="btn-secondary hidden" style="padding: 3px 9px; font-size: 10.5px; border-color: rgba(56,226,157,0.65); color: #6ee7b7;" onclick="applyJoyDiagRecommendedDebounce()">🛡️ Aplicar Debounce Recomendado</button>
+              <button type="button" class="btn-glow" style="padding: 4px 10px; font-size: 10.5px;" onclick="copyJoyDiagReport()">📋 Copiar Relatório (Enviar ao Tiago)</button>
+              <button type="button" class="btn-secondary" style="padding: 4px 10px; font-size: 10.5px;" onclick="downloadJoyDiagReport()">💾 Guardar .TXT</button>
+            </div>
+          </div>
+          <div id="jdiag-headline" class="jdiag-headline"></div>
+          <div id="jdiag-findings-list" class="jdiag-findings-list"></div>
+          <details class="jdiag-raw-details">
+            <summary>Ver texto completo do relatório pronto a enviar</summary>
+            <pre id="jdiag-report-text" class="jdiag-report-pre"></pre>
+          </details>
+        </div>
+
+        <!-- Stream de Eventos Suspeitos ao Vivo -->
+        <div class="jdiag-card">
+          <div class="jdiag-card-hdr">
+            <span class="jdiag-card-title">📡 EVENTOS SUSPEITOS DETETADOS EM TEMPO REAL</span>
+            <span id="jdiag-events-count" class="jdiag-hz-badge">0 eventos</span>
+          </div>
+          <div id="jdiag-events-stream" class="jdiag-events-stream">
+            <div class="jdiag-dim">Sem eventos suspeitos ainda. Em modo "Mãos Fora", deixa o X56 parado e o programa regista cada clique fantasma, pulso curto, queda USB e pico de eixo.</div>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="jdiag-footer">
+        <div id="jdiag-footer-hint" style="font-size: 10.5px; color: var(--text-dim);">
+          Dica: podes fechar este popup durante um teste de 2 horas — o diagnóstico continua em segundo plano e alerta-te quando terminar.
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <button type="button" id="jdiag-btn-copy-foot" class="btn-secondary hidden" onclick="copyJoyDiagReport()">📋 Copiar Relatório</button>
+          <button type="button" class="btn-secondary" onclick="closeJoyDiagModal()">Fechar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= COMPLETE PRINT / PDF SHEET (ALL MAPPED KEYS) ================= -->
   <div id="pdf-print-sheet" class="pdf-print-sheet"></div>
 
-  <script src="app.js?v=6.6.2"></script>
+  <script src="app.js?v=6.6.3"></script>
 </body>
 </html>

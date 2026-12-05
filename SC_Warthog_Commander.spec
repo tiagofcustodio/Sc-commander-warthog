@@ -44,6 +44,7 @@ hidden_imports = [
     "dinput_reader",
     "directinput8_backend",
     "hotas_devices",
+    "input_diagnostics",
     "input_sender",
     "philips_ambilight",
     "print3d_generator",
